@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 
 namespace MIO.Infrastructure.Services;
 
@@ -49,19 +49,22 @@ public static class SolvedCounters
 
             var enrollments = await db.ContestStudents.Where(cs => cs.ContestId == contestId).ToListAsync();
             foreach (var cs in enrollments)
-                cs.ProblemSolved = await db.CountContestProblemsSubmittedAsync(cs.StudentId, contestProblemIds);
+                cs.ProblemSolved = await db.CountContestProblemsSubmittedAsync(cs.StudentId, contestId, contestProblemIds);
         }
     }
 
     /// <summary>
-    /// ContestStudent.ProblemSolved = the contest's problems the student submitted a solution to.
+    /// ContestStudent.ProblemSolved = the contest's problems the student submitted a solution to
+    /// in that contest (a submission made in another contest that reuses the problem doesn't count).
     /// </summary>
     public static async Task<int> CountContestProblemsSubmittedAsync(
-        this AppDbContext db, int studentId, IReadOnlyCollection<int> contestProblemIds)
+        this AppDbContext db, int studentId, int contestId, IReadOnlyCollection<int> contestProblemIds)
     {
         if (contestProblemIds.Count == 0) return 0;
         return await db.ProblemStudents
-            .Where(ps => ps.StudentId == studentId && contestProblemIds.Contains(ps.ProblemId))
+            .Where(ps => ps.ContestId == contestId &&
+                         ps.StudentId == studentId &&
+                         contestProblemIds.Contains(ps.ProblemId))
             .Select(ps => ps.ProblemId)
             .Distinct()
             .CountAsync();

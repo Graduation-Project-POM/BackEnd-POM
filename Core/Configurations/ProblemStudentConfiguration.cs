@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MIO2.Core.Entities;
 
@@ -9,7 +9,15 @@ public class ProblemStudentConfiguration : IEntityTypeConfiguration<ProblemStude
     public void Configure(EntityTypeBuilder<ProblemStudent> builder)
     {
         
-        builder.HasIndex(ps => new { ps.ProblemId, ps.StudentId }).IsUnique();
+        // One submission per student per problem *per contest*.
+        builder.HasIndex(ps => new { ps.ContestId, ps.ProblemId, ps.StudentId }).IsUnique();
+
+        // Contests are archived, never hard-deleted, so a submission always keeps
+        // its contest; Restrict guarantees that at the database level.
+        builder.HasOne(ps => ps.Contest)
+            .WithMany()
+            .HasForeignKey(ps => ps.ContestId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(ps => ps.Problem)
             .WithMany(p => p.ProblemStudents)

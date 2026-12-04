@@ -1,4 +1,4 @@
-using MIO.Core.DTOs.ProblemDTOs;
+﻿using MIO.Core.DTOs.ProblemDTOs;
 
 namespace MIO2.Core.Interfaces;
 
@@ -10,7 +10,7 @@ public interface IProblemServices
     Task<bool> Update(int id, UpdateProblemDto dto);
     Task<bool> Delete(int id);
     Task<SubmitSolutionResponseDto> SubmitSolution(int problemId, SubmitSolutionDto dto);
-    Task<IEnumerable<SubmissionResponseDto>> GetSubmissions(int problemId);
+    Task<IEnumerable<SubmissionResponseDto>> GetSubmissions(int problemId, int? contestId = null);
     Task<SubmissionResponseDto> GradeSubmission(int submissionId, GradeSubmissionDto dto);
     Task<IEnumerable<SubmissionResponseDto>> GetMySubmissions();
 

@@ -277,6 +277,9 @@ namespace MIO.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Description")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
@@ -286,6 +289,9 @@ namespace MIO.Migrations
 
                     b.Property<DateTime>("EndAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
 
                     b.Property<DateTime>("StartAt")
                         .HasColumnType("datetime2");
@@ -504,6 +510,9 @@ namespace MIO.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("ContestId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Feedback")
                         .HasColumnType("nvarchar(max)");
 
@@ -533,9 +542,11 @@ namespace MIO.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProblemId");
+
                     b.HasIndex("StudentId");
 
-                    b.HasIndex("ProblemId", "StudentId")
+                    b.HasIndex("ContestId", "ProblemId", "StudentId")
                         .IsUnique();
 
                     b.ToTable("ProblemStudents");
@@ -555,6 +566,9 @@ namespace MIO.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("Difficulty")
                         .HasColumnType("int");
 
@@ -565,6 +579,9 @@ namespace MIO.Migrations
                         .HasColumnType("bit");
 
                     b.Property<bool>("IsBankVisible")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
                     b.Property<bool>("IsPublished")
@@ -778,6 +795,12 @@ namespace MIO.Migrations
 
             modelBuilder.Entity("MIO2.Core.Entities.ProblemStudent", b =>
                 {
+                    b.HasOne("MIO2.Core.Entities.Contest", "Contest")
+                        .WithMany()
+                        .HasForeignKey("ContestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Problem", "Problem")
                         .WithMany("ProblemStudents")
                         .HasForeignKey("ProblemId")
@@ -789,6 +812,8 @@ namespace MIO.Migrations
                         .HasForeignKey("StudentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Contest");
 
                     b.Navigation("Problem");
 

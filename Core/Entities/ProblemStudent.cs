@@ -1,4 +1,4 @@
-using MIO.Core.Entities;
+﻿using MIO.Core.Entities;
 
 namespace MIO2.Core.Entities;
 
@@ -11,6 +11,12 @@ public class ProblemStudent
 
     public int StudentId { get; set; }
     public Student Student { get; set; }
+
+    // The contest this submission was made in. A problem can be reused in several
+    // contests, so the submission, its grade and its leaderboard score belong to
+    // exactly one of them.
+    public int ContestId { get; set; }
+    public Contest Contest { get; set; }
 
     public string? SubmittedSolutionText { get; set; }
     public string? SubmittedSolutionPhotoKey { get; set; }

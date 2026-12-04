@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using MIO.Core.Enums;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MIO.Core.Settings;
 using MIO.Core.DTOs.ContestDTOs;
@@ -55,7 +56,7 @@ public class ContestService:IContestService
             throw new AppException("You can only assign contests to your own groups.", StatusCodes.Status403Forbidden);
 
         var problems = await _dbContext.Problems
-            .Where(p => createContestDTO.ProblemIds.Contains(p.ID))
+            .Where(p => createContestDTO.ProblemIds.Contains(p.ID) && !p.IsDeleted)
             .ToListAsync();
 
         var contest = new Contest
@@ -86,7 +87,7 @@ public class ContestService:IContestService
         var contest = await _dbContext.Contests
             .Include(c => c.ContestStudents)
             .Include(c => c.Problems)
-            .FirstOrDefaultAsync(c => c.Id == contestId);
+            .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
         if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
@@ -122,7 +123,9 @@ public class ContestService:IContestService
         var priorSubs = contestProblemIds.Count == 0 || studentIdList.Count == 0
             ? new List<SeedSubmission>()
             : await _dbContext.ProblemStudents
-                .Where(ps => studentIdList.Contains(ps.StudentId) && contestProblemIds.Contains(ps.ProblemId))
+                .Where(ps => ps.ContestId == contestId &&
+                             studentIdList.Contains(ps.StudentId) &&
+                             contestProblemIds.Contains(ps.ProblemId))
                 .Select(ps => new SeedSubmission
                 {
                     StudentId = ps.StudentId,
@@ -178,7 +181,7 @@ public class ContestService:IContestService
             .Select(t => (int?)t.Id)
             .FirstOrDefaultAsync();
 
-        var query = _dbContext.Contests.AsQueryable();
+        var query = _dbContext.Contests.Where(c => !c.IsDeleted);
 
         // A trainer sees only contests that belong to a group they own
         // (linked via GroupContest → Group.TrainerId). Admins see all contests.
@@ -197,7 +200,7 @@ public class ContestService:IContestService
                 StartAt = c.StartAt,
                 EndAt = c.EndAt,
                 TrainerId = c.TrainerId ?? 0,
-                ProblemCount = c.Problems.Count,
+                ProblemCount = c.Problems.Count(p => !p.IsDeleted),
                 GroupId = _dbContext.GroupContests
                     .Where(gc => gc.ContestId == c.Id)
                     .Select(gc => (int?)gc.GroupId)
@@ -218,7 +221,7 @@ public class ContestService:IContestService
     public async Task<ContestDTO> GetContestById(int contestId)
     {
         var contest = await _dbContext.Contests
-            .Where(c => c.Id == contestId)
+            .Where(c => c.Id == contestId && !c.IsDeleted)
             .Select(c => new ContestDTO
             {
                 Id = c.Id,
@@ -229,7 +232,7 @@ public class ContestService:IContestService
                 StartAt = c.StartAt,
                 EndAt = c.EndAt,
                 TrainerId = c.TrainerId ?? 0,
-                ProblemCount = c.Problems.Count,
+                ProblemCount = c.Problems.Count(p => !p.IsDeleted),
                 GroupId = _dbContext.GroupContests
                     .Where(gc => gc.ContestId == c.Id)
                     .Select(gc => (int?)gc.GroupId)
@@ -252,7 +255,7 @@ public class ContestService:IContestService
     public async Task<ContestsStudentsResponseDTO> GetContestsStudents(int contestId)
     {
         var contest = await _dbContext.Contests
-            .Where(c => c.Id == contestId)
+            .Where(c => c.Id == contestId && !c.IsDeleted)
             .Select(c => new ContestsStudentsResponseDTO
                 {
                     ContestStudents = c.ContestStudents.Select(cs => new ContestStudent
@@ -280,7 +283,7 @@ public class ContestService:IContestService
     
     public async Task<List<ProblemResponseDTO>> GetContestProblems(int contestId)
     {
-        var exists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId);
+        var exists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
         if (!exists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
@@ -298,7 +301,7 @@ public class ContestService:IContestService
 
         return await _dbContext.Contests
             .Where(c => c.Id == contestId)
-            .SelectMany(c => c.Problems)
+            .SelectMany(c => c.Problems.Where(p => !p.IsDeleted))
             .Select(p => new ProblemResponseDTO
             {
                 ID = p.ID,
@@ -325,7 +328,7 @@ public class ContestService:IContestService
         if (studentId == null)
             throw new AppException("Student not found for current user", StatusCodes.Status404NotFound);
 
-        var contestExists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId);
+        var contestExists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
         if (!contestExists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
@@ -338,13 +341,14 @@ public class ContestService:IContestService
 
         var problems = await _dbContext.Contests
             .Where(c => c.Id == contestId)
-            .SelectMany(c => c.Problems)
+            .SelectMany(c => c.Problems.Where(p => !p.IsDeleted))
             .Select(p => new { p.ID, p.Title, p.Statement, p.Constraints, p.Examples, p.Difficulty, p.Topic, p.PhotoFileKey, p.Points, p.SolvedCount })
             .ToListAsync();
 
         var problemIds = problems.Select(p => p.ID).ToList();
+        // Only this contest's submissions: the same problem may also appear in other contests.
         var subs = await _dbContext.ProblemStudents
-            .Where(ps => ps.StudentId == studentId && problemIds.Contains(ps.ProblemId))
+            .Where(ps => ps.ContestId == contestId && ps.StudentId == studentId && problemIds.Contains(ps.ProblemId))
             .ToListAsync();
         var subByProblem = subs.ToDictionary(s => s.ProblemId);
 
@@ -377,7 +381,7 @@ public class ContestService:IContestService
 
     public async Task<List<ContestLeaderboardEntryDTO>> GetContestLeaderboard(int contestId)
     {
-        var contestExists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId);
+        var contestExists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
         if (!contestExists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
@@ -452,7 +456,8 @@ public class ContestService:IContestService
                 FirstName = s.User.FirstName,
                 LastName = s.User.LastName,
                 Score = _dbContext.ProblemStudents
-                    .Where(ps => ps.StudentId == s.Id &&
+                    .Where(ps => ps.ContestId == contestId &&
+                                 ps.StudentId == s.Id &&
                                  problemIds.Contains(ps.ProblemId) &&
                                  ps.Score != null)
                     .Sum(ps => (int?)ps.Score) ?? 0
@@ -505,7 +510,7 @@ public class ContestService:IContestService
 
         var contest = await _dbContext.Contests
             .Include(c => c.Problems)
-            .FirstOrDefaultAsync(c => c.Id == contestId);
+            .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
 
         if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
@@ -521,6 +526,11 @@ public class ContestService:IContestService
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be edited.",
                 StatusCodes.Status403Forbidden);
+
+        // Judged on the contest as stored, before this request changes dates or status.
+        var nowUtc = DateTime.UtcNow;
+        var isRunning = contest.Status != ContestStatus.Cancelled &&
+                        contest.StartAt <= nowUtc && nowUtc < contest.EndAt;
 
         if (!string.IsNullOrWhiteSpace(dto.Title))
             contest.Title = dto.Title;
@@ -567,15 +577,28 @@ public class ContestService:IContestService
         if (dto.ProblemIds != null)
         {
             var problems = await _dbContext.Problems
-                .Where(p => dto.ProblemIds.Contains(p.ID))
+                .Where(p => dto.ProblemIds.Contains(p.ID) && !p.IsDeleted)
                 .ToListAsync();
 
+            // Soft-deleted problems are invisible to the editor, so they never appear in
+            // the requested list; keep their links so their submissions keep counting.
+            var keptDeleted = contest.Problems.Where(p => p.IsDeleted).ToList();
+
             removedProblemIds = contest.Problems
+                .Where(p => !p.IsDeleted)
                 .Select(p => p.ID)
                 .Except(problems.Select(p => p.ID))
                 .ToList();
 
-            contest.Problems = problems;
+            // While the contest is running students may be answering these problems,
+            // so none can be removed (adding problems and editing them stay allowed).
+            if (isRunning && removedProblemIds.Count > 0)
+                throw new AppException(
+                    "CONTEST_RUNNING",
+                    "Problems can't be removed from a running contest. You can still edit them or add new ones.",
+                    StatusCodes.Status409Conflict);
+
+            contest.Problems = problems.Concat(keptDeleted).ToList();
         }
 
         await _dbContext.SaveChangesAsync();
@@ -602,7 +625,7 @@ public class ContestService:IContestService
             StartAt = contest.StartAt,
             EndAt = contest.EndAt,
             TrainerId = contest.TrainerId ?? 0,
-            ProblemCount = contest.Problems.Count,
+            ProblemCount = contest.Problems.Count(p => !p.IsDeleted),
             StudentCount = await _dbContext.CountForContestAsync(contest.Id),
             GroupId = await _dbContext.GroupContests
                 .Where(gc => gc.ContestId == contest.Id)
@@ -629,7 +652,7 @@ public class ContestService:IContestService
             throw new AppException("You must be a Trainer to delete a contest", StatusCodes.Status403Forbidden);
 
         var contest = await _dbContext.Contests
-            .FirstOrDefaultAsync(c => c.Id == contestId);
+            .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
 
         if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
@@ -637,15 +660,12 @@ public class ContestService:IContestService
         if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
             throw new AppException("You are not authorized to delete this contest", StatusCodes.Status403Forbidden);
 
-        var contestProblemIds = await _dbContext.Contests
-            .Where(c => c.Id == contestId)
-            .SelectMany(c => c.Problems.Select(p => p.ID))
-            .ToListAsync();
-
-        _dbContext.Contests.Remove(contest);
+        // Archive (soft-delete) instead of removing the row: the contest disappears
+        // from every list (queries exclude IsDeleted), but its submissions, grades,
+        // participants and problem links stay intact and linked to it.
+        contest.IsDeleted = true;
+        contest.DeletedAt = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync();
-
-        await DeleteOrphanedContestProblemsAsync(contestProblemIds);
     }
 
     /// <summary>
@@ -656,8 +676,13 @@ public class ContestService:IContestService
     {
         if (problemIds.Count == 0) return;
 
+        // p.Contests includes archived contests, so a problem still linked to one is
+        // not an orphan. Problems with any submission are kept so no student work or
+        // grade is ever deleted with them.
         var orphans = await _dbContext.Problems
-            .Where(p => problemIds.Contains(p.ID) && !p.IsBankProblem && !p.Contests.Any())
+            .Where(p => problemIds.Contains(p.ID) && !p.IsBankProblem && !p.Contests.Any() &&
+                        !_dbContext.ProblemStudents.Any(ps => ps.ProblemId == p.ID) &&
+                        !_dbContext.ProblemBankSubmissions.Any(b => b.ProblemId == p.ID))
             .ToListAsync();
 
         if (orphans.Count == 0) return;

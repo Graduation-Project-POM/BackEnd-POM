@@ -156,12 +156,12 @@ public class ProblemsController : ControllerBase
 
     [HttpGet("{id}/submissions")]
     [Authorize(Roles = "Admin,Trainer")]
-    public async Task<ActionResult<IEnumerable<SubmissionResponseDto>>> GetSubmissions(int id)
+    public async Task<ActionResult<IEnumerable<SubmissionResponseDto>>> GetSubmissions(int id, [FromQuery] int? contestId)
     {
         if (id <= 0)
             return BadRequest("Invalid ID");
 
-        return Ok(await _Problemservice.GetSubmissions(id));
+        return Ok(await _Problemservice.GetSubmissions(id, contestId));
     }
 
     [HttpGet("my/submissions")]

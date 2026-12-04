@@ -1,4 +1,4 @@
-using MIO.Core.Enums;
+﻿using MIO.Core.Enums;
 
 namespace MIO.Core.DTOs.ProblemDTOs;
 
@@ -7,6 +7,8 @@ public class SubmissionResponseDto
     public int Id { get; set; }
     public int ProblemId { get; set; }
     public int StudentId { get; set; }
+    public int? ContestId { get; set; }
+    public string? ContestTitle { get; set; }
     public string StudentName { get; set; }
     public string? StudentEmail { get; set; }
     public string? SolutionText { get; set; }

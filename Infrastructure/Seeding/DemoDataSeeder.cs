@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Regex = System.Text.RegularExpressions.Regex;
 using RegexOptions = System.Text.RegularExpressions.RegexOptions;
 using Microsoft.Data.SqlClient;
@@ -230,7 +230,7 @@ public static class DemoDataSeeder
                     if (outcome < 0) continue;
 
                     var sid = studentIds[members[(r + rotation) % members.Length]];
-                    if (await db.ProblemStudents.AnyAsync(x => x.ProblemId == problem.ID && x.StudentId == sid)) continue;
+                    if (await db.ProblemStudents.AnyAsync(x => x.ContestId == contest.Id && x.ProblemId == problem.ID && x.StudentId == sid)) continue;
 
                     var variant = sp.Variants[outcome];
                     var submittedAt = running
@@ -240,7 +240,7 @@ public static class DemoDataSeeder
 
                     db.ProblemStudents.Add(new ProblemStudent
                     {
-                        ProblemId = problem.ID, StudentId = sid,
+                        ContestId = contest.Id, ProblemId = problem.ID, StudentId = sid,
                         SubmittedSolutionText = Bidi(variant.Text), SubmittedAt = submittedAt,
                         Score = ended ? variant.Score : null,
                         Feedback = ended ? Bidi(variant.Feedback) : null,
@@ -323,9 +323,9 @@ public static class DemoDataSeeder
             var rows = await db.ContestStudents.Where(cs => cs.ContestId == contest.Id).ToListAsync();
             foreach (var cs in rows)
             {
-                var subs = db.ProblemStudents.Where(ps => ps.StudentId == cs.StudentId && problemIds.Contains(ps.ProblemId));
+                var subs = db.ProblemStudents.Where(ps => ps.ContestId == contest.Id && ps.StudentId == cs.StudentId && problemIds.Contains(ps.ProblemId));
                 cs.Score = await subs.Where(ps => ps.Score != null).SumAsync(ps => (int?)ps.Score) ?? 0;
-                cs.ProblemSolved = await db.CountContestProblemsSubmittedAsync(cs.StudentId, problemIds);
+                cs.ProblemSolved = await db.CountContestProblemsSubmittedAsync(cs.StudentId, contest.Id, problemIds);
                 var last = await subs.MaxAsync(ps => (DateTime?)ps.SubmittedAt);
                 cs.TimeToFinishTheContest = last == null ? 0 : Math.Round((last.Value - contest.StartAt).TotalMinutes, 1);
             }

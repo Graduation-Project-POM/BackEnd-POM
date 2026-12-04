@@ -139,17 +139,19 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
 
         await EnsureCanManageGroupAsync(id);
 
-        // Deleting a group also deletes the contests assigned to it. Removing the
-        // Contest rows cascades to their participants (ContestStudents), their
-        // problem links (ContestProblem) and the GroupContest links, so no
-        // orphaned contest data is left behind. Students' solved history
-        // (ProblemStudents) is keyed to Problem, not Contest, so it is preserved.
+        // Deleting a group archives (soft-deletes) the contests assigned to it, so
+        // they disappear from every list while their submissions, grades and
+        // participants stay linked to them. The GroupContest links go with the group.
         var contests = await db.Contests
-            .Where(c => db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id))
+            .Where(c => !c.IsDeleted && db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id))
             .ToListAsync();
 
-        if (contests.Count > 0)
-            db.Contests.RemoveRange(contests);
+        var now = DateTime.UtcNow;
+        foreach (var contest in contests)
+        {
+            contest.IsDeleted = true;
+            contest.DeletedAt = now;
+        }
 
         db.Groups.Remove(group);
         await db.SaveChangesAsync();
@@ -166,12 +168,12 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
 
         await EnsureCanViewGroupAsync(groupId);
 
-        // Problems that belong to this group's contests — the pool a member's
-        // "solved" count is measured against.
-        var groupProblemIds = await db.GroupContests
+        // This group's contests — a member's "solved" count is the number of their
+        // submissions made in these contests (to problems still in the contest).
+        // Archived contests are included: archiving never erases a member's work.
+        var groupContestIds = await db.GroupContests
             .Where(gc => gc.GroupId == groupId)
-            .SelectMany(gc => gc.Contest.Problems.Select(p => p.ID))
-            .Distinct()
+            .Select(gc => gc.ContestId)
             .ToListAsync();
 
         return await db.GroupStudents
@@ -184,7 +186,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
                 // has submitted a solution for.
                 db.ProblemStudents.Count(ps =>
                     ps.StudentId == gs.StudentId &&
-                    groupProblemIds.Contains(ps.ProblemId))
+                    groupContestIds.Contains(ps.ContestId) &&
+                    ps.Contest.Problems.Any(p => p.ID == ps.ProblemId))
             ))
             .ToListAsync();
     }
@@ -260,7 +263,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
         await EnsureCanViewGroupAsync(groupId);
 
         var contests = await db.GroupContests
-            .Where(gc => gc.GroupId == groupId)
+            .Where(gc => gc.GroupId == groupId && !gc.Contest.IsDeleted)
             .Select(gc => new GroupContestDto(
                 gc.ContestId,
                 gc.Contest.Title,
@@ -282,7 +285,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
 
         await EnsureCanManageGroupAsync(groupId);
 
-        bool contestExists = await db.Contests.AnyAsync(c => c.Id == contestId);
+        bool contestExists = await db.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
         if (!contestExists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
@@ -325,6 +328,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
         var contests = await db.GroupStudents
             .Where(gs => gs.StudentId == studentId)
             .SelectMany(gs => gs.Group.GroupContests)
+            .Where(gc => !gc.Contest.IsDeleted)
             .Select(gc => new GroupContestDto(
                 gc.ContestId,
                 gc.Contest.Title,

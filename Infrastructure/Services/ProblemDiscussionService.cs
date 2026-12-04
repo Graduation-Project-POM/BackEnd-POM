@@ -25,7 +25,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
     {
         var problem = await _context.Problems
             .AsNoTracking()
-            .FirstOrDefaultAsync(p => p.ID == problemId);
+            .FirstOrDefaultAsync(p => p.ID == problemId && !p.IsDeleted);
 
         var notFound = new AppException(
             $"Problem with ID {problemId} not found",
@@ -50,7 +50,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
         // Same rule as ProblemService.GetById: a trainer whose group has a contest
         // containing this problem can read it, even if another user created it.
         var managesContainingContest = myTrainerId != null && await _context.Contests
-            .AnyAsync(c => c.Problems.Any(p => p.ID == problemId) &&
+            .AnyAsync(c => !c.IsDeleted && c.Problems.Any(p => p.ID == problemId) &&
                            (c.TrainerId == myTrainerId ||
                             _context.GroupContests.Any(gc => gc.ContestId == c.Id && gc.Group.TrainerId == myTrainerId)));
         var trainerCanSee = ownsProblem || managesContainingContest;

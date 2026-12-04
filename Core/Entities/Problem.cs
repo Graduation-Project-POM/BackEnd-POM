@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using MIO.Core.Entities;
@@ -51,4 +51,10 @@ public class Problem
     
     public ICollection<Contest> Contests { get; set; } = [];
     public ICollection<ProblemStudent> ProblemStudents { get; set; } = [];
+
+    // Soft delete: a problem that has submissions is never hard-deleted (that would
+    // cascade away student work and grades). It is hidden from problem lists and
+    // closed to new submissions, but its submissions, grades and contest results stay.
+    public bool IsDeleted { get; set; }
+    public DateTime? DeletedAt { get; set; }
 }
