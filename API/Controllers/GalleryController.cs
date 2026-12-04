@@ -1,6 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.DTOs.StudentDtos;
 using MIO2.Core.DTOs.GalleryDtos;
 using MIO2.Core.Interfaces;

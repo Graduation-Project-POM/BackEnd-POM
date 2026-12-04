@@ -1,6 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.DTOs.ContestDTOs;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO.Core.Entities;

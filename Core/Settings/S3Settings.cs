@@ -1,4 +1,4 @@
-﻿namespace MIO2.API.Settings
+﻿namespace MIO.Core.Settings
 {
     public class S3Settings
     {    

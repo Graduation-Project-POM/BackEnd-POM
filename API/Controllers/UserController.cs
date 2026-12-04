@@ -1,8 +1,8 @@
+﻿using MIO.Core.Settings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using MIO.API.Authentication;
 using MIO.Core.DTOs;
 using MIO.Core.DTOs.UserDtos;
 using MIO.Core.Entities;

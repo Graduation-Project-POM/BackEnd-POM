@@ -1,7 +1,7 @@
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Infrastructure;
 using System.Security.Claims;
 using System.Text;

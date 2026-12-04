@@ -1,4 +1,4 @@
-﻿namespace MIO.API.Settings
+﻿namespace MIO.Core.Settings
 {
     public class EmailSettings
     {

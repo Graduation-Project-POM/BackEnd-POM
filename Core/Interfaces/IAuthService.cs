@@ -1,4 +1,5 @@
-﻿using MIO.Core.DTOs;
+﻿using MIO.Core.Settings;
+using MIO.Core.DTOs;
 using MIO.Core.Entities;
 
 namespace MIO2.Core.Interfaces;

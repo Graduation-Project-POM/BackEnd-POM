@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MIO.API.Authentication;
-using MIO.API.Settings;
+using MIO.Core.DTOs;
+using MIO.Core.Settings;
 using MIO.Core.DTOs.TrainerDtos;
 using MIO.Core.DTOs.UserDtos;
 using MIO.Core.Entities;

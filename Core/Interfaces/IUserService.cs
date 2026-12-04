@@ -1,5 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
-using MIO.API.Authentication;
+﻿using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs;
 using MIO.Core.DTOs.UserDtos;
 using MIO.Core.Entities;

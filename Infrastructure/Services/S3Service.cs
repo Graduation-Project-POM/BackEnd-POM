@@ -1,5 +1,5 @@
 ﻿using Amazon.S3.Model;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.Enums;
 
 namespace MIO2.Infrastructure.Services
@@ -8,7 +8,6 @@ namespace MIO2.Infrastructure.Services
     using Amazon.S3;
     using Amazon.S3.Transfer;
     using Microsoft.Extensions.Options;
-    using MIO2.API.Settings;
     using MIO2.Core.Interfaces;
 
     public class S3Service: IS3Service

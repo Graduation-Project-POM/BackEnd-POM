@@ -1,5 +1,5 @@
 ﻿using System.Security.Claims;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 
 namespace MIO.API.Middlewares
 {

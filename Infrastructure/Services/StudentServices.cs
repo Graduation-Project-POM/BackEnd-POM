@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.DTOs.StudentDTO;
 using MIO.Core.DTOs.StudentDtos;
 using MIO.Core.DTOs.UserDtos;

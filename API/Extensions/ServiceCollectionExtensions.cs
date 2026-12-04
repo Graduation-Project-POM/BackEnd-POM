@@ -1,11 +1,10 @@
 ﻿using Microsoft.AspNetCore.Authorization;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
 using MIO2.API.Authorization;
 using MIO2.API.Authorization.Trainer;
 using MIO2.API.Authorization.Contest;
-using MIO2.API.Settings;
 using MIO2.Core.Interfaces;
 using MIO2.Infrastructure.Events;
 using MIO2.Infrastructure.Services;

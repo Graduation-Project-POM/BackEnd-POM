@@ -5,7 +5,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.IdentityModel.Tokens;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.DTOs;
 using MIO.Core.Entities;
 using MIO.Infrastructure;

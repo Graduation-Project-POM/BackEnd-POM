@@ -1,6 +1,6 @@
 ﻿using Amazon.S3.Model;
 using Amazon.S3.Transfer;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.Entities;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure;

@@ -1,7 +1,7 @@
 ﻿using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO.Core.Entities;
 using MIO.Core.Enums;

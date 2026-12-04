@@ -1,4 +1,5 @@
-﻿
+﻿namespace MIO.Core.Settings
+{
     public class JwtOptions
     {
             public string Issuer { get; set; }
@@ -6,4 +7,4 @@
             public int lifetime { get; set; }
             public string signingkey { get; set; }
     }
-
+}

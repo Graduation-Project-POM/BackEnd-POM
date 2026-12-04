@@ -3,7 +3,7 @@ using MailKit.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MimeKit;
-using MIO.API.Settings;
+using MIO.Core.Settings;
 using MIO.Core.Interfaces;
 
 

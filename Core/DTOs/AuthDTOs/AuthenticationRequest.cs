@@ -1,4 +1,4 @@
-﻿namespace MIO.API.Authentication
+﻿namespace MIO.Core.DTOs
 {
     public class AuthenticationRequest
     {

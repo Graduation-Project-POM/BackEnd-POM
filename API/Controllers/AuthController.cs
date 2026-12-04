@@ -1,8 +1,8 @@
-﻿using System.Security.Claims;
+﻿using MIO.Core.Settings;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using MIO.API.Authentication;
 using MIO.Core.DTOs;
 using MIO.Core.Interfaces;
 using MIO2.Core.Interfaces;

@@ -1,6 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using MIO.Core.Entities;
-using MIO.Infrastructure.Services;
 namespace MIO.Core.DTOs.TrainerDtos
 {
     public class CreateTrainerDTO

@@ -1,5 +1,5 @@
-using Microsoft.EntityFrameworkCore;
-using MIO.API.Settings;
+﻿using Microsoft.EntityFrameworkCore;
+using MIO.Core.Settings;
 using MIO.Core.DTOs;
 using MIO.Core.Entities;
 using MIO.Core.Interfaces;
