@@ -1,10 +1,9 @@
-﻿namespace MIO.Core.Enums
+namespace MIO.Core.Enums
 {
-    public enum Role 
+    public enum Role
     {
-        Admin=1,
-        SuperUser,
-        Trainer,
-        Student
+        Admin = 1,
+        Trainer = 2,
+        Student = 3
     }
 }
