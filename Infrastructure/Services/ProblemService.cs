@@ -360,6 +360,8 @@ public class ProblemService : IProblemServices
             await _context.SaveChangesAsync();
         }
 
+        await EnsureCanSubmitToContestAsync(problemId, student.Id);
+
         if (string.IsNullOrWhiteSpace(dto.SolutionText) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))
             throw new AppException("You must provide a solution text or a photo", StatusCodes.Status400BadRequest);
 
@@ -536,6 +538,67 @@ public class ProblemService : IProblemServices
             .AnyAsync(c => c.Problems.Any(p => p.ID == problemId) &&
                            (c.TrainerId == trainerId ||
                             _context.GroupContests.Any(gc => gc.ContestId == c.Id && gc.Group.TrainerId == trainerId)));
+    }
+
+    /// <summary>
+    /// Server-side rules for creating or updating a contest submission. The request carries only
+    /// the problem id, so every contest that contains the problem is considered; the submission is
+    /// accepted when at least one of them has the student as a participant, is not cancelled and
+    /// is running now (StartAt &lt;= UtcNow &lt; EndAt). Otherwise the most specific reason is returned.
+    /// Participants are the same as for the contest pages and leaderboard: members of a group
+    /// linked to the contest, or students enrolled directly in ContestStudents.
+    /// </summary>
+    private async Task EnsureCanSubmitToContestAsync(int problemId, int studentId)
+    {
+        var now = DateTime.UtcNow;
+
+        var contests = await _context.Contests
+            .Where(c => c.Problems.Any(p => p.ID == problemId))
+            .Select(c => new
+            {
+                c.Status,
+                c.StartAt,
+                c.EndAt,
+                IsParticipant =
+                    _context.GroupContests.Any(gc => gc.ContestId == c.Id &&
+                                                     gc.Group.GroupStudents.Any(gs => gs.StudentId == studentId)) ||
+                    c.ContestStudents.Any(cs => cs.StudentId == studentId),
+            })
+            .ToListAsync();
+
+        if (contests.Count == 0)
+            throw new AppException(
+                "NOT_A_CONTEST_PROBLEM",
+                "This problem does not belong to any contest. Problem bank solutions are submitted through the problem bank.",
+                StatusCodes.Status400BadRequest);
+
+        var eligible = contests.Where(c => c.IsParticipant).ToList();
+        if (eligible.Count == 0)
+            throw new AppException(
+                "NOT_CONTEST_PARTICIPANT",
+                "You are not a participant in the contest this problem belongs to.",
+                StatusCodes.Status403Forbidden);
+
+        var active = eligible.Where(c => c.Status != ContestStatus.Cancelled).ToList();
+        if (active.Count == 0)
+            throw new AppException(
+                "CONTEST_CANCELLED",
+                "This contest has been cancelled; submissions are closed.",
+                StatusCodes.Status409Conflict);
+
+        if (active.Any(c => c.StartAt <= now && now < c.EndAt))
+            return;
+
+        if (active.Any(c => now < c.StartAt))
+            throw new AppException(
+                "CONTEST_NOT_STARTED",
+                "The contest has not started yet; submissions open when it starts.",
+                StatusCodes.Status409Conflict);
+
+        throw new AppException(
+            "CONTEST_ENDED",
+            "The contest has ended; submissions are closed.",
+            StatusCodes.Status409Conflict);
     }
 
     /// <summary>A graded contest submission is final: the student can no longer change or delete it.</summary>
@@ -1212,6 +1275,10 @@ public class ProblemService : IProblemServices
 
         // Deleting and resubmitting would be a way around the "no edits after grading" rule.
         EnsureNotGraded(submission);
+
+        // Same window as submitting: a contest submission can only be withdrawn while
+        // the contest is running (and not cancelled), not after it has ended.
+        await EnsureCanSubmitToContestAsync(submission.ProblemId, myStudentId);
 
         _context.ProblemStudents.Remove(submission);
         await _context.SaveChangesAsync();
