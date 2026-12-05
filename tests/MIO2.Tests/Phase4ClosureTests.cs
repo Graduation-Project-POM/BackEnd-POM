@@ -114,17 +114,23 @@ public class RegistrationEnumerationTests(ApiFixture api)
     [Fact]
     public async Task Simultaneous_registrations_for_one_address_create_one_account_and_all_get_the_same_answer()
     {
-        var email = $"{NewName()}@example.test";
-        var before = await UserCountAsync();
+        // Several rounds with many parallel requests: a request that loses the race at any
+        // point (first check, second check, or the unique index) must answer like the winner.
+        // An earlier version could answer "409 EMAIL_EXISTS" from the second check.
+        for (var round = 0; round < 6; round++)
+        {
+            var email = $"{NewName()}@example.test";
+            var before = await UserCountAsync();
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => RegisterAsync(Body(NewName(), email))));
+            var responses = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => RegisterAsync(Body(NewName(), email))));
 
-        var signatures = new List<string>();
-        foreach (var response in responses) signatures.Add(await SignatureAsync(response));
-        Assert.Single(signatures.Distinct());
-        Assert.StartsWith("200|", signatures[0]);
-        Assert.Equal(before + 1, await UserCountAsync());
-        Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.Email == email)));
+            var signatures = new List<string>();
+            foreach (var response in responses) signatures.Add(await SignatureAsync(response));
+            Assert.Single(signatures.Distinct());
+            Assert.StartsWith("200|", signatures[0]);
+            Assert.Equal(before + 1, await UserCountAsync());
+            Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.Email == email)));
+        }
     }
 
     [Fact]

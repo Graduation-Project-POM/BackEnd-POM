@@ -239,7 +239,17 @@ namespace MIO.Infrastructure.Services
                 return new CreatedUserResult { User = null, ActivationLinkSent = false };
             }
 
-            var userName = await ResolveUserName(userDTO);
+            string userName;
+            try
+            {
+                userName = await ResolveUserName(userDTO);
+            }
+            catch (AppException ex) when (ex.ErrorCode == "EMAIL_EXISTS")
+            {
+                // Another request registered this address a moment ago, after the check
+                // above. Same generic answer; this must never surface as "address taken".
+                return new CreatedUserResult { User = null, ActivationLinkSent = false };
+            }
             var phoneNumber = normalizedPhone;
 
             var user = new User
