@@ -55,6 +55,9 @@ public class ContestService:IContestService
         if (group == null)
             throw new AppException($"Group with ID {createContestDTO.GroupId} not found", StatusCodes.Status404NotFound);
 
+        if (group.IsArchived)
+            throw new AppException("GROUP_ARCHIVED", "This group is archived and can no longer be changed.", StatusCodes.Status409Conflict);
+
         // Role-based enforcement: a trainer may only assign a contest to a group
         // they own. Admins may assign to any group.
         if (!isAdmin && group.TrainerId != trainerId)
@@ -506,6 +509,9 @@ public class ContestService:IContestService
             var newGroup = await _dbContext.Groups.FirstOrDefaultAsync(g => g.Id == dto.GroupId.Value);
             if (newGroup == null)
                 throw new AppException($"Group with ID {dto.GroupId.Value} not found", StatusCodes.Status404NotFound);
+
+            if (newGroup.IsArchived && !await _dbContext.GroupContests.AnyAsync(gc => gc.ContestId == contest.Id && gc.GroupId == newGroup.Id))
+                throw new AppException("GROUP_ARCHIVED", "This group is archived and can no longer be changed.", StatusCodes.Status409Conflict);
 
             if (!isAdmin && newGroup.TrainerId != trainerId)
                 throw new AppException("You can only assign contests to your own groups.", StatusCodes.Status403Forbidden);

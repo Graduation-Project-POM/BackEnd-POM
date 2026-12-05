@@ -24,10 +24,21 @@ public class GroupController : ControllerBase
     // GET /group
     [HttpGet]
     [Authorize(Roles = "Admin,Trainer")]
-    public async Task<ActionResult<IEnumerable<GroupResponseDto>>> GetAll()
+    public async Task<ActionResult<IEnumerable<GroupResponseDto>>> GetAll([FromQuery] bool includeArchived = false)
     {
-        var groups = await _groupService.GetAllAsync();
+        // Archived groups are left out unless asked for.
+        var groups = await _groupService.GetAllAsync(includeArchived);
         return Ok(groups);
+    }
+
+    // POST /group/5/archive — closes a group and keeps everything in it. This is how a
+    // group whose contests have results is retired; such a group can never be deleted.
+    [HttpPost("{id:int}/archive")]
+    [Authorize(Roles = "Admin,Trainer")]
+    public async Task<ActionResult> Archive(int id)
+    {
+        await _groupService.ArchiveAsync(id);
+        return Ok(new { message = "Group archived" });
     }
 
     // GET /group/my — groups the logged-in student is a member of.

@@ -830,7 +830,7 @@ public class AccountLinkLimitAndConfigurationTests(ApiFixture api)
 
 /// <summary>SEC-18: the time a sign-in takes must not tell whether the name exists.</summary>
 [Collection(ApiCollection.Name)]
-public class SignInTimingTests(ApiFixture api)
+public class SignInTimingTests(ApiFixture api, Xunit.Abstractions.ITestOutputHelper output)
 {
     [Fact]
     public async Task Unknown_name_and_wrong_password_take_comparable_time()
@@ -862,6 +862,7 @@ public class SignInTimingTests(ApiFixture api)
         // order. The bounds are wide on purpose: this runs on a shared machine, in-process,
         // and cannot show small differences (see PHASE_4_COMPLETION_REPORT, timing section).
         var ratio = unknown / known;
+        output.WriteLine($"TIMING median known-name {known:0.0} ms; unknown-name {unknown:0.0} ms; ratio {ratio:0.00} (9 samples each)");
         Assert.True(ratio is > 0.5 and < 2.0, $"median known {known:0.0} ms, unknown {unknown:0.0} ms, ratio {ratio:0.00}");
         Assert.True(unknown > 5, $"an unknown name answered in {unknown:0.0} ms — the password hash seems to be skipped");
     }

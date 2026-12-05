@@ -4,7 +4,8 @@ namespace MIO2.Core.Interfaces;
 
 public interface IGroupService
 {
-    Task<IEnumerable<GroupResponseDto>> GetAllAsync();
+    Task<IEnumerable<GroupResponseDto>> GetAllAsync(bool includeArchived = false);
+    Task<bool> ArchiveAsync(int id);
     Task<GroupResponseDto?> GetByIdAsync(int id);
 
     Task<GroupResponseDto> CreateAsync(CreateGroupDto dto);

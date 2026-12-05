@@ -9,5 +9,7 @@ public record GroupResponseDto(
     int StudentCount,
     string? TrainerName,
     string? TrainerEmail,
-    string? TrainerSpecialization
+    string? TrainerSpecialization,
+    bool IsArchived = false,
+    DateTime? ArchivedAt = null
 );

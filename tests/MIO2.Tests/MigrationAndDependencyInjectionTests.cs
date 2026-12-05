@@ -23,7 +23,7 @@ public class MigrationTests(ApiFixture api)
             (await db.Database.GetAppliedMigrationsAsync()).ToList(),
             (await db.Database.GetPendingMigrationsAsync()).ToList()));
 
-        Assert.Equal(52, all.Count);
+        Assert.Equal(53, all.Count);
         Assert.Equal(all, applied);
         Assert.Empty(pending);
     }

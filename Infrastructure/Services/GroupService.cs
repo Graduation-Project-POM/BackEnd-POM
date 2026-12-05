@@ -14,7 +14,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     // OD-48: students never receive their trainer's e-mail address.
     private bool ShowTrainerEmail => currentUser.Role != "Student";
 
-    public async Task<IEnumerable<GroupResponseDto>> GetAllAsync()
+    public async Task<IEnumerable<GroupResponseDto>> GetAllAsync(bool includeArchived = false)
     {
         var showTrainerEmail = ShowTrainerEmail;
         var isAdmin = currentUser.Role == "Admin";
@@ -24,7 +24,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Select(t => (int?)t.Id)
             .FirstOrDefaultAsync();
 
-        var query = db.Groups.AsQueryable();
+        var query = db.Groups.Where(g => includeArchived || !g.IsArchived);
 
         if (!isAdmin)
         {
@@ -42,7 +42,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 g.Id, g.Name, g.Description, g.StartDate, g.TrainerId ?? 0, g.GroupStudents.Count,
                 g.Trainer != null ? ((g.Trainer.User.FirstName + " " + g.Trainer.User.LastName).Trim()) : null,
                 g.Trainer != null && showTrainerEmail ? g.Trainer.User.Email : null,
-                g.Trainer != null ? g.Trainer.Specialization : null))
+                g.Trainer != null ? g.Trainer.Specialization : null,
+                g.IsArchived, g.ArchivedAt))
             .ToListAsync();
     }
 
@@ -55,7 +56,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 g.Id, g.Name, g.Description, g.StartDate, g.TrainerId ?? 0, g.GroupStudents.Count,
                 g.Trainer != null ? ((g.Trainer.User.FirstName + " " + g.Trainer.User.LastName).Trim()) : null,
                 g.Trainer != null && showTrainerEmail ? g.Trainer.User.Email : null,
-                g.Trainer != null ? g.Trainer.Specialization : null))
+                g.Trainer != null ? g.Trainer.Specialization : null,
+                g.IsArchived, g.ArchivedAt))
             .FirstOrDefaultAsync();
 
         if (group is null)
@@ -187,6 +189,57 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         return true;
     }
 
+    /// <summary>
+    /// Archives a group (OD-46): everything is kept — the group, its members, its trainer,
+    /// its contests and their results — and none of its contests is archived with it.
+    /// Refused while a contest of the group is running, and while it still has an upcoming
+    /// contest (that contest has to be moved or archived first).
+    /// </summary>
+    public async Task<bool> ArchiveAsync(int id)
+    {
+        var group = await db.Groups.FindAsync(id);
+        if (group is null)
+            throw new AppException($"Group with ID {id} not found", StatusCodes.Status404NotFound);
+
+        await EnsureCanManageGroupAsync(id);
+
+        if (group.IsArchived)
+            return true;
+
+        var now = time.GetUtcNow().UtcDateTime;
+        var open = await db.Contests
+            .Where(c => !c.IsDeleted && c.Status != MIO.Core.Enums.ContestStatus.Cancelled && c.EndAt > now &&
+                        db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id))
+            .Select(c => new { c.StartAt })
+            .ToListAsync();
+
+        if (open.Any(c => c.StartAt <= now))
+            throw new AppException(
+                "CONTEST_RUNNING",
+                "This group has a running contest. Wait until it ends or cancel it before archiving the group.",
+                StatusCodes.Status409Conflict);
+
+        if (open.Count > 0)
+            throw new AppException(
+                "GROUP_HAS_UPCOMING_CONTESTS",
+                "This group still has an upcoming contest. Move that contest to another group or archive it first.",
+                StatusCodes.Status409Conflict);
+
+        group.IsArchived = true;
+        group.ArchivedAt = now;
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    private async Task EnsureGroupIsActiveAsync(int groupId)
+    {
+        if (await db.Groups.AnyAsync(g => g.Id == groupId && g.IsArchived))
+            throw new AppException(
+                "GROUP_ARCHIVED",
+                "This group is archived and can no longer be changed.",
+                StatusCodes.Status409Conflict);
+    }
+
     // ── Students ──────────────────────────────────────────────
 
     public async Task<IEnumerable<GroupStudentDto>> GetStudentsAsync(int groupId)
@@ -228,6 +281,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             throw new AppException($"Group with ID {groupId} not found", StatusCodes.Status404NotFound);
 
         await EnsureCanManageGroupAsync(groupId);
+        await EnsureGroupIsActiveAsync(groupId);
 
         var existingStudentIds = await db.GroupStudents
             .Where(gs => gs.GroupId == groupId)
@@ -280,6 +334,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     public async Task<bool> RemoveStudentAsync(int groupId, int studentId)
     {
         await EnsureCanManageGroupAsync(groupId);
+        // The roster of an archived group is part of its history.
+        await EnsureGroupIsActiveAsync(groupId);
 
         // Removal ends the student's participation in the group's contests at once. It
         // waits for any submission of that student that is being written right now, and
@@ -332,6 +388,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             throw new AppException($"Group with ID {groupId} not found", StatusCodes.Status404NotFound);
 
         await EnsureCanManageGroupAsync(groupId);
+        await EnsureGroupIsActiveAsync(groupId);
 
         bool contestExists = await db.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
         if (!contestExists)
@@ -439,14 +496,17 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         var showTrainerEmail = ShowTrainerEmail;
 
+        // A student's group list shows active groups only. Their contests in an archived
+        // group stay reachable through the contest pages.
         return await db.GroupStudents
-            .Where(gs => gs.StudentId == studentId)
+            .Where(gs => gs.StudentId == studentId && !gs.Group.IsArchived)
             .Select(gs => gs.Group)
             .Select(g => new GroupResponseDto(
                 g.Id, g.Name, g.Description, g.StartDate, g.TrainerId ?? 0, g.GroupStudents.Count,
                 g.Trainer != null ? ((g.Trainer.User.FirstName + " " + g.Trainer.User.LastName).Trim()) : null,
                 g.Trainer != null && showTrainerEmail ? g.Trainer.User.Email : null,
-                g.Trainer != null ? g.Trainer.Specialization : null))
+                g.Trainer != null ? g.Trainer.Specialization : null,
+                g.IsArchived, g.ArchivedAt))
             .ToListAsync();
     }
 

@@ -10,6 +10,12 @@ public class Group
     public DateOnly StartDate { get; set; } = DateOnly.FromDateTime(DateTime.Now);
 
     public int? TrainerId { get; set; }
+
+    // An archived group is closed: it keeps its members, trainer, contests and every
+    // result, but it is left out of the default lists and nothing can be added to it.
+    // Used for groups whose contests have history, which can never be deleted.
+    public bool IsArchived { get; set; }
+    public DateTime? ArchivedAt { get; set; }
     public Trainer? Trainer { get; set; }
 
     public ICollection<GroupStudent> GroupStudents { get; set; } = [];
