@@ -12,3 +12,19 @@ obj/
 # OS
 .DS_Store
 Thumbs.db
+
+# IDE settings (may contain local data-source credentials)
+.idea/
+*.DotSettings.user
+
+# Local configuration and secrets - never commit
+secrets.json
+appsettings.*.local.json
+appsettings.Local.json
+.env
+.env.*
+!.env.example
+
+# User uploads (keep the folder, not its contents)
+wwwroot/uploads/*
+!wwwroot/uploads/.gitkeep
