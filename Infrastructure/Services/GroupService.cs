@@ -9,7 +9,7 @@ using MIO2.Core.Interfaces;
 
 namespace MIO.Infrastructure.Services;
 
-public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time) : IGroupService
+public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time, ContestAccessService contestAccess) : IGroupService
 {
     public async Task<IEnumerable<GroupResponseDto>> GetAllAsync()
     {
@@ -147,6 +147,15 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .ToListAsync();
 
         var now = time.GetUtcNow().UtcDateTime;
+
+        // Deleting the group would archive its contests; a running contest cannot be
+        // archived (it has to be cancelled first), so the group cannot be deleted either.
+        if (contests.Any(contest => ContestLifecycle.GetStatus(contest, now) == MIO.Core.Enums.ContestStatus.Running))
+            throw new AppException(
+                "CONTEST_RUNNING",
+                "This group has a running contest. Cancel the contest or wait until it ends before deleting the group.",
+                StatusCodes.Status409Conflict);
+
         foreach (var contest in contests)
         {
             contest.IsDeleted = true;
@@ -221,6 +230,15 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Except(students.Select(s => s.Id))
             .ToList();
 
+        // Only accepted students can join a group. If any requested student is still
+        // awaiting approval the whole request is refused and nobody is added.
+        var notAccepted = students.Where(s => !s.IsAccepted).Select(s => s.Id).Order().ToList();
+        if (notAccepted.Count > 0)
+            throw new AppException(
+                "STUDENT_NOT_ACCEPTED",
+                $"Students who are awaiting approval cannot be added to a group: {string.Join(", ", notAccepted)}.",
+                StatusCodes.Status400BadRequest);
+
         var groupStudents = students.Select(s => new GroupStudent
         {
             GroupId = groupId,
@@ -241,6 +259,13 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     {
         await EnsureCanManageGroupAsync(groupId);
 
+        // Removal ends the student's participation in the group's contests at once. It
+        // waits for any submission of that student that is being written right now, and
+        // every submission after it sees the removal. Nothing else is touched: earlier
+        // submissions, grades and feedback stay exactly as they are.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await contestAccess.AcquireParticipationLockAsync(studentId, exclusive: true);
+
         var entry = await db.GroupStudents
             .FirstOrDefaultAsync(gs => gs.GroupId == groupId && gs.StudentId == studentId);
 
@@ -249,6 +274,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         db.GroupStudents.Remove(entry);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return true;
     }
 

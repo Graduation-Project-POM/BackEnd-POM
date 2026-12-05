@@ -26,14 +26,16 @@ public class ProblemService : IProblemServices
     
     private readonly TimeProvider _time;
     private readonly ProblemAccessService _access;
+    private readonly ContestAccessService _contests;
 
     public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider,
-                          ProblemAccessService access)
+                          ProblemAccessService access, ContestAccessService contests)
     {
         _context = context;
         _currentUser = currentUser;
         _time = timeProvider;
         _access = access;
+        _contests = contests;
     }
 
     internal static List<ProblemExampleDto>? DeserializeExamples(string? json)
@@ -353,37 +355,47 @@ public class ProblemService : IProblemServices
                 StatusCodes.Status400BadRequest);
         var contestId = dto.ContestId.Value;
 
-        await EnsureCanSubmitToContestAsync(contestId, problemId, student.Id);
-
         if (string.IsNullOrWhiteSpace(dto.SolutionText) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))
             throw new AppException("You must provide a solution text or a photo", StatusCodes.Status400BadRequest);
 
-        // One submission per student per problem per contest. Resubmitting edits it —
-        // but only until it has been graded; after that the solution is final.
-        var submission = await _context.ProblemStudents
-            .FirstOrDefaultAsync(ps => ps.ContestId == contestId && ps.ProblemId == problemId && ps.StudentId == student.Id);
+        ProblemStudent? submission;
 
-        if (submission != null)
+        // Eligibility is checked and the submission written under the participation lock,
+        // so removing the student from the group cannot slip in between the check and
+        // the write (see ContestAccessService.AcquireParticipationLockAsync).
+        await using (var transaction = await _context.Database.BeginTransactionAsync())
         {
-            EnsureNotGraded(submission);
-            submission.SubmittedSolutionText = dto.SolutionText;
-            submission.SubmittedSolutionPhotoKey = dto.PhotoFileKey;
-            submission.SubmittedAt = _time.GetUtcNow().UtcDateTime;
-        }
-        else
-        {
-            submission = new ProblemStudent
+            await _contests.AcquireParticipationLockAsync(student.Id, exclusive: false);
+            await EnsureCanSubmitToContestAsync(contestId, problemId, student.Id);
+
+            // One submission per student per problem per contest. Resubmitting edits it —
+            // but only until it has been graded; after that the solution is final.
+            submission = await _context.ProblemStudents
+                .FirstOrDefaultAsync(ps => ps.ContestId == contestId && ps.ProblemId == problemId && ps.StudentId == student.Id);
+
+            if (submission != null)
             {
-                ContestId = contestId,
-                ProblemId = problemId,
-                StudentId = student.Id,
-                SubmittedSolutionText = dto.SolutionText,
-                SubmittedSolutionPhotoKey = dto.PhotoFileKey,
-                SubmittedAt = _time.GetUtcNow().UtcDateTime
-            };
-            _context.ProblemStudents.Add(submission);
+                EnsureNotGraded(submission);
+                submission.SubmittedSolutionText = dto.SolutionText;
+                submission.SubmittedSolutionPhotoKey = dto.PhotoFileKey;
+                submission.SubmittedAt = _time.GetUtcNow().UtcDateTime;
+            }
+            else
+            {
+                submission = new ProblemStudent
+                {
+                    ContestId = contestId,
+                    ProblemId = problemId,
+                    StudentId = student.Id,
+                    SubmittedSolutionText = dto.SolutionText,
+                    SubmittedSolutionPhotoKey = dto.PhotoFileKey,
+                    SubmittedAt = _time.GetUtcNow().UtcDateTime
+                };
+                _context.ProblemStudents.Add(submission);
+            }
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
         }
-        await _context.SaveChangesAsync();
 
         await RecomputeAggregatesAsync(problemId, student.Id, contestId);
         await _context.SaveChangesAsync();
@@ -407,7 +419,8 @@ public class ProblemService : IProblemServices
             throw new AppException($"Problem with ID {problemId} not found", StatusCodes.Status404NotFound);
 
         // Grading view (trainers/admins only), scoped to the contests the caller may
-        // grade: an admin sees every contest, a trainer only the contests they created.
+        // grade: an admin sees every contest; a trainer the contests they created and
+        // the contests assigned to a group they lead.
         // With contestId, only that contest's submissions are returned.
         var query = _context.ProblemStudents.Where(ps => ps.ProblemId == problemId);
 
@@ -415,23 +428,24 @@ public class ProblemService : IProblemServices
         {
             var contest = await _context.Contests
                 .Where(c => c.Id == contestId && !c.IsDeleted)
-                .Select(c => new { c.TrainerId })
+                .Select(c => new { c.Id, c.TrainerId })
                 .FirstOrDefaultAsync()
                 ?? throw new AppException("CONTEST_NOT_FOUND", $"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
-            await EnsureCanGradeContestAsync(contest.TrainerId);
+            await EnsureCanGradeContestAsync(contest.Id, contest.TrainerId);
             query = query.Where(ps => ps.ContestId == contestId);
         }
         else if (_currentUser.Role != "Admin")
         {
             var myTrainerId = await CurrentTrainerIdOrThrowAsync();
-            var ownsAContest = await _context.Contests
-                .AnyAsync(c => !c.IsDeleted && c.TrainerId == myTrainerId && c.Problems.Any(p => p.ID == problemId));
-            if (!ownsAContest)
-                throw new AppException(
-                    "NOT_CONTEST_OWNER",
-                    "Only the trainer who created this contest can grade its submissions.",
-                    StatusCodes.Status403Forbidden);
-            query = query.Where(ps => ps.Contest.TrainerId == myTrainerId);
+            var gradesAContest = await _context.Contests
+                .AnyAsync(c => !c.IsDeleted && c.Problems.Any(p => p.ID == problemId) &&
+                               (c.TrainerId == myTrainerId ||
+                                _context.GroupContests.Any(gc => gc.ContestId == c.Id && gc.Group.TrainerId == myTrainerId)));
+            if (!gradesAContest)
+                throw NotAllowedToGrade();
+            query = query.Where(ps =>
+                ps.Contest.TrainerId == myTrainerId ||
+                _context.GroupContests.Any(gc => gc.ContestId == ps.ContestId && gc.Group.TrainerId == myTrainerId));
         }
 
         // Drafts are included: "draft" only hides a solution from other students;
@@ -485,7 +499,7 @@ public class ProblemService : IProblemServices
                 "The contest this submission belongs to no longer exists or was archived.",
                 StatusCodes.Status404NotFound);
 
-        await EnsureCanGradeContestAsync(contest.TrainerId);
+        await EnsureCanGradeContestAsync(submission.ContestId, contest.TrainerId);
 
         // A cancelled contest is never graded; its existing grades stay as they are.
         if (ContestLifecycle.IsCancelled(contest.Status))
@@ -581,10 +595,6 @@ public class ProblemService : IProblemServices
                 c.StartAt,
                 c.EndAt,
                 HasProblem = c.Problems.Any(p => p.ID == problemId && !p.IsDeleted),
-                IsParticipant =
-                    _context.GroupContests.Any(gc => gc.ContestId == c.Id &&
-                                                     gc.Group.GroupStudents.Any(gs => gs.StudentId == studentId)) ||
-                    c.ContestStudents.Any(cs => cs.StudentId == studentId),
             })
             .FirstOrDefaultAsync();
 
@@ -605,7 +615,9 @@ public class ProblemService : IProblemServices
                     StatusCodes.Status400BadRequest);
         }
 
-        if (!contest.IsParticipant)
+        // Only current, accepted members of a group the contest is assigned to may take
+        // part. A legacy direct-enrollment row or an earlier submission grants nothing.
+        if (!await _contests.IsEligibleAsync(contestId, studentId))
             throw new AppException(
                 "NOT_CONTEST_PARTICIPANT",
                 "You are not a participant in this contest.",
@@ -652,18 +664,20 @@ public class ProblemService : IProblemServices
             ?? throw new AppException("FORBIDDEN", "Only trainers can grade submissions.", StatusCodes.Status403Forbidden);
     }
 
-    /// <summary>Contest grading: an admin, or the trainer who created that contest.</summary>
-    private async Task EnsureCanGradeContestAsync(int? contestTrainerId)
+    /// <summary>
+    /// Contest grading: an admin, the trainer who created the contest, or the trainer of a
+    /// group it is assigned to. It never depends on the submitting student's membership.
+    /// </summary>
+    private async Task EnsureCanGradeContestAsync(int contestId, int? contestTrainerId)
     {
-        if (_currentUser.Role == "Admin") return;
-
-        var myTrainerId = await CurrentTrainerIdOrThrowAsync();
-        if (contestTrainerId != myTrainerId)
-            throw new AppException(
-                "NOT_CONTEST_OWNER",
-                "Only the trainer who created this contest can grade its submissions.",
-                StatusCodes.Status403Forbidden);
+        if (!await _contests.CanGradeAsync(contestId, contestTrainerId))
+            throw NotAllowedToGrade();
     }
+
+    private static AppException NotAllowedToGrade() =>
+        new("NOT_CONTEST_OWNER",
+            "Only an admin, the contest's creator or the trainer of its group can grade its submissions.",
+            StatusCodes.Status403Forbidden);
 
     // Recomputes every counter affected by a student's submission to a problem
     // changing (submitted, deleted, or graded). "Solved" counts submitted
@@ -1332,6 +1346,14 @@ public class ProblemService : IProblemServices
             throw new AppException($"Submission {submissionId} not found", StatusCodes.Status404NotFound);
         if (submission.StudentId != myStudentId)
             throw new AppException("You can only change your own submissions", StatusCodes.Status403Forbidden);
+
+        // A student who is no longer eligible for the contest can read their earlier
+        // submission but can no longer change anything about it.
+        if (!await _contests.IsEligibleAsync(submission.ContestId, myStudentId))
+            throw new AppException(
+                "NOT_CONTEST_PARTICIPANT",
+                "You are not a participant in this contest.",
+                StatusCodes.Status403Forbidden);
 
         submission.IsPublished = isPublished;
         await _context.SaveChangesAsync();

@@ -19,12 +19,15 @@ public class ContestService:IContestService
     private readonly ICurrentUserService _currentUser;
 
     private readonly TimeProvider _time;
+    private readonly ContestAccessService _access;
 
-    public ContestService(AppDbContext dbContext,ICurrentUserService currentUserService, TimeProvider timeProvider)
+    public ContestService(AppDbContext dbContext,ICurrentUserService currentUserService, TimeProvider timeProvider,
+                          ContestAccessService access)
     {
         _dbContext=dbContext;
         _currentUser=currentUserService;
         _time = timeProvider;
+        _access = access;
     }
  
     
@@ -87,103 +90,18 @@ public class ContestService:IContestService
     }
     
 
-    public async Task<AddStudentsToContestResponseDTO> AddStudentToContest(int contestId, AddStudentsToContestDTO dto)
-    {
-
-        var contest = await _dbContext.Contests
-            .Include(c => c.ContestStudents)
-            .Include(c => c.Problems)
-            .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
-        if (contest == null)
-            throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
-
-        if (ContestLifecycle.IsCancelled(contest.Status))
-            throw new AppException(
-                "CONTEST_CANCELLED",
-                "This contest was cancelled and can no longer be changed.",
-                StatusCodes.Status409Conflict);
-
-        // An ended contest is read-only — no further roster changes.
-        if (ContestLifecycle.HasEnded(contest.EndAt, _time.GetUtcNow().UtcDateTime))
-            throw new AppException(
-                "CONTEST_ENDED",
-                "This contest has ended and can no longer be edited.",
-                StatusCodes.Status403Forbidden);
-
-        var existingStudentIds = contest.ContestStudents
-            .Select(cs => cs.StudentId)
-            .ToList();
-
-        var newStudentIds = dto.StudentIds
-            .Except(existingStudentIds)
-            .ToList();
-
-        var students = await _dbContext.Students
-            .Where(s => newStudentIds.Contains(s.Id))
-            .ToListAsync();
-
-        var missingIds = newStudentIds.Except(students.Select(s => s.Id)).ToList();
-
-        // Seed each new enrollment from existing graded submissions to the
-        // contest's problems, so students who already solved problems in the
-        // contest's question set arrive with the right Score / ProblemSolved
-        // instead of zeros (otherwise the leaderboard understates them until
-        // their next grading event).
-        var contestProblemIds = contest.Problems.Select(p => p.ID).ToList();
-        var studentIdList = students.Select(s => s.Id).ToList();
-
-        var priorSubs = contestProblemIds.Count == 0 || studentIdList.Count == 0
-            ? new List<SeedSubmission>()
-            : await _dbContext.ProblemStudents
-                .Where(ps => ps.ContestId == contestId &&
-                             studentIdList.Contains(ps.StudentId) &&
-                             contestProblemIds.Contains(ps.ProblemId))
-                .Select(ps => new SeedSubmission
-                {
-                    StudentId = ps.StudentId,
-                    ProblemId = ps.ProblemId,
-                    Score = ps.Score,
-                    Points = ps.Problem.Points
-                })
-                .ToListAsync();
-
-        var subsByStudent = priorSubs
-            .GroupBy(x => x.StudentId)
-            .ToDictionary(g => g.Key, g => g.ToList());
-
-        var contestStudents = students.Select(s =>
-        {
-            int score = 0;
-            int solved = 0;
-            if (subsByStudent.TryGetValue(s.Id, out var rows))
-            {
-                score = rows.Where(r => r.Score != null).Sum(r => r.Score!.Value);
-                // "Solved" = submitted a solution (see SolvedCounters); one per problem.
-                solved = rows.Select(r => r.ProblemId).Distinct().Count();
-            }
-            return new ContestStudent
-            {
-                ContestId = contestId,
-                StudentId = s.Id,
-                ProblemSolved = solved,
-                Score = score,
-                TimeToFinishTheContest = 0
-            };
-        });
-
-        _dbContext.ContestStudents.AddRange(contestStudents);
-        await _dbContext.SaveChangesAsync();
+    /// <summary>
+    /// Direct enrollment is retired: taking part in a contest comes only from membership
+    /// of a group the contest is assigned to. Existing enrollment rows are kept as history
+    /// and grant nothing; no new ones are created.
+    /// </summary>
+    public Task<AddStudentsToContestResponseDTO> AddStudentToContest(int contestId, AddStudentsToContestDTO dto) =>
+        throw new AppException(
+            "DIRECT_ENROLLMENT_RETIRED",
+            "Students can no longer be enrolled in a contest directly. Add them to the contest's group instead.",
+            StatusCodes.Status410Gone);
 
 
-
-        return new AddStudentsToContestResponseDTO
-        {
-            Message = $"{students.Count} students added successfully",
-            MissingIds = missingIds
-        };
-    }
-    
-    
     public async Task<List<ContestDTO>> GetContests()
     {
         var isAdmin = _currentUser.Role == "Admin";
@@ -352,11 +270,13 @@ public class ContestService:IContestService
         if (!contestExists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
-        // The student may only access a contest that belongs to one of their groups.
-        var hasAccess = await _dbContext.GroupContests
-            .AnyAsync(gc => gc.ContestId == contestId &&
-                            gc.Group.GroupStudents.Any(gs => gs.StudentId == studentId));
-        if (!hasAccess)
+        // Two different entitlements:
+        //  - eligible now (member of the contest's group): the whole contest;
+        //  - not eligible any more, but took part earlier: only their own history, i.e.
+        //    the problems they submitted to, with their own submission, grade and feedback.
+        var eligible = await _access.IsEligibleAsync(contestId, studentId.Value);
+        var ownHistoryOnly = !eligible && await _access.HasParticipatedAsync(contestId, studentId.Value);
+        if (!eligible && !ownHistoryOnly)
             throw new AppException("You are not enrolled in a group for this contest", StatusCodes.Status403Forbidden);
 
         // Statements become visible to students when the contest starts (UTC, start
@@ -384,6 +304,9 @@ public class ContestService:IContestService
             .Where(ps => ps.ContestId == contestId && ps.StudentId == studentId && problemIds.Contains(ps.ProblemId))
             .ToListAsync();
         var subByProblem = subs.ToDictionary(s => s.ProblemId);
+
+        if (ownHistoryOnly)
+            problems = problems.Where(p => subByProblem.ContainsKey(p.ID)).ToList();
 
         return problems.Select(p =>
         {
@@ -414,66 +337,40 @@ public class ContestService:IContestService
 
     public async Task<List<ContestLeaderboardEntryDTO>> GetContestLeaderboard(int contestId)
     {
-        var contestExists = await _dbContext.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
-        if (!contestExists)
+        var contest = await _dbContext.Contests
+            .Where(c => c.Id == contestId && !c.IsDeleted)
+            .Select(c => new { c.TrainerId })
+            .FirstOrDefaultAsync();
+        if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
-        var role = _currentUser.Role;
-        var isAdmin = role == "Admin";
-
-        if (!isAdmin)
+        // Who may look at the leaderboard is a question of its own: a student who is
+        // eligible for the contest right now, or staff who manage it. Having taken part
+        // earlier is not enough — a student removed from the group loses this view.
+        if (_access.IsStudent)
         {
-            if (role == "Trainer")
-            {
-                var trainerId = await _dbContext.Trainers
-                    .Where(t => t.UserId == _currentUser.UserId)
-                    .Select(t => (int?)t.Id)
-                    .FirstOrDefaultAsync();
+            var studentId = await _dbContext.Students
+                .Where(s => s.UserId == _currentUser.UserId)
+                .Select(s => (int?)s.Id)
+                .FirstOrDefaultAsync();
 
-                var canSee = trainerId != null && await _dbContext.GroupContests
-                    .AnyAsync(gc => gc.ContestId == contestId && gc.Group.TrainerId == trainerId);
-                if (!canSee)
-                    throw new AppException("You are not authorized to view this leaderboard", StatusCodes.Status403Forbidden);
-            }
-            else if (role == "Student")
-            {
-                var studentId = await _dbContext.Students
-                    .Where(s => s.UserId == _currentUser.UserId)
-                    .Select(s => (int?)s.Id)
-                    .FirstOrDefaultAsync();
-
-                var enrolled = studentId != null && await _dbContext.GroupContests
-                    .AnyAsync(gc => gc.ContestId == contestId &&
-                                    gc.Group.GroupStudents.Any(gs => gs.StudentId == studentId));
-                if (!enrolled)
-                    throw new AppException("You are not enrolled in a group for this contest", StatusCodes.Status403Forbidden);
-            }
+            if (studentId == null || !await _access.IsEligibleAsync(contestId, studentId.Value))
+                throw new AppException("You are not enrolled in a group for this contest", StatusCodes.Status403Forbidden);
+        }
+        else if (!await _access.CanManageAsync(contestId, contest.TrainerId))
+        {
+            throw new AppException("You are not authorized to view this leaderboard", StatusCodes.Status403Forbidden);
         }
 
-        // Build the participant pool from two sources so the leaderboard is
-        // never empty just because no one was explicitly added to
-        // ContestStudents: (a) anyone in a group linked to this contest,
-        // (b) anyone explicitly enrolled via ContestStudents.
         var problemIds = await _dbContext.Contests
             .Where(c => c.Id == contestId)
             .SelectMany(c => c.Problems.Select(p => p.ID))
             .ToListAsync();
 
-        var groupStudentIds = await _dbContext.GroupContests
-            .Where(gc => gc.ContestId == contestId)
-            .SelectMany(gc => gc.Group.GroupStudents.Select(gs => gs.StudentId))
-            .Distinct()
-            .ToListAsync();
-
-        var enrolledStudentIds = await _dbContext.ContestStudents
-            .Where(cs => cs.ContestId == contestId)
-            .Select(cs => cs.StudentId)
-            .ToListAsync();
-
-        var participantIds = groupStudentIds
-            .Concat(enrolledStudentIds)
-            .Distinct()
-            .ToList();
+        // The leaderboard lists the contest's participants: every student who submitted
+        // at least one solution in it, once each. Members who never submitted are not
+        // listed; a participant who was later removed from the group or deactivated is.
+        var participantIds = await _access.ParticipantIds(contestId).ToListAsync();
 
         if (participantIds.Count == 0)
             return new List<ContestLeaderboardEntryDTO>();
@@ -809,6 +706,14 @@ public class ContestService:IContestService
         if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
             throw new AppException("You are not authorized to delete this contest", StatusCodes.Status403Forbidden);
 
+        // A running contest is stopped by cancelling it, never by archiving it. Upcoming,
+        // ended and cancelled contests can be archived as before.
+        if (ContestLifecycle.GetStatus(contest, _time.GetUtcNow().UtcDateTime) == ContestStatus.Running)
+            throw new AppException(
+                "CONTEST_RUNNING",
+                "A running contest cannot be archived. If it has to be stopped, cancel it.",
+                StatusCodes.Status409Conflict);
+
         // Archive (soft-delete) instead of removing the row: the contest disappears
         // from every list (queries exclude IsDeleted), but its submissions, grades,
         // participants and problem links stay intact and linked to it.
@@ -897,14 +802,6 @@ public class ContestService:IContestService
                 StatusCodes.Status400BadRequest);
 
         return problems;
-    }
-
-    private sealed class SeedSubmission
-    {
-        public int StudentId { get; set; }
-        public int ProblemId { get; set; }
-        public int? Score { get; set; }
-        public int Points { get; set; }
     }
 
     private async Task<bool> CanTrainerManageContestAsync(int contestId, int? contestTrainerId, int? myTrainerId)
