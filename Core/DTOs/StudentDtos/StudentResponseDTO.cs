@@ -8,7 +8,8 @@ namespace MIO.Core.DTOs.StudentDTO
         public string GradeLevel { get; set; }
         public string City { get; set; }
         public string SchoolName { get; set; }
-        public string NationalId { get; set; }
+        // Null when the caller is not allowed to see it (another student's profile).
+        public string? NationalId { get; set; }
         public int ProblemSolved { get; set; }
         public int Score { get; set; }
 

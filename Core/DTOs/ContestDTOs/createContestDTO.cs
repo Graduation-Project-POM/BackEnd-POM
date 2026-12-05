@@ -12,9 +12,9 @@ public class createContestDTO
     public Difficulty Difficulty { get; set; } = Difficulty.Medium;
     public ICollection<int> ProblemIds { get; set; } = [];
     [Required]
-    public DateTime StartAt { get; set; }
+    public DateTime? StartAt { get; set; }
     [Required]
-    public DateTime EndAt { get; set; }
+    public DateTime? EndAt { get; set; }
 
     // A contest must be assigned to exactly one group on creation. Required.
     [Required]

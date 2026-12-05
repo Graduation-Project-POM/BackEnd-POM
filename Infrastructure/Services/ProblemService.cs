@@ -25,12 +25,15 @@ public class ProblemService : IProblemServices
     // }
     
     private readonly TimeProvider _time;
+    private readonly ProblemAccessService _access;
 
-    public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider)
+    public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider,
+                          ProblemAccessService access)
     {
         _context = context;
         _currentUser = currentUser;
         _time = timeProvider;
+        _access = access;
     }
 
     internal static List<ProblemExampleDto>? DeserializeExamples(string? json)
@@ -116,63 +119,14 @@ public class ProblemService : IProblemServices
     {
         var p = await _context.Problems
             .Include(x => x.Trainer).ThenInclude(t => t.User)
-            .FirstOrDefaultAsync(x => x.ID == id && !x.IsDeleted);
+            .FirstOrDefaultAsync(x => x.ID == id);
 
-        if (p == null)
-        {
-            throw new AppException(
-                $"Problem with ID {id} not found",
-                StatusCodes.Status404NotFound);
-        }
+        // One rule for every problem-id endpoint (see ProblemAccessService): a problem the
+        // caller may not see answers exactly like one that does not exist.
+        if (p == null || !await _access.CanViewAsync(p))
+            throw ProblemAccessService.NotFound(id);
 
-        var role = _currentUser.Role;
-        var isAdmin = role == "Admin";
-        int? myTrainerId = null;
-        if (role == "Trainer")
-        {
-            myTrainerId = (await _context.Trainers
-                .FirstOrDefaultAsync(t => t.UserId == _currentUser.UserId))?.Id;
-        }
-
-        // Contest-only problems are not exposed through the Problem Bank lookup
-        // for students — they have separate per-contest endpoints. Admin and the
-        // contest's owning trainer can still fetch the record (needed for the
-        // contest's Edit Problem flow).
-        // A trainer may also read problems of contests they manage, e.g. to view a
-        // problem's full details from their group page even if another user created it.
-        var managesContainingContest = await TrainerManagesContestContainingAsync(id, myTrainerId);
-
-        if (!p.IsBankProblem)
-        {
-            var owns = myTrainerId != null && p.TrainerID == myTrainerId;
-            if (!isAdmin && !owns && !managesContainingContest)
-                throw new AppException(
-                    $"Problem with ID {id} not found",
-                    StatusCodes.Status404NotFound);
-        }
-
-        if (role == "Student" && !p.IsPublished)
-        {
-            throw new AppException(
-                $"Problem with ID {id} not found",
-                StatusCodes.Status404NotFound);
-        }
-
-        if (role == "Trainer" && !p.IsPublished && !managesContainingContest && (myTrainerId == null || p.TrainerID != myTrainerId))
-        {
-            throw new AppException(
-                $"Problem with ID {id} not found",
-                StatusCodes.Status404NotFound);
-        }
-
-        if (!p.IsBankVisible)
-        {
-            var ownsProblem = myTrainerId != null && p.TrainerID == myTrainerId;
-            if (!isAdmin && !ownsProblem && !managesContainingContest)
-                throw new AppException(
-                    $"Problem with ID {id} not found",
-                    StatusCodes.Status404NotFound);
-        }
+        var myTrainerId = await _access.CurrentTrainerIdAsync();
 
         return new ProblemResponseDTO
         {
@@ -185,7 +139,7 @@ public class ProblemService : IProblemServices
             Topic = p.Topic,
             IsPublished = p.IsPublished,
             PublisherName = p.Trainer != null ? p.Trainer.User.FirstName + " " + p.Trainer.User.LastName : null,
-            CanModify = isAdmin || (myTrainerId != null && p.TrainerID == myTrainerId),
+            CanModify = _access.IsAdmin || (myTrainerId != null && p.TrainerID == myTrainerId),
             PhotoUrl = string.IsNullOrEmpty(p.PhotoFileKey) ? null : p.PhotoFileKey,
             Points = p.Points,
             SolvedCount = p.SolvedCount
@@ -601,21 +555,6 @@ public class ProblemService : IProblemServices
     }
 
     /// <summary>
-    /// True when the trainer manages at least one contest that contains the
-    /// problem: a contest they created, or one attached to a group they lead.
-    /// Same rule as ContestService.CanTrainerManageContestAsync. Used for both
-    /// viewing (GetById) and editing (Update) contest problems.
-    /// </summary>
-    private async Task<bool> TrainerManagesContestContainingAsync(int problemId, int? trainerId)
-    {
-        if (trainerId == null) return false;
-        return await _context.Contests
-            .AnyAsync(c => !c.IsDeleted && c.Problems.Any(p => p.ID == problemId) &&
-                           (c.TrainerId == trainerId ||
-                            _context.GroupContests.Any(gc => gc.ContestId == c.Id && gc.Group.TrainerId == trainerId)));
-    }
-
-    /// <summary>
     /// Server-side rules for creating, updating or withdrawing a contest submission in one
     /// specific contest: the contest exists (not archived), contains the problem, has the
     /// student as a participant, is not cancelled and is running now (StartAt &lt;= UtcNow &lt; EndAt).
@@ -780,9 +719,11 @@ public class ProblemService : IProblemServices
 
     public async Task<BankSubmissionResponseDto> SubmitBankSolution(int problemId, SubmitSolutionDto dto)
     {
+        // A student may only submit to a bank problem they can see: published,
+        // bank-visible, not deleted (same rule as opening the problem).
         var problem = await _context.Problems.FindAsync(problemId);
-        if (problem == null || !problem.IsBankProblem || problem.IsDeleted)
-            throw new AppException($"Problem with ID {problemId} not found", StatusCodes.Status404NotFound);
+        if (problem == null || !problem.IsBankProblem || !await _access.CanViewAsync(problem))
+            throw ProblemAccessService.NotFound(problemId);
 
         var userId = _currentUser.UserId;
         var student = await _context.Students.FirstOrDefaultAsync(s => s.UserId == userId);
@@ -837,28 +778,21 @@ public class ProblemService : IProblemServices
 
     public async Task<IEnumerable<BankSubmissionResponseDto>> GetBankSubmissions(int problemId)
     {
-        var problem = await _context.Problems.FirstOrDefaultAsync(p => p.ID == problemId);
-        if (problem == null || !problem.IsBankProblem)
-            throw new AppException($"Problem with ID {problemId} not found", StatusCodes.Status404NotFound);
+        // Same visibility as opening the problem: unpublished, hidden, contest-only and
+        // deleted problems do not exist here for callers who may not see them.
+        var problem = await _access.GetViewableAsync(problemId);
+        if (!problem.IsBankProblem)
+            throw ProblemAccessService.NotFound(problemId);
 
         // Drafts are owner-only — never surfaced in a community list, regardless
         // of the caller's role. Owners read their own drafts through the
         // dedicated /{id}/my-drafts and /{id}/bank/my-submissions endpoints.
-        var role = _currentUser.Role;
-        var isStudent = role == "Student";
-        var myStudentId = isStudent
-            ? (await _context.Students
-                .Where(s => s.UserId == _currentUser.UserId)
-                .Select(s => (int?)s.Id)
-                .FirstOrDefaultAsync())
-            : null;
+        var isStudent = _access.IsStudent;
+        var myStudentId = await _access.CurrentStudentIdAsync();
 
-        var query = _context.ProblemBankSubmissions
+        return await _context.ProblemBankSubmissions
             .Where(s => s.ProblemId == problemId)
-            .Where(s => s.IsPublished);
-
-        return await query
-            .Include(s => s.Student).ThenInclude(st => st.User)
+            .Where(s => s.IsPublished)
             .OrderByDescending(s => s.SubmittedAt)
             .Select(s => new BankSubmissionResponseDto
             {
@@ -866,12 +800,15 @@ public class ProblemService : IProblemServices
                 ProblemId = s.ProblemId,
                 StudentId = s.StudentId,
                 StudentName = s.Student.User.FirstName + " " + s.Student.User.LastName,
-                StudentEmail = s.Student.User.Email,
+                // Other students' contact details are not shared with students.
+                StudentEmail = !isStudent || (myStudentId != null && s.StudentId == myStudentId)
+                    ? s.Student.User.Email
+                    : null,
                 SolutionText = s.SolutionText,
                 PhotoUrl = s.SolutionPhotoKey,
                 SubmittedAt = s.SubmittedAt,
                 IsPublished = s.IsPublished,
-                IsMine = myStudentId != null && s.StudentId == myStudentId.Value
+                IsMine = myStudentId != null && s.StudentId == myStudentId
             })
             .ToListAsync();
     }
@@ -1035,30 +972,27 @@ public class ProblemService : IProblemServices
 
     public async Task<MyProblemSolutionsDto?> GetAllProblemSolutions(int problemId)
     {
-        var problem = await _context.Problems
-            .Where(p => p.ID == problemId)
-            .Select(p => new { p.ID, p.Title, p.Statement, p.Topic, p.Difficulty })
-            .FirstOrDefaultAsync();
+        var problem = await _context.Problems.AsNoTracking().FirstOrDefaultAsync(p => p.ID == problemId);
         if (problem == null) return null;
 
-        var isStudent = _currentUser.Role == "Student";
-        var myStudentId = isStudent
-            ? (await _context.Students
-                .Where(s => s.UserId == _currentUser.UserId)
-                .Select(s => (int?)s.Id)
-                .FirstOrDefaultAsync())
-            : null;
+        var isStudent = _access.IsStudent;
+        var isAdmin = _access.IsAdmin;
+        var myStudentId = await _access.CurrentStudentIdAsync();
+        var myTrainerId = await _access.CurrentTrainerIdAsync();
 
-        // Drafts are owner-only across every role. Both lists below filter
-        // strictly to Published; owners read their own drafts via
-        // /{id}/my-drafts. myStudentId is kept only to set IsMine on the rows
-        // that *do* appear (the owner's own published submissions).
-        var bankQ = _context.ProblemBankSubmissions
-            .Where(s => s.ProblemId == problemId)
-            .Where(s => s.IsPublished);
+        // The problem must be visible to the caller. One exception, for students only:
+        // a problem they have submitted to stays reachable as their own history, and then
+        // only their own work is returned.
+        var canView = await _access.CanViewAsync(problem);
+        var ownHistory = myStudentId != null &&
+                         await _access.StudentHasOwnSubmissionAsync(problemId, myStudentId.Value);
+        if (!canView && !ownHistory) return null;
 
-        var bank = await bankQ
-            .Include(s => s.Student).ThenInclude(st => st.User)
+        // Problem-bank submissions: published ones only (drafts are owner-only and come
+        // from /{id}/my-drafts). Without general visibility, only the caller's own.
+        var bank = await _context.ProblemBankSubmissions
+            .Where(s => s.ProblemId == problemId && s.IsPublished)
+            .Where(s => canView || s.StudentId == myStudentId)
             .OrderByDescending(s => s.SubmittedAt)
             .Select(s => new BankSubmissionResponseDto
             {
@@ -1066,18 +1000,31 @@ public class ProblemService : IProblemServices
                 ProblemId = s.ProblemId,
                 StudentId = s.StudentId,
                 StudentName = s.Student.User.FirstName + " " + s.Student.User.LastName,
-                StudentEmail = s.Student.User.Email,
+                StudentEmail = !isStudent || (myStudentId != null && s.StudentId == myStudentId)
+                    ? s.Student.User.Email
+                    : null,
                 SolutionText = s.SolutionText,
                 PhotoUrl = s.SolutionPhotoKey,
                 SubmittedAt = s.SubmittedAt,
                 IsPublished = s.IsPublished,
-                IsMine = myStudentId != null && s.StudentId == myStudentId.Value
+                IsMine = myStudentId != null && s.StudentId == myStudentId
             })
             .ToListAsync();
 
+        // Contest submissions are never shown to other students, during or after the
+        // contest: a student receives only their own. An admin sees all; a trainer only
+        // those of contests they manage (created, or assigned to a group they lead).
         var contestQ = _context.ProblemStudents
             .Where(s => s.ProblemId == problemId)
             .Where(s => s.IsPublished);
+
+        if (isStudent)
+            contestQ = contestQ.Where(s => s.StudentId == myStudentId);
+        else if (!isAdmin)
+            contestQ = contestQ.Where(s =>
+                myTrainerId != null &&
+                (s.Contest.TrainerId == myTrainerId ||
+                 _context.GroupContests.Any(gc => gc.ContestId == s.ContestId && gc.Group.TrainerId == myTrainerId)));
 
         var contest = await contestQ
             .OrderByDescending(s => s.SubmittedAt)
@@ -1097,7 +1044,7 @@ public class ProblemService : IProblemServices
                 GradedAt = s.GradedAt,
                 SubmittedAt = s.SubmittedAt,
                 IsPublished = s.IsPublished,
-                IsMine = myStudentId != null && s.StudentId == myStudentId.Value
+                IsMine = myStudentId != null && s.StudentId == myStudentId
             })
             .ToListAsync();
 
@@ -1115,21 +1062,16 @@ public class ProblemService : IProblemServices
 
     // Student Problem Bank: the current student's own submissions (published and
     // hidden) separately from other students' submissions. Other students' rows
-    // are only queried when includeOthers is true, and only published ones are
-    // returned, so submissions their authors hid never leave the server.
+    // are only queried when includeOthers is true, and only published problem-bank
+    // ones are returned. Contest submissions of other students are never returned.
     public async Task<StudentProblemSolutionsDto> GetStudentProblemSolutions(int problemId, bool includeOthers)
     {
-        var studentId = await _context.Students
-            .Where(s => s.UserId == _currentUser.UserId)
-            .Select(s => (int?)s.Id)
-            .FirstOrDefaultAsync();
+        var studentId = await _access.CurrentStudentIdAsync();
         if (studentId == null)
             throw new AppException("Only students can view problem bank solutions", StatusCodes.Status403Forbidden);
 
-        // Same visibility rule as GetById for students: unpublished problems don't exist for them.
-        var problemVisible = await _context.Problems.AnyAsync(p => p.ID == problemId && p.IsPublished && !p.IsDeleted);
-        if (!problemVisible)
-            throw new AppException($"Problem with ID {problemId} not found", StatusCodes.Status404NotFound);
+        // Same visibility rule as opening the problem.
+        var problem = await _access.GetViewableAsync(problemId);
 
         var me = studentId.Value;
         var result = new StudentProblemSolutionsDto
@@ -1150,12 +1092,13 @@ public class ProblemService : IProblemServices
         {
             result.Others = new SubmissionListsDto
             {
-                BankSubmissions = await ProjectBankSubmissions(
-                    _context.ProblemBankSubmissions.Where(s => s.ProblemId == problemId && s.StudentId != me && s.IsPublished),
-                    isMine: false),
-                ContestSubmissions = await ProjectContestSubmissions(
-                    _context.ProblemStudents.Where(s => s.ProblemId == problemId && s.StudentId != me && s.IsPublished),
-                    isMine: false),
+                BankSubmissions = problem.IsBankProblem
+                    ? await ProjectBankSubmissions(
+                        _context.ProblemBankSubmissions.Where(s => s.ProblemId == problemId && s.StudentId != me && s.IsPublished),
+                        isMine: false)
+                    : new List<BankSubmissionResponseDto>(),
+                // Students never see other students' contest submissions.
+                ContestSubmissions = new List<SubmissionResponseDto>(),
             };
         }
 
@@ -1216,11 +1159,14 @@ public class ProblemService : IProblemServices
             .FirstOrDefaultAsync(s => s.UserId == _currentUser.UserId);
         if (student == null) return null;
 
-        var problem = await _context.Problems
-            .Where(p => p.ID == problemId)
-            .Select(p => new { p.ID, p.Title, p.Statement, p.Topic, p.Difficulty })
-            .FirstOrDefaultAsync();
+        var problem = await _context.Problems.AsNoTracking().FirstOrDefaultAsync(p => p.ID == problemId);
         if (problem == null) return null;
+
+        // The statement is returned only for a problem the student may see, or one they
+        // have already submitted to (their own history).
+        if (!await _access.CanViewAsync(problem) &&
+            !await _access.StudentHasOwnSubmissionAsync(problemId, student.Id))
+            return null;
 
         var bank = await _context.ProblemBankSubmissions
             .Where(s => s.ProblemId == problemId && s.StudentId == student.Id && !s.IsPublished)

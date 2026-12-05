@@ -50,6 +50,7 @@ public sealed class TestData(PmoApiFactory factory)
                 PasswordHash = PasswordHash.Value.Hash,
                 PasswordSalt = PasswordHash.Value.Salt,
                 ProfileImageUrl = "",
+                PhoneNumber = "+9705" + Random.Shared.NextInt64(10_000_000, 99_999_999) + Interlocked.Increment(ref _sequence),
                 IsActive = active,
                 CreatedAt = now,
                 LastUpdatedAt = now,
@@ -94,7 +95,8 @@ public sealed class TestData(PmoApiFactory factory)
     });
 
     public Task<int> CreateProblemAsync(
-        TestUser? owner, bool published = true, bool bankProblem = true, bool bankVisible = true, int points = 100) =>
+        TestUser? owner, bool published = true, bool bankProblem = true, bool bankVisible = true, int points = 100,
+        bool deleted = false) =>
         Db(async db =>
         {
             var problem = new Problem
@@ -108,6 +110,8 @@ public sealed class TestData(PmoApiFactory factory)
                 IsBankVisible = bankVisible,
                 Points = points,
                 TrainerID = owner?.TrainerId,
+                IsDeleted = deleted,
+                DeletedAt = deleted ? factory.Clock.UtcNow : null,
                 CreatedAt = factory.Clock.UtcNow,
             };
             db.Problems.Add(problem);

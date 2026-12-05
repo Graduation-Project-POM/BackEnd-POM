@@ -85,13 +85,18 @@ namespace MIO.Infrastructure.Services
                     StatusCodes.Status404NotFound);
             
             
+            // National id, phone and email are personal data: returned to the student
+            // themself and to staff, never to other students.
+            var seesPersonalData = student.UserId == _currentUser.UserId ||
+                                   _currentUser.Role is "Admin" or "Trainer";
+
             return new StudentResponseDTO
             {
                 Id = student.Id,
                 GradeLevel = student.GradeLevel,
                 City = student.City,
                 SchoolName = student.SchoolName,
-                NationalId = student.NationalId,
+                NationalId = seesPersonalData ? student.NationalId : null,
                 ProblemSolved = student.ProblemSolved,
                 Score = student.Score,
                 TotalPoints = student.TotalPoints,                  
@@ -103,9 +108,9 @@ namespace MIO.Infrastructure.Services
                     Id = student.UserId,
                     FirstName = student.User.FirstName,
                     LastName = student.User.LastName,
-                    Email = student.User.Email,
+                    Email = seesPersonalData ? student.User.Email : null,
                     UserName = student.User.UserName,
-                    PhoneNumber = student.User.PhoneNumber
+                    PhoneNumber = seesPersonalData ? student.User.PhoneNumber : null
                 }
             };
         }

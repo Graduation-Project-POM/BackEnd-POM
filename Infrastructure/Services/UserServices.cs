@@ -178,9 +178,14 @@ namespace MIO.Infrastructure.Services
             if (userDTO.RoleID != Role.Student)
                 throw new AppException("INVALID_ROLE", "Only students can sign up", StatusCodes.Status400BadRequest);
 
+            // Public sign-up always supplies its own password; one is never generated
+            // (or returned) here. Password generation exists only for admin-created accounts.
+            if (string.IsNullOrWhiteSpace(userDTO.Password))
+                throw new AppException("PASSWORD_REQUIRED", "A password is required to sign up", StatusCodes.Status400BadRequest);
+
             var userName = await ResolveUserName(userDTO);
             var phoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber);
-            var (password, generatedPassword) = ResolvePassword(userDTO);
+            var password = userDTO.Password;
 
             Security.CreatePasswordHash(password, out byte[] passwordHash, out byte[] passwordSalt);
 
@@ -206,7 +211,7 @@ namespace MIO.Infrastructure.Services
             await SaveUserChangesAsync();
             // Public registration → pending until an admin approves on the Approvals page.
             await EnsureRoleProfile(user, accepted: false);
-            return new CreatedUserResult { User = user, GeneratedPassword = generatedPassword };
+            return new CreatedUserResult { User = user, GeneratedPassword = null };
         }
 
         public async Task<User?> GetUserService(AuthenticationRequest request)

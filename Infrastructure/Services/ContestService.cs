@@ -57,9 +57,12 @@ public class ContestService:IContestService
         if (!isAdmin && group.TrainerId != trainerId)
             throw new AppException("You can only assign contests to your own groups.", StatusCodes.Status403Forbidden);
 
-        var problems = await _dbContext.Problems
-            .Where(p => createContestDTO.ProblemIds.Contains(p.ID) && !p.IsDeleted)
-            .ToListAsync();
+        var startAt = createContestDTO.StartAt ?? default;
+        var endAt = createContestDTO.EndAt ?? default;
+        EnsureValidDates(startAt, endAt);
+
+        // Unknown, deleted or (for a trainer) unavailable problems are rejected, not ignored.
+        var problems = await ResolveAttachableProblemsAsync(createContestDTO.ProblemIds, [], isAdmin, trainerId);
 
         var contest = new Contest
         {
@@ -69,8 +72,8 @@ public class ContestService:IContestService
             Status = createContestDTO.Status,
             Difficulty = createContestDTO.Difficulty,
             Problems = problems,
-            StartAt = createContestDTO.StartAt,
-            EndAt = createContestDTO.EndAt
+            StartAt = startAt,
+            EndAt = endAt
         };
 
         // Create the contest and link it to the group in one transaction so the
@@ -260,11 +263,11 @@ public class ContestService:IContestService
             .Where(c => c.Id == contestId && !c.IsDeleted)
             .Select(c => new ContestsStudentsResponseDTO
                 {
-                    ContestStudents = c.ContestStudents.Select(cs => new ContestStudent
+                    ContestStudents = c.ContestStudents.Select(cs => new ContestStudentDto
                     {
                         Id = cs.Id,
                         StudentId = cs.StudentId,
-                        Student = cs.Student,
+                        StudentName = cs.Student.User.FirstName + " " + cs.Student.User.LastName,
                         ContestId = cs.ContestId,
                         ProblemSolved = cs.ProblemSolved,
                         Score = cs.Score,
@@ -340,6 +343,15 @@ public class ContestService:IContestService
                             gc.Group.GroupStudents.Any(gs => gs.StudentId == studentId));
         if (!hasAccess)
             throw new AppException("You are not enrolled in a group for this contest", StatusCodes.Status403Forbidden);
+
+        // Statements become visible to students when the contest starts (UTC, start
+        // inclusive) and stay available afterwards. Before that nothing is returned.
+        var startAt = await _dbContext.Contests
+            .Where(c => c.Id == contestId)
+            .Select(c => c.StartAt)
+            .FirstAsync();
+        if (_time.GetUtcNow().UtcDateTime < startAt)
+            return new List<StudentContestProblemDto>();
 
         var problems = await _dbContext.Contests
             .Where(c => c.Id == contestId)
@@ -552,6 +564,9 @@ public class ContestService:IContestService
         if (dto.EndAt.HasValue)
             contest.EndAt = dto.EndAt.Value;
 
+        if (dto.StartAt.HasValue || dto.EndAt.HasValue)
+            EnsureValidDates(contest.StartAt, contest.EndAt);
+
         // Move the contest to another group. A contest belongs to exactly one group,
         // so the old link is replaced. Participants are derived from the group's
         // members, so they follow the contest to its new group.
@@ -578,9 +593,9 @@ public class ContestService:IContestService
         List<int> removedProblemIds = [];
         if (dto.ProblemIds != null)
         {
-            var problems = await _dbContext.Problems
-                .Where(p => dto.ProblemIds.Contains(p.ID) && !p.IsDeleted)
-                .ToListAsync();
+            // Problems already in the contest stay as they are; only additions are checked.
+            var alreadyAttached = contest.Problems.Select(p => p.ID).ToList();
+            var problems = await ResolveAttachableProblemsAsync(dto.ProblemIds, alreadyAttached, isAdmin, trainerId);
 
             // Soft-deleted problems are invisible to the editor, so they never appear in
             // the requested list; keep their links so their submissions keep counting.
@@ -702,6 +717,54 @@ public class ContestService:IContestService
         foreach (var studentId in affectedStudentIds.Distinct())
             await _dbContext.RecomputeStudentSolvedAsync(studentId);
         await _dbContext.SaveChangesAsync();
+    }
+
+    private static void EnsureValidDates(DateTime startAt, DateTime endAt)
+    {
+        if (startAt == default || endAt == default)
+            throw new AppException(
+                "INVALID_CONTEST_DATES",
+                "A contest needs both a start and an end date.",
+                StatusCodes.Status400BadRequest);
+
+        if (endAt <= startAt)
+            throw new AppException(
+                "INVALID_CONTEST_DATES",
+                "A contest must end after it starts.",
+                StatusCodes.Status400BadRequest);
+    }
+
+    /// <summary>
+    /// Loads the problems requested for a contest. Ids that do not exist, are deleted, or
+    /// (for a trainer) are neither the trainer's own nor published bank problems are
+    /// rejected together in one error. Problems already attached are left untouched.
+    /// </summary>
+    private async Task<List<Problem>> ResolveAttachableProblemsAsync(
+        IEnumerable<int> requestedIds, IReadOnlyCollection<int> alreadyAttachedIds, bool isAdmin, int? trainerId)
+    {
+        var ids = requestedIds.Distinct().ToList();
+
+        var problems = await _dbContext.Problems
+            .Where(p => ids.Contains(p.ID) && !p.IsDeleted)
+            .ToListAsync();
+
+        var rejected = ids
+            .Except(problems.Select(p => p.ID))
+            .Except(alreadyAttachedIds)
+            .ToList();
+
+        if (!isAdmin)
+            rejected.AddRange(problems
+                .Where(p => !alreadyAttachedIds.Contains(p.ID) && !ProblemAccessService.TrainerMayAttach(p, trainerId))
+                .Select(p => p.ID));
+
+        if (rejected.Count > 0)
+            throw new AppException(
+                "INVALID_PROBLEM_IDS",
+                $"These problems do not exist or cannot be added to this contest: {string.Join(", ", rejected.Order())}.",
+                StatusCodes.Status400BadRequest);
+
+        return problems;
     }
 
     private sealed class SeedSubmission

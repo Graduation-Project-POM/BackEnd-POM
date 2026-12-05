@@ -1,6 +1,7 @@
 ﻿using MIO.Core.Settings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MIO.Core.DTOs;
@@ -38,14 +39,14 @@ namespace MIO.API.Controllers
 
         [HttpPost("register")]
         [AllowAnonymous]
+        [EnableRateLimiting(RateLimiterExtensions.RegistrationPolicy)]
         public async Task<IActionResult> Register(CreateUserDTO dto)
         {
             var created = await userServices.RegisterUser(dto);
             return Ok(new
             {
                 message = "Account created successfully",
-                userId = created.User.Id,
-                generatedPassword = created.GeneratedPassword
+                userId = created.User.Id
             });
         }
 

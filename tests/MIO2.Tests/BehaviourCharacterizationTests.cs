@@ -76,19 +76,6 @@ public class RegistrationAndApprovalTests(ApiFixture api)
     }
 
     [Fact]
-    [Trait(KnownDefect.Trait, "SEC-08")]
-    public async Task KnownDefect_SEC08_public_registration_without_a_password_returns_a_generated_one()
-    {
-        var name = "nopw" + Guid.NewGuid().ToString("N")[..12];
-        var response = await api.Data.AnonymousClient().PostAsJsonAsync("/User/register", Registration(name, 3, null));
-
-        // Required behaviour (BR-15, D-16): 400. Current behaviour: 200 with a generated password.
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.ReadJsonAsync();
-        Assert.False(string.IsNullOrEmpty(body.GetProperty("generatedPassword").GetString()));
-    }
-
-    [Fact]
     [Trait(KnownDefect.Trait, "BUG-15")]
     public async Task KnownDefect_BUG15_accepting_an_already_accepted_student_sends_the_email_again()
     {
@@ -258,63 +245,6 @@ public class ContestSubmissionTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/Contest/{contest.ContestId}")).StatusCode);
     }
 
-    [Fact]
-    [Trait(KnownDefect.Trait, "BUG-02")]
-    public async Task KnownDefect_BUG02_a_contest_that_ends_before_it_starts_is_accepted()
-    {
-        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
-        var groupId = await api.Data.CreateGroupAsync(trainer);
-        var now = api.Factory.Clock.UtcNow;
-
-        var response = await (await api.Data.ClientForAsync(trainer)).PostAsJsonAsync("/Contest", new
-        {
-            title = "inverted " + Guid.NewGuid().ToString("N")[..8],
-            status = 1,
-            difficulty = 2,
-            problemIds = Array.Empty<int>(),
-            startAt = now.AddDays(2).ToString("O"),
-            endAt = now.AddDays(1).ToString("O"),
-            groupId,
-        });
-
-        // Required behaviour: 400. Current behaviour: 200.
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
-    [Trait(KnownDefect.Trait, "SEC-04")]
-    public async Task KnownDefect_SEC04_group_members_can_read_contest_problems_before_the_start()
-    {
-        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
-        var student = await api.Data.CreateUserAsync(Role.Student);
-        var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), students: student);
-
-        var response = await (await api.Data.ClientForAsync(student)).GetAsync($"/Contest/{contest.ContestId}/my-problems");
-
-        // Required behaviour (BR-02): no statements before StartAt. Current behaviour: statements returned.
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var problems = await response.ReadJsonAsync();
-        Assert.Contains("SECRET-STATEMENT", problems[0].GetProperty("statement").GetString());
-    }
-
-    [Fact]
-    [Trait(KnownDefect.Trait, "SEC-02")]
-    public async Task KnownDefect_SEC02_a_participant_can_read_another_participants_solution_during_the_contest()
-    {
-        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
-        var alice = await api.Data.CreateUserAsync(Role.Student);
-        var bob = await api.Data.CreateUserAsync(Role.Student);
-        var contest = await api.Data.CreateContestAsync(
-            trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: [alice, bob]);
-        var marker = "ALICE-ANSWER-" + Guid.NewGuid().ToString("N");
-        await api.Data.AddContestSubmissionAsync(contest, alice, marker);
-
-        var response = await (await api.Data.ClientForAsync(bob)).GetAsync($"/api/Problems/{contest.ProblemId}/all-solutions");
-
-        // Required behaviour (BR-01): never visible. Current behaviour: visible.
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(marker, await response.Content.ReadAsStringAsync());
-    }
 }
 
 [Collection(ApiCollection.Name)]
@@ -330,21 +260,6 @@ public class ProblemBankTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.NotFound, (await student.GetAsync($"/api/Problems/{draftId}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK,
             (await (await api.Data.ClientForAsync(trainer)).GetAsync($"/api/Problems/{draftId}")).StatusCode);
-    }
-
-    [Fact]
-    [Trait(KnownDefect.Trait, "SEC-03")]
-    public async Task KnownDefect_SEC03_the_statement_of_an_unpublished_problem_leaks_through_my_drafts()
-    {
-        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
-        var draftId = await api.Data.CreateProblemAsync(trainer, published: false);
-        var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
-
-        var response = await student.GetAsync($"/api/Problems/{draftId}/my-drafts");
-
-        // Required behaviour: 404, like GET /api/Problems/{id}. Current behaviour: 200 with the statement.
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("SECRET-STATEMENT", (await response.ReadJsonAsync()).GetProperty("statement").GetString());
     }
 
     [Fact]
@@ -419,22 +334,6 @@ public class ProblemBankTests(ApiFixture api)
 
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
-    }
-
-    [Fact]
-    [Trait(KnownDefect.Trait, "SEC-05")]
-    public async Task KnownDefect_SEC05_any_student_can_read_another_students_national_id()
-    {
-        var alice = await api.Data.CreateUserAsync(Role.Student);
-        var bob = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
-
-        var response = await bob.GetAsync($"/Student/{alice.StudentId}");
-
-        // Required behaviour (BR-07): no national id, phone or email for other students. Current: returned.
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.ReadJsonAsync();
-        Assert.Equal("900000001", body.GetProperty("nationalId").GetString());
-        Assert.Equal(alice.Email, body.GetProperty("basicUser").GetProperty("email").GetString());
     }
 
     [Fact]
