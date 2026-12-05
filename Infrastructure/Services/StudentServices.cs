@@ -23,10 +23,12 @@ namespace MIO.Infrastructure.Services
       
         
         private readonly StudentAcceptedEmailHandler _acceptedEmail;
+        private readonly ILogger<StudentServices> _logger;
 
         public StudentServices(AppDbContext dbContext, ICurrentUserService currentUser, IUserService userService,
-                               StudentAcceptedEmailHandler acceptedEmail)
+                               StudentAcceptedEmailHandler acceptedEmail, ILogger<StudentServices> logger)
         {
+            _logger = logger;
             _dbContext = dbContext;
             _currentUser= currentUser;
             _userService = userService;
@@ -414,18 +416,28 @@ namespace MIO.Infrastructure.Services
                     $"Student with ID {studentId} not found",
                     StatusCodes.Status404NotFound);
 
+            // The change from "pending" to "accepted" happens in one conditional statement,
+            // so of several simultaneous or repeated requests exactly one performs it, and
+            // only that one produces the e-mail. Accepting an accepted student changes nothing.
+            var becameAccepted = await _dbContext.Students
+                .Where(s => s.Id == studentId && !s.IsAccepted)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.IsAccepted, true)) == 1;
             student.IsAccepted = true;
-            await _dbContext.SaveChangesAsync();
+            _dbContext.Entry(student).Property(s => s.IsAccepted).IsModified = false;
 
-             await _acceptedEmail.Handle
-                (
-                    new StudentAcceptedEvent
-                    (
-                     student.Id,
-                     student.User.Email,
-                     student.User.FirstName
-                    )
-                );
+            if (becameAccepted)
+            {
+                // The acceptance is already saved. A mail problem must not undo it or turn
+                // the request into an error; it is logged (without the address).
+                try
+                {
+                    await _acceptedEmail.Handle(new StudentAcceptedEvent(student.Id, student.User.Email, student.User.FirstName));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "The acceptance e-mail for student {StudentId} could not be sent.", student.Id);
+                }
+            }
 
 
             return  new StudentResponseDTO

@@ -12,8 +12,15 @@ public sealed class FakeEmailService : IEmailService
 
     public ConcurrentQueue<SentEmail> Sent { get; } = new();
 
+    /// <summary>The next N sends throw, as a mail server outage would. Nothing is recorded for them.</summary>
+    public int FailuresToSimulate;
+
     public Task<bool> SendEmailAsync(string toEmail, string subject, string body)
     {
+        if (Interlocked.Decrement(ref FailuresToSimulate) >= 0)
+            throw new InvalidOperationException("Simulated mail failure");
+        Interlocked.Exchange(ref FailuresToSimulate, 0);
+
         Sent.Enqueue(new SentEmail(toEmail, subject, body));
         return Task.FromResult(true);
     }

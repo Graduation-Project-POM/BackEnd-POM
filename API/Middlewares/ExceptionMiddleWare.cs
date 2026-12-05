@@ -26,6 +26,8 @@ namespace MIO.API.Middlewares
             catch (AppException ex)
             {
                 context.Response.StatusCode = ex.StatusCode;
+                if (ex.RetryAfterSeconds is int retryAfter)
+                    context.Response.Headers.RetryAfter = retryAfter.ToString();
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsJsonAsync(new
                 {

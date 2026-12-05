@@ -81,6 +81,26 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+// Behind a reverse proxy the client address comes from the X-Forwarded-For header.
+// That header is believed only when the request arrives from a proxy listed in
+// ReverseProxy:KnownProxies. Without that setting it is ignored entirely, so a client
+// cannot pick its own address (and with it its own rate-limit bucket).
+var knownProxies = app.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
+if (knownProxies.Length > 0)
+{
+    var forwarded = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                           Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto,
+        ForwardLimit = 1,
+    };
+    forwarded.KnownNetworks.Clear();
+    forwarded.KnownProxies.Clear();
+    foreach (var proxy in knownProxies)
+        forwarded.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+    app.UseForwardedHeaders(forwarded);
+}
+
 app.UseMiddleware<ExceptionMiddleWare>();
 
 app.UseHttpsRedirection();

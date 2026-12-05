@@ -69,7 +69,7 @@ namespace MIO.Infrastructure.Services
         public string AcceptedInMIOBody(string StudentName)
         {
             return $"""
-                <p>Dear <strong>{StudentName}</strong>,</p>
+                <p>Dear <strong>{System.Net.WebUtility.HtmlEncode(StudentName)}</strong>,</p>
                 <p>
                     We are pleased to inform you that you have been
                     accepted into the training program for the

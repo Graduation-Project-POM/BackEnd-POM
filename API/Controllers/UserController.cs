@@ -18,7 +18,8 @@ namespace MIO.API.Controllers
     [ApiController]
     [Route("[Controller]")]
     [Authorize]
-    public class UserController(JwtOptions jwtOptions,IUserService userServices) : ControllerBase
+    public class UserController(JwtOptions jwtOptions,IUserService userServices,
+                                MIO.Infrastructure.Services.AccountThrottle throttle) : ControllerBase
     {
         
         [HttpPost]
@@ -42,6 +43,10 @@ namespace MIO.API.Controllers
         [EnableRateLimiting(RateLimiterExtensions.RegistrationPolicy)]
         public async Task<IActionResult> Register(CreateUserDTO dto)
         {
+            // Second, independent layer next to the per-address limit: the same e-mail
+            // address (trimmed, case-insensitive) can only be tried a few times per hour.
+            throttle.EnsureRegistrationAllowedForEmail(dto.Email);
+
             var created = await userServices.RegisterUser(dto);
             return Ok(new
             {
@@ -89,6 +94,33 @@ namespace MIO.API.Controllers
                 message = "Profile updated successfully",
                 userId = updated!.Id
             });
+        }
+
+        // The signed-in user changes their own password (current password required).
+        [HttpPut("me/password")]
+        [Authorize]
+        public async Task<ActionResult> ChangeOwnPassword(MIO.Core.DTOs.UserDtos.ChangePasswordDTO dto)
+        {
+            var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var sessionId = Guid.TryParseExact(User.FindFirstValue(MIO2.Infrastructure.Services.AuthService.SessionClaim), "N", out var sid)
+                ? sid : (Guid?)null;
+
+            // Guessing the current password is limited exactly like guessing it at sign-in.
+            var account = "user-id:" + userId;
+            var address = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            throttle.EnsurePasswordCheckAllowed(account, address, countAttempt: false);
+            try
+            {
+                await userServices.ChangeOwnPasswordAsync(dto.CurrentPassword, dto.NewPassword, sessionId);
+            }
+            catch (AppException ex) when (ex.ErrorCode == "INVALID_CREDENTIALS")
+            {
+                throttle.RecordFailedPassword(account, address);
+                throw;
+            }
+
+            throttle.RecordSuccessfulPassword(account);
+            return Ok(new { message = "Password changed. Your other devices have been signed out." });
         }
 
         [HttpGet]

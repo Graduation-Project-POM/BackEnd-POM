@@ -12,7 +12,8 @@ namespace MIO2.API.Controllers;
 [ApiController]
 [Route("[Controller]")]
 [Authorize]
-public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAuthService authService) : ControllerBase
+public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAuthService authService,
+                            MIO.Infrastructure.Services.AccountThrottle throttle) : ControllerBase
 {
     private int CurrentUserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
@@ -34,10 +35,33 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
             return BadRequest("Please enter your login data");
         }
 
-        var user= await userServices.GetUserService(request);
+        // Limits are keyed on what was typed (trimmed, case-insensitive) and on the client
+        // address, and are checked before any password hashing.
+        var account = MIO.Infrastructure.Services.Identifiers.Login(request.UserName);
+        var address = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        throttle.EnsurePasswordCheckAllowed(account, address, countAttempt: true);
+
+        MIO.Core.Entities.User? user;
+        try
+        {
+            user = await userServices.GetUserService(request);
+        }
+        catch (AppException ex) when (ex.ErrorCode == "INVALID_CREDENTIALS")
+        {
+            throttle.RecordFailedPassword(account, address);
+            throw;
+        }
+        catch (AppException)
+        {
+            // The password was right; the account is pending, deactivated or incomplete.
+            throttle.RecordSuccessfulPassword(account);
+            throw;
+        }
 
         if (user ==null)
             return Unauthorized("Invalid username or password");
+
+        throttle.RecordSuccessfulPassword(account);
 
         var accessToken = await authService.CreateToken(jwtOptions, user, UserAgent);
         return Ok(accessToken);
@@ -45,7 +69,7 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
     }
 
     [HttpPost("refresh")]
-    [EnableRateLimiting("AuthLimiter")]
+    [EnableRateLimiting(RateLimiterExtensions.RefreshPolicy)]
     // Anonymous on purpose: it's called once the access token has expired. The
     // refresh token itself is the credential.
     [AllowAnonymous]

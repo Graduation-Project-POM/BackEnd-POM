@@ -28,6 +28,7 @@ namespace MIO.Infrastructure.Services
         public async Task<CreatedUserResult> CreateUser(CreateUserDTO userDTO)
         {
             EnsureSupportedRole(userDTO.RoleID);
+            userDTO.Email = userDTO.Email?.Trim() ?? string.Empty;
 
             var userName = await ResolveUserName(userDTO);
             var phoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber);
@@ -185,6 +186,8 @@ namespace MIO.Infrastructure.Services
             if (string.IsNullOrWhiteSpace(userDTO.Password))
                 throw new AppException("PASSWORD_REQUIRED", "A password is required to sign up", StatusCodes.Status400BadRequest);
 
+            userDTO.Email = userDTO.Email?.Trim() ?? string.Empty;
+
             var userName = await ResolveUserName(userDTO);
             var phoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber);
             var password = userDTO.Password;
@@ -218,12 +221,16 @@ namespace MIO.Infrastructure.Services
 
         public async Task<User?> GetUserService(AuthenticationRequest request)
         {
-            var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.UserName == request.UserName);
+            // Surrounding whitespace never matters; letter case is ignored by the database.
+            var userName = (request.UserName ?? string.Empty).Trim();
+            var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.UserName == userName);
 
-            if (user == null)
-                throw new AppException("INVALID_CREDENTIALS", "Invalid username or password", StatusCodes.Status401Unauthorized);
+            // An unknown name costs the same password hash as a known one, so the time
+            // the answer takes does not reveal which names exist.
+            var (hash, salt) = user != null ? (user.PasswordHash, user.PasswordSalt) : DecoyPassword.Value;
+            var passwordMatches = await PasswordHashGate.RunAsync(() => Security.VerifyPasswordHash(request.Password, hash, salt));
 
-            if (!Security.VerifyPasswordHash(request.Password, user.PasswordHash, user.PasswordSalt))
+            if (user == null || !passwordMatches)
                 throw new AppException("INVALID_CREDENTIALS", "Invalid username or password", StatusCodes.Status401Unauthorized);
 
             // Only after the password is proven: deactivated, pending and incomplete accounts
@@ -234,6 +241,50 @@ namespace MIO.Infrastructure.Services
                 throw denial;
 
             return user;
+        }
+
+        // A real hash of a random password nobody knows; used only to spend the same time.
+        private static readonly Lazy<(byte[] Hash, byte[] Salt)> DecoyPassword = new(() =>
+        {
+            Security.CreatePasswordHash(Security.GenerateRandomPassword(), out var hash, out var salt);
+            return (hash, salt);
+        });
+
+        /// <summary>
+        /// The signed-in user changes their own password. The current password must be
+        /// given. Every other session of the account is ended; the one making the change
+        /// stays signed in.
+        /// </summary>
+        public async Task ChangeOwnPasswordAsync(string currentPassword, string newPassword, Guid? keepSessionId)
+        {
+            var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == _currentUser.UserId)
+                       ?? throw new AppException("USER_NOT_FOUND", "User not found", StatusCodes.Status404NotFound);
+
+            var matches = await PasswordHashGate.RunAsync(() =>
+                Security.VerifyPasswordHash(currentPassword ?? string.Empty, user.PasswordHash, user.PasswordSalt));
+            if (!matches)
+                throw new AppException("INVALID_CREDENTIALS", "The current password is not correct", StatusCodes.Status400BadRequest);
+
+            if (string.IsNullOrEmpty(newPassword) || newPassword.Length < 8)
+                throw new AppException("WEAK_PASSWORD", "The new password must be at least 8 characters long", StatusCodes.Status400BadRequest);
+
+            if (newPassword == currentPassword)
+                throw new AppException("PASSWORD_UNCHANGED", "The new password must be different from the current one", StatusCodes.Status400BadRequest);
+
+            var (hash, salt) = await PasswordHashGate.RunAsync(() =>
+            {
+                Security.CreatePasswordHash(newPassword, out var h, out var s);
+                return (h, s);
+            });
+
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+            user.PasswordHash = hash;
+            user.PasswordSalt = salt;
+            user.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
+            await _dbContext.SaveChangesAsync();
+            await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
+                _dbContext, user.Id, SessionRevocationReason.PasswordChanged, _time.GetUtcNow().UtcDateTime, keepSessionId);
+            await transaction.CommitAsync();
         }
 
         public async Task<UserResponseDTO?> GetUserByIDService(int UserId)

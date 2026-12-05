@@ -47,7 +47,15 @@ public class PmoApiFactory : WebApplicationFactory<Program>
                 ["AWS:SecretKey"] = "dummy",
                 ["StartupTasks:SeedAdmin"] = "false",
                 ["StartupTasks:BackfillRoleProfiles"] = "false",
+                // The shared test host signs in thousands of times from one "address"; the
+                // limits themselves are tested on separate hosts with low values.
                 ["RateLimiting:Auth:PermitLimit"] = "100000",
+                ["RateLimiting:Refresh:PermitLimit"] = "100000",
+                ["RateLimiting:Registration:PermitLimit"] = "100000",
+                ["RateLimiting:Registration:PerEmailLimit"] = "100000",
+                ["RateLimiting:Login:FailuresPerAccount"] = "100000",
+                ["RateLimiting:Login:FailuresPerAddress"] = "100000",
+                ["RateLimiting:Login:AttemptsPerAccount"] = "100000",
                 ["Logging:LogLevel:Default"] = "Warning",
                 ["Logging:LogLevel:Microsoft.EntityFrameworkCore"] = "Warning",
             };

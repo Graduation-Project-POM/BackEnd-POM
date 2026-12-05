@@ -75,19 +75,8 @@ public class RegistrationAndApprovalTests(ApiFixture api)
         Assert.Equal("EMAIL_EXISTS", await response.ErrorCodeAsync());
     }
 
-    [Fact]
-    [Trait(KnownDefect.Trait, "BUG-15")]
-    public async Task KnownDefect_BUG15_accepting_an_already_accepted_student_sends_the_email_again()
-    {
-        var student = await api.Data.CreateUserAsync(Role.Student, accepted: false);
-        var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
-
-        await admin.PatchAsync($"/Student/{student.StudentId}/accept", null);
-        await admin.PatchAsync($"/Student/{student.StudentId}/accept", null);
-
-        // Required behaviour (D-15): 1. Current behaviour: 2.
-        Assert.Equal(2, api.Factory.Email.CountTo(student.Email));
-    }
+    // The BUG-15 known-defect test that stood here ("accepting an already accepted student
+    // sends the e-mail again") was replaced when the defect was fixed: see ApprovalEmailTests.
 }
 
 [Collection(ApiCollection.Name)]

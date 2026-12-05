@@ -34,6 +34,10 @@ public static class ServiceCollectionExtensions
         
         services.AddHttpContextAccessor();
 
+        // In-memory counters behind the sign-in and registration limits (one per instance).
+        services.AddSingleton<AttemptLimiter>();
+        services.AddSingleton<AccountThrottle>();
+
         services.AddScoped<IUserService, UserServices>();
         services.AddScoped<ITrainerService, TrainerServices>();
         services.AddScoped<IStudentService, StudentServices>();
