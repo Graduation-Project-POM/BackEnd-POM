@@ -18,12 +18,18 @@ public static class ServiceCollectionExtensions
     {
         
         
-        var jwtOptions    = configuration.GetSection("Jwt").Get<JwtOptions>()!;
-        var emailSettings = configuration.GetSection("Email").Get<EmailSettings>()!;
-       
+        // Settings objects are built from the final configuration the first time
+        // they are needed (start-up validation reports missing values up front).
+        services.AddSingleton(sp =>
+            sp.GetRequiredService<IConfiguration>().GetSection("Jwt").Get<JwtOptions>()
+            ?? throw new InvalidOperationException("Missing 'Jwt' configuration section."));
+        services.AddSingleton(sp =>
+            sp.GetRequiredService<IConfiguration>().GetSection("Email").Get<EmailSettings>()
+            ?? new EmailSettings());
 
-        services.AddSingleton(jwtOptions);
-        services.AddSingleton(emailSettings);
+        // Application clock. Business code reads the time from here so that tests
+        // can control it.
+        services.AddSingleton(TimeProvider.System);
         services.Configure<S3Settings>(configuration.GetSection("AWS"));
         
         services.AddHttpContextAccessor();

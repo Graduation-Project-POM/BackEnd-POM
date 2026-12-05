@@ -20,9 +20,12 @@ public class AuthService :IAuthService
     private readonly AppDbContext _dbContext;
   
 
-    public AuthService(AppDbContext dbContext)
+    private readonly TimeProvider _time;
+
+    public AuthService(AppDbContext dbContext, TimeProvider timeProvider)
     {
         _dbContext=dbContext;
+        _time = timeProvider;
     }
     
     public async Task<AuthResponseDTO> CreateToken(JwtOptions jwtOptions,User user)
@@ -31,7 +34,7 @@ public class AuthService :IAuthService
         if (!user.IsActive)
             throw new AppException("ACCOUNT_INACTIVE", "Your account has been deactivated", StatusCodes.Status403Forbidden);
 
-        var expires = DateTime.UtcNow.AddMinutes(jwtOptions.lifetime);
+        var expires = _time.GetUtcNow().UtcDateTime.AddMinutes(jwtOptions.lifetime);
 
 
         var accessToken = GenerateAccessToken(jwtOptions, user);
@@ -40,7 +43,7 @@ public class AuthService :IAuthService
         var refreshToken = GenerateRefreshToken();
 
         user.RefreshTokenHash = Security.HashRefreshToken(refreshToken);
-        user.RefreshTokenExpiresAt = DateTime.UtcNow.AddDays(7);
+        user.RefreshTokenExpiresAt = _time.GetUtcNow().UtcDateTime.AddDays(7);
         user.RefreshTokenRevokedAt = null;
         await _dbContext.SaveChangesAsync();
 
@@ -83,13 +86,13 @@ public class AuthService :IAuthService
         if (user.RefreshTokenRevokedAt != null)
             throw new AppException("Refresh token has been revoked",StatusCodes.Status401Unauthorized);
     
-        if (user.RefreshTokenExpiresAt == null || user.RefreshTokenExpiresAt <= DateTime.UtcNow)
+        if (user.RefreshTokenExpiresAt == null || user.RefreshTokenExpiresAt <= _time.GetUtcNow().UtcDateTime)
             throw new AppException("Refresh token has expired",StatusCodes.Status401Unauthorized);
     
         // Rotate refresh token
         var newRefreshToken = GenerateRefreshToken();
         user.RefreshTokenHash = Security.HashRefreshToken(newRefreshToken);
-        user.RefreshTokenExpiresAt = DateTime.UtcNow.AddDays(7);
+        user.RefreshTokenExpiresAt = _time.GetUtcNow().UtcDateTime.AddDays(7);
         user.RefreshTokenRevokedAt = null;
 
         await _dbContext.SaveChangesAsync();
@@ -120,7 +123,7 @@ public class AuthService :IAuthService
         if (user.RefreshTokenRevokedAt != null)
             return false;
         
-        user.RefreshTokenRevokedAt = DateTime.UtcNow;
+        user.RefreshTokenRevokedAt = _time.GetUtcNow().UtcDateTime;
         await _dbContext.SaveChangesAsync();
         return true;
         
@@ -137,7 +140,7 @@ public class AuthService :IAuthService
     
     private string GenerateAccessToken(JwtOptions jwtOptions, User user)
     {
-        var expires = DateTime.UtcNow.AddMinutes(jwtOptions.lifetime);
+        var expires = _time.GetUtcNow().UtcDateTime.AddMinutes(jwtOptions.lifetime);
 
         var claims = new[]
         {

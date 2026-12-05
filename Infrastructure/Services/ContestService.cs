@@ -18,11 +18,13 @@ public class ContestService:IContestService
     private readonly AppDbContext _dbContext;
     private readonly ICurrentUserService _currentUser;
 
-    public ContestService(AppDbContext dbContext,ICurrentUserService currentUserService)
+    private readonly TimeProvider _time;
+
+    public ContestService(AppDbContext dbContext,ICurrentUserService currentUserService, TimeProvider timeProvider)
     {
         _dbContext=dbContext;
         _currentUser=currentUserService;
-        
+        _time = timeProvider;
     }
  
     
@@ -92,7 +94,7 @@ public class ContestService:IContestService
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
         // An ended contest is read-only — no further roster changes.
-        if (DateTime.UtcNow > contest.EndAt)
+        if (_time.GetUtcNow().UtcDateTime > contest.EndAt)
             throw new AppException(
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be edited.",
@@ -521,14 +523,14 @@ public class ContestService:IContestService
 
         // Once a contest has ended it is read-only — no field (title, description,
         // dates, status, problems) may be changed by anyone, including admins.
-        if (DateTime.UtcNow > contest.EndAt)
+        if (_time.GetUtcNow().UtcDateTime > contest.EndAt)
             throw new AppException(
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be edited.",
                 StatusCodes.Status403Forbidden);
 
         // Judged on the contest as stored, before this request changes dates or status.
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = _time.GetUtcNow().UtcDateTime;
         var isRunning = contest.Status != ContestStatus.Cancelled &&
                         contest.StartAt <= nowUtc && nowUtc < contest.EndAt;
 
@@ -664,7 +666,7 @@ public class ContestService:IContestService
         // from every list (queries exclude IsDeleted), but its submissions, grades,
         // participants and problem links stay intact and linked to it.
         contest.IsDeleted = true;
-        contest.DeletedAt = DateTime.UtcNow;
+        contest.DeletedAt = _time.GetUtcNow().UtcDateTime;
         await _dbContext.SaveChangesAsync();
     }
 

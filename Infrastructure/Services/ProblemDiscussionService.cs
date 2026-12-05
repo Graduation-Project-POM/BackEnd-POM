@@ -13,10 +13,13 @@ public class ProblemDiscussionService : IProblemDiscussionService
     private readonly AppDbContext _context;
     private readonly ICurrentUserService _currentUser;
 
-    public ProblemDiscussionService(AppDbContext context, ICurrentUserService currentUser)
+    private readonly TimeProvider _time;
+
+    public ProblemDiscussionService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider)
     {
         _context = context;
         _currentUser = currentUser;
+        _time = timeProvider;
     }
 
     private bool IsModerator => _currentUser.Role is "Admin" or "Trainer";
@@ -141,7 +144,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
             ParentCommentId = parentId,
             Body = body,
             PhotoFileKey = dto.PhotoFileKey,
-            CreatedAt = DateTime.UtcNow,
+            CreatedAt = _time.GetUtcNow().UtcDateTime,
         };
 
         _context.ProblemComments.Add(comment);
@@ -169,7 +172,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
 
         comment.Body = body;
         comment.PhotoFileKey = dto.PhotoFileKey;
-        comment.UpdatedAt = DateTime.UtcNow;
+        comment.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
         await _context.SaveChangesAsync();
         return ToDto(comment);

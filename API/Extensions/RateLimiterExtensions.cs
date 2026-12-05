@@ -28,12 +28,18 @@ public static class RateLimiterExtensions
             {
                 var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
+                // Defaults: 5 requests per 60 seconds. Overridable through configuration
+                // (RateLimiting:Auth:PermitLimit / RateLimiting:Auth:WindowSeconds).
+                var configuration = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+                var permitLimit = Math.Max(1, configuration.GetValue("RateLimiting:Auth:PermitLimit", 5));
+                var windowSeconds = Math.Max(1, configuration.GetValue("RateLimiting:Auth:WindowSeconds", 60));
+
                 return RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey: ip,
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = 5,
-                        Window = TimeSpan.FromMinutes(1),
+                        PermitLimit = permitLimit,
+                        Window = TimeSpan.FromSeconds(windowSeconds),
                         QueueLimit = 0
                     });
             });

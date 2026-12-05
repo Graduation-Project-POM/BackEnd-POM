@@ -1,0 +1,108 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using MIO.Core.Interfaces;
+using MIO.Infrastructure;
+using MIO2.Core.Interfaces;
+
+namespace MIO2.Tests.Infrastructure;
+
+/// <summary>
+/// Hosts the real application in memory in the "Testing" environment with:
+/// its own throwaway LocalDB database, a controllable clock, and fake email and
+/// storage services. It never reads user-secrets and never uses a configured
+/// connection string from the repository.
+/// </summary>
+public class PmoApiFactory : WebApplicationFactory<Program>
+{
+    public TestDatabase Database { get; } = new();
+    public TestClock Clock { get; } = new();
+    public FakeEmailService Email { get; } = new();
+    public FakeS3Service S3 { get; } = new();
+
+    /// <summary>Extra or overriding settings for a specific test host.</summary>
+    protected virtual IDictionary<string, string?> Overrides => new Dictionary<string, string?>();
+
+    public IReadOnlyDictionary<string, string?> Settings
+    {
+        get
+        {
+            var settings = new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:DefaultConnection"] = Database.ConnectionString,
+                ["Jwt:Issuer"] = "https://tests.pmo.local",
+                ["Jwt:Audience"] = "https://tests.pmo.local/api",
+                ["Jwt:lifetime"] = "15",
+                ["Jwt:signingkey"] = TestSecrets.SigningKey,
+                ["Email:SenderEmail"] = "no-reply@tests.pmo.local",
+                ["Email:SenderPassword"] = "",
+                ["Email:SenderName"] = "PMO Tests",
+                ["Email:SmtpHost"] = "localhost",
+                ["Email:Port"] = "1",
+                ["AWS:AccessKey"] = "dummy",
+                ["AWS:SecretKey"] = "dummy",
+                ["StartupTasks:SeedAdmin"] = "false",
+                ["StartupTasks:BackfillRoleProfiles"] = "false",
+                ["RateLimiting:Auth:PermitLimit"] = "100000",
+                ["Logging:LogLevel:Default"] = "Warning",
+                ["Logging:LogLevel:Microsoft.EntityFrameworkCore"] = "Warning",
+            };
+            foreach (var pair in Overrides) settings[pair.Key] = pair.Value;
+            return settings;
+        }
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment(LocalDatabaseGuard.TestingEnvironment);
+
+        var settings = Settings;
+        foreach (var pair in settings)
+            builder.UseSetting(pair.Key, pair.Value);
+        builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(settings));
+
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Clock);
+
+            services.RemoveAll<IEmailService>();
+            services.AddSingleton<IEmailService>(Email);
+
+            services.RemoveAll<IS3Service>();
+            services.AddSingleton<IS3Service>(S3);
+        });
+    }
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        // Catch dependency-injection mistakes when the host is built.
+        builder.UseDefaultServiceProvider(options =>
+        {
+            options.ValidateOnBuild = true;
+            options.ValidateScopes = true;
+        });
+        return base.CreateHost(builder);
+    }
+
+    public HttpClient CreateApiClient() =>
+        CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+        });
+}
+
+public static class TestSecrets
+{
+    /// <summary>Random per test run; never a real key.</summary>
+    public static readonly string SigningKey =
+        Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
+
+    /// <summary>Password shared by all synthetic test users.</summary>
+    public const string UserPassword = "Synthetic-Test-Passw0rd!";
+}

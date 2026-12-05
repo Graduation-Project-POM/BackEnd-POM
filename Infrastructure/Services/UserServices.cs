@@ -16,10 +16,13 @@ namespace MIO.Infrastructure.Services
         private readonly AppDbContext _dbContext;
         private readonly ICurrentUserService _currentUser;
 
-        public UserServices(AppDbContext dbContext, ICurrentUserService currentUser)
+        private readonly TimeProvider _time;
+
+        public UserServices(AppDbContext dbContext, ICurrentUserService currentUser, TimeProvider timeProvider)
         {
             _dbContext = dbContext;
             _currentUser = currentUser;
+            _time = timeProvider;
         }
 
         public async Task<CreatedUserResult> CreateUser(CreateUserDTO userDTO)
@@ -43,8 +46,8 @@ namespace MIO.Infrastructure.Services
                 Gender = userDTO.Gender,
                 ProfileImageUrl = userDTO.ProfileImageUrl,
                 IsActive = userDTO.IsActive ?? true,
-                CreatedAt = DateTime.UtcNow,
-                LastUpdatedAt = DateTime.UtcNow,
+                CreatedAt = _time.GetUtcNow().UtcDateTime,
+                LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
                 RoleID = userDTO.RoleID
             };
 
@@ -194,8 +197,8 @@ namespace MIO.Infrastructure.Services
                 Gender = userDTO.Gender,
                 ProfileImageUrl = userDTO.ProfileImageUrl,
                 IsActive = true,
-                CreatedAt = DateTime.UtcNow,
-                LastUpdatedAt = DateTime.UtcNow,
+                CreatedAt = _time.GetUtcNow().UtcDateTime,
+                LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
                 RoleID = userDTO.RoleID
             };
 
@@ -397,7 +400,7 @@ namespace MIO.Infrastructure.Services
 
             // Force a fresh login so the new password / role / status takes effect.
             if (passwordChanged || roleChanged || deactivated)
-                existingUser.RefreshTokenRevokedAt = DateTime.UtcNow;
+                existingUser.RefreshTokenRevokedAt = _time.GetUtcNow().UtcDateTime;
 
             await SaveUserChangesAsync();
             await EnsureRoleProfile(existingUser);
@@ -435,7 +438,7 @@ namespace MIO.Infrastructure.Services
             // The admin form has no bio field; null means "keep", "" clears it.
             if (userDTO.Bio != null)
                 existingUser.Bio = userDTO.Bio;
-            existingUser.LastUpdatedAt = DateTime.UtcNow;
+            existingUser.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
 
             return existingUser;
         }

@@ -10,7 +10,7 @@ using MIO.Core.Entities;
 using MIO.Core.Enums;
 using MIO.Core.Interfaces;
 using MIO2.Core.DTOs.StudentDtos;
-using MIO2.Core.Events.EventBus;
+using MIO2.Infrastructure.Events;
 using MIO2.Core.Events.Students;
 
 namespace MIO.Infrastructure.Services
@@ -22,11 +22,15 @@ namespace MIO.Infrastructure.Services
         private readonly IUserService _userService;
       
         
-        public StudentServices(AppDbContext dbContext, ICurrentUserService currentUser, IUserService userService)
+        private readonly StudentAcceptedEmailHandler _acceptedEmail;
+
+        public StudentServices(AppDbContext dbContext, ICurrentUserService currentUser, IUserService userService,
+                               StudentAcceptedEmailHandler acceptedEmail)
         {
             _dbContext = dbContext;
             _currentUser= currentUser;
             _userService = userService;
+            _acceptedEmail = acceptedEmail;
         }
 
         public async Task<Student?> CreateStudent(CreateStudentDTO studentDTO)
@@ -374,7 +378,7 @@ namespace MIO.Infrastructure.Services
             student.IsAccepted = true;
             await _dbContext.SaveChangesAsync();
 
-             await studentEvents.RaiseAccepted
+             await _acceptedEmail.Handle
                 (
                     new StudentAcceptedEvent
                     (

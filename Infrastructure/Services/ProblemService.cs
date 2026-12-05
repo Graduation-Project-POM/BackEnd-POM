@@ -24,10 +24,13 @@ public class ProblemService : IProblemServices
     //     _currentUser = currentUser;
     // }
     
-    public ProblemService(AppDbContext context, ICurrentUserService currentUser)
+    private readonly TimeProvider _time;
+
+    public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider)
     {
         _context = context;
         _currentUser = currentUser;
+        _time = timeProvider;
     }
 
     internal static List<ProblemExampleDto>? DeserializeExamples(string? json)
@@ -226,7 +229,7 @@ public class ProblemService : IProblemServices
             IsBankVisible = dto.IsBankVisible,
             IsPublished = dto.IsPublished!.Value,
             IsBankProblem = dto.IsBankProblem,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = _time.GetUtcNow().UtcDateTime
         };
 
         _context.Problems.Add(problem);
@@ -276,7 +279,7 @@ public class ProblemService : IProblemServices
         problem.Topic = dto.Topic;
         problem.Points = dto.Points;
         problem.IsPublished = dto.IsPublished!.Value;
-        problem.UpdatedAt = DateTime.UtcNow;
+        problem.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
         await _context.SaveChangesAsync();
 
@@ -311,7 +314,7 @@ public class ProblemService : IProblemServices
 
         // Students may be answering it right now: a problem can't be deleted while a
         // running contest contains it. Editing it stays allowed.
-        var now = DateTime.UtcNow;
+        var now = _time.GetUtcNow().UtcDateTime;
         var inRunningContest = await _context.Contests.AnyAsync(c =>
             !c.IsDeleted && c.Status != ContestStatus.Cancelled &&
             c.StartAt <= now && now < c.EndAt &&
@@ -331,7 +334,7 @@ public class ProblemService : IProblemServices
         if (hasSubmissions)
         {
             problem.IsDeleted = true;
-            problem.DeletedAt = DateTime.UtcNow;
+            problem.DeletedAt = _time.GetUtcNow().UtcDateTime;
             await _context.SaveChangesAsync();
             return true;
         }
@@ -411,7 +414,7 @@ public class ProblemService : IProblemServices
             EnsureNotGraded(submission);
             submission.SubmittedSolutionText = dto.SolutionText;
             submission.SubmittedSolutionPhotoKey = dto.PhotoFileKey;
-            submission.SubmittedAt = DateTime.UtcNow;
+            submission.SubmittedAt = _time.GetUtcNow().UtcDateTime;
         }
         else
         {
@@ -422,7 +425,7 @@ public class ProblemService : IProblemServices
                 StudentId = student.Id,
                 SubmittedSolutionText = dto.SolutionText,
                 SubmittedSolutionPhotoKey = dto.PhotoFileKey,
-                SubmittedAt = DateTime.UtcNow
+                SubmittedAt = _time.GetUtcNow().UtcDateTime
             };
             _context.ProblemStudents.Add(submission);
         }
@@ -530,7 +533,7 @@ public class ProblemService : IProblemServices
 
         await EnsureCanGradeContestAsync(contest.TrainerId);
 
-        var now = DateTime.UtcNow;
+        var now = _time.GetUtcNow().UtcDateTime;
         if (contest.EndAt >= now)
             throw new AppException(
                 "CONTEST_NOT_ENDED",
@@ -554,7 +557,7 @@ public class ProblemService : IProblemServices
 
         submission.Score = dto.Grade.Value;
         submission.Feedback = dto.Feedback;
-        submission.GradedAt = DateTime.UtcNow;
+        submission.GradedAt = _time.GetUtcNow().UtcDateTime;
         await _context.SaveChangesAsync();
 
         await RecomputeAggregatesAsync(problem.ID, submission.StudentId, submission.ContestId);
@@ -621,7 +624,7 @@ public class ProblemService : IProblemServices
     /// </summary>
     private async Task EnsureCanSubmitToContestAsync(int contestId, int problemId, int studentId)
     {
-        var now = DateTime.UtcNow;
+        var now = _time.GetUtcNow().UtcDateTime;
 
         var contest = await _context.Contests
             .Where(c => c.Id == contestId && !c.IsDeleted)
@@ -812,7 +815,7 @@ public class ProblemService : IProblemServices
             StudentId = student.Id,
             SolutionText = dto.SolutionText,
             SolutionPhotoKey = dto.PhotoFileKey,
-            SubmittedAt = DateTime.UtcNow
+            SubmittedAt = _time.GetUtcNow().UtcDateTime
         };
 
         _context.ProblemBankSubmissions.Add(submission);

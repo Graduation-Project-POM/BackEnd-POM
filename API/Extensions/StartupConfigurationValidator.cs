@@ -1,0 +1,55 @@
+using System.Text;
+using MIO.Core.Settings;
+using MIO.Infrastructure;
+
+namespace MIO.API.Extensions;
+
+/// <summary>
+/// Fails start-up with a clear message when required configuration is missing or
+/// unsafe, instead of failing later on the first request. Messages name settings,
+/// never their values.
+/// </summary>
+public static class StartupConfigurationValidator
+{
+    public const int MinimumSigningKeyBytes = 32;
+
+    public static void Validate(IConfiguration configuration, IHostEnvironment environment)
+    {
+        var errors = new List<string>();
+
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            errors.Add("ConnectionStrings:DefaultConnection is not set.");
+        }
+        else if (LocalDatabaseGuard.RequiresLocalDatabase(environment.EnvironmentName) &&
+                 !LocalDatabaseGuard.IsLocalServer(LocalDatabaseGuard.GetDataSource(connectionString)))
+        {
+            errors.Add(
+                $"ConnectionStrings:DefaultConnection points at a non-local server, which is not allowed in the " +
+                $"'{environment.EnvironmentName}' environment.");
+        }
+
+        var jwt = configuration.GetSection("Jwt").Get<JwtOptions>();
+        if (jwt is null)
+        {
+            errors.Add("The 'Jwt' configuration section is missing.");
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(jwt.Issuer)) errors.Add("Jwt:Issuer is not set.");
+            if (string.IsNullOrWhiteSpace(jwt.Audience)) errors.Add("Jwt:Audience is not set.");
+            if (jwt.lifetime <= 0) errors.Add("Jwt:lifetime must be a positive number of minutes.");
+
+            if (string.IsNullOrEmpty(jwt.signingkey))
+                errors.Add("Jwt:signingkey is not set.");
+            else if (Encoding.UTF8.GetByteCount(jwt.signingkey) < MinimumSigningKeyBytes)
+                errors.Add($"Jwt:signingkey must be at least {MinimumSigningKeyBytes} bytes long.");
+        }
+
+        if (errors.Count > 0)
+            throw new InvalidOperationException(
+                "Invalid application configuration: " + string.Join(" ", errors) +
+                " Provide these values through user-secrets (development) or environment variables (deployment).");
+    }
+}

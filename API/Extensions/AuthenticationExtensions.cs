@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MIO.Core.Settings;
@@ -18,20 +18,17 @@ public static class AuthenticationExtensions
         EF.CompileAsyncQuery((AppDbContext db, int userId) =>
             db.Users.Any(u => u.Id == userId && u.IsActive));
 
-    public static IServiceCollection AddJwtAuthentication(
-        this IServiceCollection services,
-        IConfiguration configuration)
+    public static IServiceCollection AddJwtAuthentication(this IServiceCollection services)
     {
-        var jwtOptions = configuration
-            .GetSection("Jwt")
-            .Get<JwtOptions>()
-            ?? throw new InvalidOperationException("Missing 'Jwt' configuration section.");
-
-        services.AddSingleton(jwtOptions);
-
         services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
+            .AddJwtBearer();
+
+        // Configured from the final configuration (JwtOptions) and the application
+        // clock, both resolved from the container when the options are first needed.
+        services
+            .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<JwtOptions, TimeProvider>((options, jwtOptions, timeProvider) =>
             {
                 options.SaveToken = true;
 
@@ -50,7 +47,18 @@ public static class AuthenticationExtensions
                             new SymmetricSecurityKey(
                                 Encoding.UTF8.GetBytes(jwtOptions.signingkey)),
                         ValidateLifetime = true,
-                        ClockSkew = TimeSpan.Zero
+                        RequireExpirationTime = true,
+                        ClockSkew = TimeSpan.Zero,
+
+                        // Same rule as the default validator with zero clock skew,
+                        // measured on the application clock (TimeProvider).
+                        LifetimeValidator = (notBefore, expires, _, _) =>
+                        {
+                            var now = timeProvider.GetUtcNow().UtcDateTime;
+                            return expires.HasValue
+                                   && expires.Value > now
+                                   && (!notBefore.HasValue || notBefore.Value <= now);
+                        }
                     };
 
                 options.Events = new JwtBearerEvents

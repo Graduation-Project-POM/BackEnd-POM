@@ -9,7 +9,7 @@ using MIO2.Core.Interfaces;
 
 namespace MIO.Infrastructure.Services;
 
-public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IGroupService
+public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time) : IGroupService
 {
     public async Task<IEnumerable<GroupResponseDto>> GetAllAsync()
     {
@@ -146,7 +146,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser) : IG
             .Where(c => !c.IsDeleted && db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id))
             .ToListAsync();
 
-        var now = DateTime.UtcNow;
+        var now = time.GetUtcNow().UtcDateTime;
         foreach (var contest in contests)
         {
             contest.IsDeleted = true;
