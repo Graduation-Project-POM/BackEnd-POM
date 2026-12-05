@@ -116,15 +116,18 @@ public class StartupTaskTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task Profile_backfill_runs_only_when_enabled()
+    public async Task Startup_never_creates_a_profile_for_an_incomplete_account()
     {
+        // Until Phase 4 a start-up task created an accepted profile for such accounts.
+        // Now start-up only reports them; an administrator has to complete them.
         var student = await api.Data.CreateUserAsync(Role.Student, withProfile: false);
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer, withProfile: false);
 
-        // Outside Development the backfill is off unless explicitly enabled.
         Run(Config(("StartupTasks:SeedAdmin", "false")));
-        Assert.False(await api.WithDbAsync(db => db.Students.AnyAsync(s => s.UserId == student.UserId)));
-
         Run(Config(("StartupTasks:SeedAdmin", "false"), ("StartupTasks:BackfillRoleProfiles", "true")));
-        Assert.True(await api.WithDbAsync(db => db.Students.AnyAsync(s => s.UserId == student.UserId)));
+        Run(Config(("StartupTasks:SeedAdmin", "false"), ("StartupTasks:ReportAccountInconsistencies", "true")));
+
+        Assert.False(await api.WithDbAsync(db => db.Students.AnyAsync(s => s.UserId == student.UserId)));
+        Assert.False(await api.WithDbAsync(db => db.Trainers.AnyAsync(t => t.UserId == trainer.UserId)));
     }
 }

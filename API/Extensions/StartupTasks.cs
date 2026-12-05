@@ -11,8 +11,10 @@ namespace MIO.API.Extensions;
 /// intended:
 ///   StartupTasks:SeedAdmin              (default true)  create the built-in admin if it is missing.
 ///                                        Requires Seed:AdminPassword; there is no built-in password.
-///   StartupTasks:BackfillRoleProfiles   (default true in Development, otherwise false)
-///                                        create missing Student/Trainer profile rows.
+///   StartupTasks:ReportAccountInconsistencies (default true)
+///                                        log how many accounts lack the profile their role needs.
+///                                        Read-only: nothing is created or changed. Such accounts
+///                                        cannot sign in until an administrator completes them.
 /// </summary>
 public static class StartupTasks
 {
@@ -28,8 +30,8 @@ public static class StartupTasks
         if (configuration.GetValue("StartupTasks:SeedAdmin", true))
             SeedAdmin(services, configuration, logger);
 
-        if (configuration.GetValue("StartupTasks:BackfillRoleProfiles", environment.IsDevelopment()))
-            BackfillRoleProfiles(services, logger);
+        if (configuration.GetValue("StartupTasks:ReportAccountInconsistencies", true))
+            ReportAccountInconsistencies(services, logger);
     }
 
     private static void SeedAdmin(IServiceProvider services, IConfiguration configuration, ILogger logger)
@@ -85,40 +87,24 @@ public static class StartupTasks
         }
     }
 
-    private static void BackfillRoleProfiles(IServiceProvider services, ILogger logger)
+    private static void ReportAccountInconsistencies(IServiceProvider services, ILogger logger)
     {
         using var scope = services.CreateScope();
         try
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var studentUserIds = db.Students.Select(s => s.UserId).ToHashSet();
-            var trainerUserIds = db.Trainers.Select(tr => tr.UserId).ToHashSet();
+            var studentsWithoutProfile = db.Users.Count(u => u.RoleID == Role.Student && !db.Students.Any(s => s.UserId == u.Id));
+            var trainersWithoutProfile = db.Users.Count(u => u.RoleID == Role.Trainer && !db.Trainers.Any(t => t.UserId == u.Id));
 
-            foreach (var u in db.Users.ToList())
-            {
-                if (u.RoleID == Role.Student && !studentUserIds.Contains(u.Id))
-                {
-                    db.Students.Add(new Student
-                    {
-                        UserId = u.Id,
-                        GradeLevel = "",
-                        City = "",
-                        SchoolName = "",
-                        NationalId = "",
-                        IsAccepted = true
-                    });
-                }
-                else if (u.RoleID == Role.Trainer && !trainerUserIds.Contains(u.Id))
-                {
-                    db.Trainers.Add(new Trainer { UserId = u.Id, Specialization = "" });
-                }
-            }
-
-            db.SaveChanges();
+            if (studentsWithoutProfile + trainersWithoutProfile > 0)
+                logger.LogWarning(
+                    "Incomplete accounts: {Students} student account(s) and {Trainers} trainer account(s) have no profile. " +
+                    "They cannot sign in until an administrator completes them. Nothing was changed.",
+                    studentsWithoutProfile, trainersWithoutProfile);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Role profile backfill failed");
+            logger.LogError(ex, "Account consistency report failed");
         }
     }
 }

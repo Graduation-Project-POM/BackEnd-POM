@@ -66,6 +66,9 @@ namespace MIO.Infrastructure.Services
             
             // Profile viewing is open to any authenticated user (View Profile
             // feature): a student must be able to see their group's trainer.
+            // OD-48: a trainer's contact details go to staff and to the trainer themself,
+            // never to students.
+            var seesContact = _currentUser.Role != "Student" || trainer.UserId == _currentUser.UserId;
             
             
             return new TrainerResponseDTO
@@ -78,9 +81,9 @@ namespace MIO.Infrastructure.Services
                     Id = trainer.UserId,
                     FirstName = trainer.User.FirstName,
                     LastName = trainer.User.LastName,
-                    Email = trainer.User.Email,
+                    Email = seesContact ? trainer.User.Email : null,
                     UserName = trainer.User.UserName,
-                    PhoneNumber = trainer.User.PhoneNumber
+                    PhoneNumber = seesContact ? trainer.User.PhoneNumber : null
                 }
             };
 
@@ -159,10 +162,8 @@ namespace MIO.Infrastructure.Services
                 if (user == null || user.RoleID != Role.Trainer)
                     throw new AppException("Only trainers have a trainer profile", StatusCodes.Status403Forbidden);
 
-                trainer = new Trainer { UserId = userId, Specialization = "" };
-                _dbContext.Trainers.Add(trainer);
-                await _dbContext.SaveChangesAsync();
-                trainer.User = user;
+                // Incomplete account: not repaired silently.
+                throw AccountAccess.IncompleteAccount();
             }
 
             return trainer;

@@ -682,14 +682,20 @@ public class ContestGroupIntegrityTests(ApiFixture api)
         Assert.Equal("CONTEST_RUNNING", await refused.ErrorCodeAsync());
         Assert.Equal([running.GroupId], await GroupsOfAsync(running.ContestId));
 
-        // Otherwise its contests are archived together with it (existing rule): none stays
-        // visible without a group, and submissions are kept.
+        // With an ended contest it cannot be deleted either (OD-46): the group, the link,
+        // the contest and its results all stay as they are.
         var ended = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), students: student);
         var submissionId = await api.Data.AddContestSubmissionAsync(ended, student, "kept", score: 5);
-        Assert.True((await client.DeleteAsync($"/Group/{ended.GroupId}")).IsSuccessStatusCode);
-
-        Assert.True(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == ended.ContestId).Select(c => c.IsDeleted).SingleAsync()));
+        Assert.Equal("GROUP_HAS_HISTORY", await (await client.DeleteAsync($"/Group/{ended.GroupId}")).ErrorCodeAsync());
+        Assert.Equal([ended.GroupId], await GroupsOfAsync(ended.ContestId));
+        Assert.False(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == ended.ContestId).Select(c => c.IsDeleted).SingleAsync()));
         Assert.Equal(5, await api.WithDbAsync(db => db.ProblemStudents.Where(ps => ps.Id == submissionId).Select(ps => ps.Score).SingleAsync()));
+
+        // A group with only an upcoming contest is deleted, and that contest is archived
+        // with it: none stays visible without a group.
+        var upcoming = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2));
+        Assert.True((await client.DeleteAsync($"/Group/{upcoming.GroupId}")).IsSuccessStatusCode);
+        Assert.True(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == upcoming.ContestId).Select(c => c.IsDeleted).SingleAsync()));
         Assert.Equal(0, await api.WithDbAsync(db => db.Contests.CountAsync(c => !c.IsDeleted && !db.GroupContests.Any(gc => gc.ContestId == c.Id))));
     }
 }

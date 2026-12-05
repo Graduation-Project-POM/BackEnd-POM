@@ -141,7 +141,9 @@ public class GroupController : ControllerBase
 
     // GET /group/student/3/contests
     [HttpGet("student/{studentId}/contests")]
-    [Authorize(Policy = "GroupMemberOrAdminOrTrainer")]
+    // Who may ask for which student is decided in the service (admin; the student
+    // themself; a trainer for students of their own groups).
+    [Authorize(Roles = "Admin,Trainer,Student")]
     public async Task<ActionResult<IEnumerable<GroupContestDto>>> GetContestsForStudent(int studentId)
     {
         var contests = await _groupService.GetContestsForStudentAsync(studentId);

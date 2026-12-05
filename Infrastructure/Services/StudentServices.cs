@@ -78,24 +78,60 @@ namespace MIO.Infrastructure.Services
         // endpoint of this service, lists included.
         private bool HiddenFromCaller => _currentUser.Role == "Trainer";
 
+        // OD-44: a trainer gets the directory record (name, username, grade level, school,
+        // governorate, account status) of every accepted student, and the detailed part
+        // (results, rank, join year) only for students of the groups they lead.
+        // Null means "no restriction" (admins and students are handled by their own rules).
+        private async Task<HashSet<int>?> StudentsWithDetailForCallerAsync()
+        {
+            if (_currentUser.Role != "Trainer") return null;
+            var ids = await _dbContext.GroupStudents
+                .Where(gs => gs.Group.Trainer != null && gs.Group.Trainer.UserId == _currentUser.UserId)
+                .Select(gs => gs.StudentId)
+                .Distinct()
+                .ToListAsync();
+            return ids.ToHashSet();
+        }
+
+        private static StudentResponseDTO Scoped(HashSet<int>? withDetail, StudentResponseDTO dto)
+        {
+            if (withDetail == null || withDetail.Contains(dto.Id)) return dto;
+            dto.ProblemSolved = null;
+            dto.Score = null;
+            dto.TotalPoints = null;
+            dto.Rank = null;
+            dto.JoinYear = null;
+            return dto;
+        }
+
+        // The trainer directory lists accepted student accounts only.
+        private IQueryable<Student> DirectoryFor(IQueryable<Student> students) =>
+            _currentUser.Role == "Trainer"
+                ? students.Where(s => s.IsAccepted && s.User.RoleID == Role.Student)
+                : students;
+
         public async Task<StudentResponseDTO?> GetStudentByIDService(int studentId)
         {
             var student = await _dbContext.Students
                 .Include(s => s.User)
                 .FirstOrDefaultAsync(s => s.Id == studentId);
 
-            if (student == null)
+            // For a trainer a student who is not in the directory (not accepted, or no
+            // longer a student account) does not exist.
+            if (student == null ||
+                (_currentUser.Role == "Trainer" && (!student.IsAccepted || student.User.RoleID != Role.Student)))
                 throw new AppException(
                     $"Student with ID {studentId} not found",
                     StatusCodes.Status404NotFound);
-            
-            
+
+            var withDetail = await StudentsWithDetailForCallerAsync();
+
             // National id, phone and email are personal data: returned to the student
             // themself and to an admin. Trainers and other students never receive them.
             var seesPersonalData = student.UserId == _currentUser.UserId ||
                                    _currentUser.Role == "Admin";
 
-            return new StudentResponseDTO
+            return Scoped(withDetail, new StudentResponseDTO
             {
                 Id = student.Id,
                 GradeLevel = student.GradeLevel,
@@ -117,7 +153,7 @@ namespace MIO.Infrastructure.Services
                     UserName = student.User.UserName,
                     PhoneNumber = seesPersonalData ? student.User.PhoneNumber : null
                 }
-            };
+            });
         }
 
         // Req 7: 1-based rank by TotalPoints (ties share the next-lower rank's
@@ -160,17 +196,18 @@ namespace MIO.Infrastructure.Services
         {
             var idList = ids.ToList();
 
-            var students = await _dbContext.Students
+            var students = await DirectoryFor(_dbContext.Students)
                 .Where(s => idList.Contains(s.Id))
                 .Include(s => s.User)
                 .ToListAsync();
+            var withDetail = await StudentsWithDetailForCallerAsync();
 
             var foundIds = students.Select(s => s.Id).ToList();
             var missingIds = idList.Except(foundIds).ToList();
 
             return new MultipleStudentsResponseDTO
             {
-                Students = students.Select(student => new StudentResponseDTO
+                Students = students.Select(student => Scoped(withDetail, new StudentResponseDTO
                 {
                     Id = student.Id,
                     GradeLevel = student.GradeLevel,
@@ -190,7 +227,7 @@ namespace MIO.Infrastructure.Services
                         UserName = student.User.UserName,
                         PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                     }
-                }),
+                })).ToList(),
                 MissingIds = missingIds
             };
         }
@@ -233,18 +270,8 @@ namespace MIO.Infrastructure.Services
                 if (user == null || user.RoleID != Role.Student)
                     throw new AppException("Only students have a student profile", StatusCodes.Status403Forbidden);
 
-                student = new Student
-                {
-                    UserId = userId,
-                    GradeLevel = "",
-                    City = "",
-                    SchoolName = "",
-                    NationalId = "",
-                    IsAccepted = true
-                };
-                _dbContext.Students.Add(student);
-                await _dbContext.SaveChangesAsync();
-                student.User = user;
+                // Incomplete account: no accepted profile is created on the fly.
+                throw AccountAccess.IncompleteAccount();
             }
 
             return student;
@@ -314,12 +341,13 @@ namespace MIO.Infrastructure.Services
         
         public async Task<IEnumerable<StudentResponseDTO>> GetAcceptedStudentsService()
         {
-            var records= await _dbContext.Students
+            var records= await DirectoryFor(_dbContext.Students)
                 .Where(s => s.IsAccepted)
                 .Include(s => s.User)
                 .ToListAsync();
+            var withDetail = await StudentsWithDetailForCallerAsync();
 
-            return records.Select(student => new StudentResponseDTO
+            return records.Select(student => Scoped(withDetail, new StudentResponseDTO
             {
                 Id = student.Id,
                 GradeLevel = student.GradeLevel,
@@ -339,19 +367,20 @@ namespace MIO.Infrastructure.Services
                     UserName = student.User.UserName,
                     PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                 }
-            });
+            })).ToList();
 
         }
 
         public async Task<IEnumerable<StudentResponseDTO>> GetStudentsByCityService(string city)
         {
-           var records= await _dbContext.Students
+           var records= await DirectoryFor(_dbContext.Students)
                 .Where(s => s.City == city)
                 .Include(s => s.User)
                 .ToListAsync();
+           var withDetail = await StudentsWithDetailForCallerAsync();
 
 
-            return records.Select(student => new StudentResponseDTO
+            return records.Select(student => Scoped(withDetail, new StudentResponseDTO
             {
                 Id = student.Id,
                 GradeLevel = student.GradeLevel,
@@ -371,7 +400,7 @@ namespace MIO.Infrastructure.Services
                     UserName = student.User.UserName,
                     PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                 }
-            });
+            })).ToList();
         }
 
         public async Task<StudentResponseDTO?> AcceptStudentService(int studentId)

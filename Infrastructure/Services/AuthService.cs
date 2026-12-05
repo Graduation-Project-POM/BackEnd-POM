@@ -79,9 +79,10 @@ public class AuthService :IAuthService
         if (user == null)
             throw new AppException("Invalid refresh token", StatusCodes.Status401Unauthorized);
 
-        // Deactivated after login: stop renewing their session.
-        if (!user.IsActive)
-            throw new AppException("ACCOUNT_INACTIVE", "Your account has been deactivated", StatusCodes.Status401Unauthorized);
+        // Deactivated, no longer accepted or incomplete since login: stop renewing.
+        var denial = await AccountAccess.DenialAsync(_dbContext, user, StatusCodes.Status401Unauthorized);
+        if (denial != null)
+            throw denial;
     
         if (user.RefreshTokenRevokedAt != null)
             throw new AppException("Refresh token has been revoked",StatusCodes.Status401Unauthorized);

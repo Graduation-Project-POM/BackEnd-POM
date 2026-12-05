@@ -171,9 +171,9 @@ public class ProblemService : IProblemServices
         {
             if (_currentUser.Role == "Trainer")
             {
-                trainer = new Trainer { UserId = userID, Specialization = "" };
-                _context.Trainers.Add(trainer);
-                await _context.SaveChangesAsync();
+                // A trainer account without a trainer profile is incomplete; it is not
+                // repaired silently here.
+                throw AccountAccess.IncompleteAccount();
             }
             else
             {
@@ -442,17 +442,9 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             if (user == null || user.RoleID != Role.Student)
                 throw new AppException("Only students can submit solutions", StatusCodes.Status403Forbidden);
 
-            student = new Student
-            {
-                UserId = userId,
-                GradeLevel = "",
-                City = "",
-                SchoolName = "",
-                NationalId = "",
-                IsAccepted = true
-            };
-            _context.Students.Add(student);
-            await _context.SaveChangesAsync();
+            // A student account without a student profile is incomplete. No accepted
+            // profile is created on the fly.
+            throw AccountAccess.IncompleteAccount();
         }
 
         // A problem can be reused in several contests, so the request must say which
@@ -883,17 +875,9 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             if (user == null || user.RoleID != Role.Student)
                 throw new AppException("Only students can submit solutions", StatusCodes.Status403Forbidden);
 
-            student = new Student
-            {
-                UserId = userId,
-                GradeLevel = "",
-                City = "",
-                SchoolName = "",
-                NationalId = "",
-                IsAccepted = true
-            };
-            _context.Students.Add(student);
-            await _context.SaveChangesAsync();
+            // A student account without a student profile is incomplete. No accepted
+            // profile is created on the fly.
+            throw AccountAccess.IncompleteAccount();
         }
 
         if (string.IsNullOrWhiteSpace(dto.SolutionText) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))

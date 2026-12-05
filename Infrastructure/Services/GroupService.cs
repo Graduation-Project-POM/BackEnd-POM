@@ -11,8 +11,12 @@ namespace MIO.Infrastructure.Services;
 
 public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time, ContestAccessService contestAccess) : IGroupService
 {
+    // OD-48: students never receive their trainer's e-mail address.
+    private bool ShowTrainerEmail => currentUser.Role != "Student";
+
     public async Task<IEnumerable<GroupResponseDto>> GetAllAsync()
     {
+        var showTrainerEmail = ShowTrainerEmail;
         var isAdmin = currentUser.Role == "Admin";
 
         var trainerId = await db.Trainers
@@ -37,19 +41,20 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Select(g => new GroupResponseDto(
                 g.Id, g.Name, g.Description, g.StartDate, g.TrainerId ?? 0, g.GroupStudents.Count,
                 g.Trainer != null ? ((g.Trainer.User.FirstName + " " + g.Trainer.User.LastName).Trim()) : null,
-                g.Trainer != null ? g.Trainer.User.Email : null,
+                g.Trainer != null && showTrainerEmail ? g.Trainer.User.Email : null,
                 g.Trainer != null ? g.Trainer.Specialization : null))
             .ToListAsync();
     }
 
     public async Task<GroupResponseDto> GetByIdAsync(int id)
     {
+        var showTrainerEmail = ShowTrainerEmail;
         var group = await db.Groups
             .Where(g => g.Id == id)
             .Select(g => new GroupResponseDto(
                 g.Id, g.Name, g.Description, g.StartDate, g.TrainerId ?? 0, g.GroupStudents.Count,
                 g.Trainer != null ? ((g.Trainer.User.FirstName + " " + g.Trainer.User.LastName).Trim()) : null,
-                g.Trainer != null ? g.Trainer.User.Email : null,
+                g.Trainer != null && showTrainerEmail ? g.Trainer.User.Email : null,
                 g.Trainer != null ? g.Trainer.Specialization : null))
             .FirstOrDefaultAsync();
 
@@ -148,12 +153,27 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         var now = time.GetUtcNow().UtcDateTime;
 
+        // OD-46: a group whose contests have history is never deleted. "History" is any
+        // contest of the group, archived or not, that has ended, or that was cancelled
+        // after its start (or at an unknown time). A running one is reported by the more
+        // specific message below.
+        var hasHistory = await db.Contests.AnyAsync(c =>
+            db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id) &&
+            ((c.Status != MIO.Core.Enums.ContestStatus.Cancelled && c.EndAt <= now) ||
+             (c.Status == MIO.Core.Enums.ContestStatus.Cancelled && (c.CancelledAt == null || c.CancelledAt >= c.StartAt))));
+
         // Deleting the group would archive its contests; a running contest cannot be
         // archived (it has to be cancelled first), so the group cannot be deleted either.
         if (contests.Any(contest => ContestLifecycle.GetStatus(contest, now) == MIO.Core.Enums.ContestStatus.Running))
             throw new AppException(
                 "CONTEST_RUNNING",
                 "This group has a running contest. Cancel the contest or wait until it ends before deleting the group.",
+                StatusCodes.Status409Conflict);
+
+        if (hasHistory)
+            throw new AppException(
+                "GROUP_HAS_HISTORY",
+                "This group has contests with results, so it cannot be deleted.",
                 StatusCodes.Status409Conflict);
 
         foreach (var contest in contests)
@@ -356,12 +376,30 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
     public async Task<IEnumerable<GroupContestDto>> GetContestsForStudentAsync(int studentId)
     {
-        bool studentExists = await db.Students.AnyAsync(s => s.Id == studentId);
-        if (!studentExists)
+        var studentUserId = await db.Students.Where(s => s.Id == studentId).Select(s => (int?)s.UserId).FirstOrDefaultAsync();
+        if (studentUserId is null)
             throw new AppException($"Student with ID {studentId} not found", StatusCodes.Status404NotFound);
+
+        // Admin: any student. Student: only themself. Trainer: only what happens in the
+        // groups they lead, and only for a student who is in one of them (OD-44).
+        int? onlyGroupsOfTrainer = null;
+        if (currentUser.Role == "Student")
+        {
+            if (studentUserId != currentUser.UserId)
+                throw new AppException("You are not authorized to view this student's contests", StatusCodes.Status403Forbidden);
+        }
+        else if (currentUser.Role != "Admin")
+        {
+            onlyGroupsOfTrainer = await CurrentTrainerIdAsync();
+            var leadsTheirGroup = onlyGroupsOfTrainer != null && await db.GroupStudents
+                .AnyAsync(gs => gs.StudentId == studentId && gs.Group.TrainerId == onlyGroupsOfTrainer);
+            if (!leadsTheirGroup)
+                throw new AppException("You are not authorized to view this student's contests", StatusCodes.Status403Forbidden);
+        }
 
         var contests = await db.GroupStudents
             .Where(gs => gs.StudentId == studentId)
+            .Where(gs => onlyGroupsOfTrainer == null || gs.Group.TrainerId == onlyGroupsOfTrainer)
             .SelectMany(gs => gs.Group.GroupContests)
             .Where(gc => !gc.Contest.IsDeleted)
             .Select(gc => new GroupContestDto(
@@ -397,13 +435,15 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         if (studentId is null)
             return [];
 
+        var showTrainerEmail = ShowTrainerEmail;
+
         return await db.GroupStudents
             .Where(gs => gs.StudentId == studentId)
             .Select(gs => gs.Group)
             .Select(g => new GroupResponseDto(
                 g.Id, g.Name, g.Description, g.StartDate, g.TrainerId ?? 0, g.GroupStudents.Count,
                 g.Trainer != null ? ((g.Trainer.User.FirstName + " " + g.Trainer.User.LastName).Trim()) : null,
-                g.Trainer != null ? g.Trainer.User.Email : null,
+                g.Trainer != null && showTrainerEmail ? g.Trainer.User.Email : null,
                 g.Trainer != null ? g.Trainer.Specialization : null))
             .ToListAsync();
     }

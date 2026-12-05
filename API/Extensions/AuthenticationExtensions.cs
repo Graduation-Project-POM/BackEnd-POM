@@ -14,9 +14,11 @@ public static class AuthenticationExtensions
 
     // Primary-key seek that reads a single bit. Compiled once so the per-request
     // cost is just the round trip. Deleted users count as inactive.
-    private static readonly Func<AppDbContext, int, Task<bool>> IsUserActive =
+    private static readonly Func<AppDbContext, int, Task<MIO.Core.Enums.Role?>> ActiveUserRole =
         EF.CompileAsyncQuery((AppDbContext db, int userId) =>
-            db.Users.Any(u => u.Id == userId && u.IsActive));
+            db.Users.Where(u => u.Id == userId && u.IsActive)
+                .Select(u => (MIO.Core.Enums.Role?)u.RoleID)
+                .FirstOrDefault());
 
     public static IServiceCollection AddJwtAuthentication(this IServiceCollection services)
     {
@@ -77,8 +79,17 @@ public static class AuthenticationExtensions
                         }
 
                         var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-                        if (!await IsUserActive(db, userId))
+                        var role = await ActiveUserRole(db, userId);
+                        if (role == null)
+                        {
                             context.Fail(AccountInactive);
+                            return;
+                        }
+
+                        // A token keeps the role it was issued with. Once the account's
+                        // role has changed, that token is worthless.
+                        if (context.Principal?.FindFirstValue(ClaimTypes.Role) != role.Value.ToString())
+                            context.Fail("The role in this token is out of date.");
                     },
 
                     // Give the inactive case the API's usual error shape so the

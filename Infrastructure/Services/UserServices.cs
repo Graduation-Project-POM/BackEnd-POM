@@ -27,6 +27,8 @@ namespace MIO.Infrastructure.Services
 
         public async Task<CreatedUserResult> CreateUser(CreateUserDTO userDTO)
         {
+            EnsureSupportedRole(userDTO.RoleID);
+
             var userName = await ResolveUserName(userDTO);
             var phoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber);
             var (password, generatedPassword) = ResolvePassword(userDTO);
@@ -224,18 +226,12 @@ namespace MIO.Infrastructure.Services
             if (!Security.VerifyPasswordHash(request.Password, user.PasswordHash, user.PasswordSalt))
                 throw new AppException("INVALID_CREDENTIALS", "Invalid username or password", StatusCodes.Status401Unauthorized);
 
-            // Block login for accounts still pending admin approval, whatever the role.
-            var pending = user.RoleID switch
-            {
-                Role.Student => await _dbContext.Students.AnyAsync(s => s.UserId == user.Id && !s.IsAccepted),
-                Role.Trainer => await _dbContext.Trainers.AnyAsync(t => t.UserId == user.Id && !t.IsAccepted),
-                _ => false
-            };
-            if (pending)
-                throw new AppException(
-                    "ACCOUNT_PENDING",
-                    "Your account is pending admin approval",
-                    StatusCodes.Status403Forbidden);
+            // Only after the password is proven: deactivated, pending and incomplete accounts
+            // are refused (one rule, see AccountAccess). A student or trainer without the
+            // matching accepted profile is not let in.
+            var denial = await AccountAccess.DenialAsync(_dbContext, user, StatusCodes.Status403Forbidden);
+            if (denial != null)
+                throw denial;
 
             return user;
         }
@@ -383,12 +379,22 @@ namespace MIO.Infrastructure.Services
 
         public async Task<User?> UpdateUserService(int id, AdminUpdateUserDTO userDTO)
         {
+            if (userDTO.RoleID.HasValue)
+                EnsureSupportedRole(userDTO.RoleID.Value);
+
+            // One transaction: the profile fields, the role, the new role's profile and the
+            // revocation of the old sign-in either all apply or none does.
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+
             var existingUser = await ApplyProfileUpdate(id, userDTO);
 
             var roleChanged = userDTO.RoleID.HasValue && userDTO.RoleID.Value != existingUser.RoleID;
             var deactivated = userDTO.IsActive == false && existingUser.IsActive;
             if (id == _currentUser.UserId && (roleChanged || deactivated))
                 throw new AppException("CANNOT_CHANGE_OWN_ACCESS", "You can't change your own role or deactivate your own account", StatusCodes.Status400BadRequest);
+
+            if (roleChanged)
+                await EnsureRoleCanChangeAsync(existingUser);
 
             if (userDTO.RoleID.HasValue)
                 existingUser.RoleID = userDTO.RoleID.Value;
@@ -408,8 +414,56 @@ namespace MIO.Infrastructure.Services
                 existingUser.RefreshTokenRevokedAt = _time.GetUtcNow().UtcDateTime;
 
             await SaveUserChangesAsync();
+
             await EnsureRoleProfile(existingUser);
+
+            await transaction.CommitAsync();
             return existingUser;
+        }
+
+        private static void EnsureSupportedRole(Role role)
+        {
+            if (!Enum.IsDefined(role))
+                throw new AppException("INVALID_ROLE", "The role is not one of the supported roles.", StatusCodes.Status400BadRequest);
+        }
+
+        /// <summary>
+        /// A role can change only while nothing depends on the current one (OD-30). Nothing
+        /// is deleted or detached to make a change possible; the request is refused instead.
+        /// See ROLE_CHANGE_DEPENDENCY_MATRIX.md.
+        /// </summary>
+        private async Task EnsureRoleCanChangeAsync(User user)
+        {
+            var blockers = new List<string>();
+
+            if (user.RoleID == Role.Student)
+            {
+                var studentIds = _dbContext.Students.Where(s => s.UserId == user.Id).Select(s => s.Id);
+                if (await _dbContext.ProblemStudents.AnyAsync(x => studentIds.Contains(x.StudentId)))
+                    blockers.Add("contest submissions and results");
+                if (await _dbContext.ProblemBankSubmissions.AnyAsync(x => studentIds.Contains(x.StudentId)))
+                    blockers.Add("problem-bank submissions");
+                if (await _dbContext.GroupStudents.AnyAsync(x => studentIds.Contains(x.StudentId)))
+                    blockers.Add("group memberships");
+                if (await _dbContext.ContestStudents.AnyAsync(x => studentIds.Contains(x.StudentId)))
+                    blockers.Add("contest enrollments");
+            }
+            else if (user.RoleID == Role.Trainer)
+            {
+                var trainerIds = _dbContext.Trainers.Where(t => t.UserId == user.Id).Select(t => (int?)t.Id);
+                if (await _dbContext.Groups.AnyAsync(g => trainerIds.Contains(g.TrainerId)))
+                    blockers.Add("groups they lead");
+                if (await _dbContext.Contests.AnyAsync(c => trainerIds.Contains(c.TrainerId)))
+                    blockers.Add("contests they created");
+                if (await _dbContext.Problems.AnyAsync(p => trainerIds.Contains(p.TrainerID)))
+                    blockers.Add("problems they created");
+            }
+
+            if (blockers.Count > 0)
+                throw new AppException(
+                    "ROLE_CHANGE_BLOCKED",
+                    "This user's role cannot be changed because the account has " + string.Join(", ", blockers) + ".",
+                    StatusCodes.Status409Conflict);
         }
 
         // Profile fields shared by the admin edit and PUT /User/me. Not saved yet.
