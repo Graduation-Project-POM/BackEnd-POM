@@ -23,6 +23,7 @@ public class PmoApiFactory : WebApplicationFactory<Program>
     public TestClock Clock { get; } = new();
     public FakeEmailService Email { get; } = new();
     public FakeS3Service S3 { get; } = new();
+    public CapturingLoggerProvider Logs { get; } = new();
 
     /// <summary>Extra or overriding settings for a specific test host.</summary>
     protected virtual IDictionary<string, string?> Overrides => new Dictionary<string, string?>();
@@ -82,6 +83,8 @@ public class PmoApiFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<IEmailService>();
             services.AddSingleton<IEmailService>(Email);
+
+            services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Logs);
 
             services.RemoveAll<IS3Service>();
             services.AddSingleton<IS3Service>(S3);

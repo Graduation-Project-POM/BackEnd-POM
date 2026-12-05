@@ -21,6 +21,13 @@ public static class DemoDataSeeder
 
     public static async Task RunAsync(IServiceProvider services, bool allowRemote, ILogger logger)
     {
+        // Demo accounts are synthetic and exempt from e-mail verification, so they must
+        // never exist outside local development and testing — whatever flags are passed.
+        var environment = services.GetRequiredService<IHostEnvironment>();
+        if (!environment.IsDevelopment() && !environment.IsEnvironment(LocalDatabaseGuard.TestingEnvironment))
+            throw new InvalidOperationException(
+                $"Demo data can only be seeded in the Development or Testing environment, not in '{environment.EnvironmentName}'.");
+
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 

@@ -106,11 +106,14 @@ namespace MIO.Infrastructure.Services
             return dto;
         }
 
-        // The trainer directory lists accepted student accounts only.
-        private IQueryable<Student> DirectoryFor(IQueryable<Student> students) =>
-            _currentUser.Role == "Trainer"
-                ? students.Where(s => s.IsAccepted && s.User.RoleID == Role.Student)
-                : students;
+        // Lists of students contain profiles of accounts that are students now (a profile
+        // left from an earlier role is kept in the database but is not a student).
+        // For trainers the directory is further limited to accepted students.
+        private IQueryable<Student> DirectoryFor(IQueryable<Student> students)
+        {
+            var current = students.Where(s => s.User.RoleID == Role.Student);
+            return _currentUser.Role == "Trainer" ? current.Where(s => s.IsAccepted) : current;
+        }
 
         public async Task<StudentResponseDTO?> GetStudentByIDService(int studentId)
         {
@@ -162,11 +165,11 @@ namespace MIO.Infrastructure.Services
         // neighbours; standard "1 + number of students strictly ahead"). Computed
         // on read so it is always current without a maintenance job.
         private async Task<int> ComputeRankAsync(int totalPoints)
-            => await _dbContext.Students.CountAsync(s => s.TotalPoints > totalPoints) + 1;
+            => await _dbContext.Students.CountAsync(s => s.User.RoleID == Role.Student && s.TotalPoints > totalPoints) + 1;
 
         public async Task<IEnumerable<StudentResponseDTO>> GetStudentsService()
         {
-            var records = await _dbContext.Students
+            var records = await DirectoryFor(_dbContext.Students)
                 .Include(s => s.User)
                 .ToListAsync();
 

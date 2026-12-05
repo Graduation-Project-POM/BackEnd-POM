@@ -211,6 +211,16 @@ public static class AccountEmails
             link, "Choose a new password", validFor,
             "If you did not ask for this, you can ignore this message; your password stays as it is."));
 
+    public static (string Subject, string Body) RegistrationAttempt(string firstName, string frontendBaseUrl) => (
+        "Registration attempt with your details — Palestinian Mathematics Olympiad",
+        $"""
+            <p>Dear <strong>{WebUtility.HtmlEncode(firstName)}</strong>,</p>
+            <p>Someone tried to create a new account using an e-mail address or phone number that is already registered to your account.</p>
+            <p>If this was you: you already have an account. You can <a href="{WebUtility.HtmlEncode(frontendBaseUrl)}">sign in</a>, or use "Forgot password" on the sign-in page.</p>
+            <p>If this was not you, you do not need to do anything. Your account has not been changed.</p>
+            <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
+            """);
+
     private static string Wrap(string firstName, string intro, string link, string action, TimeSpan validFor, string? note)
     {
         var name = WebUtility.HtmlEncode(firstName);
@@ -256,6 +266,28 @@ public sealed class AccountLinkService(
         var (subject, body) = AccountEmails.Verification(
             user.FirstName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.VerifyPath, token), settings.VerificationLifetime);
         mailer.Queue(user.Email, subject, body, "verification");
+    }
+
+    /// <summary>
+    /// OD-59. Somebody tried to register with an e-mail address or phone number that
+    /// already belongs to this account. The owner is told at their own registered
+    /// address — never at an address supplied in the request — and the message contains
+    /// nothing from the request. At most a few notices per hour per account, however often
+    /// it is attempted, so this cannot be used to flood someone's mailbox.
+    /// </summary>
+    public async Task NotifyOwnerOfRegistrationAttemptAsync(int ownerUserId)
+    {
+        if (!throttle.TryAllowNotice("registration-attempt", "user-id:" + ownerUserId, settings.RequestsPerHour))
+            return;
+
+        var owner = await db.Users.AsNoTracking()
+            .Where(u => u.Id == ownerUserId && u.IsActive)
+            .Select(u => new { u.Email, u.FirstName })
+            .FirstOrDefaultAsync();
+        if (owner == null) return;
+
+        var (subject, body) = AccountEmails.RegistrationAttempt(owner.FirstName, settings.FrontendBaseUrl);
+        mailer.Queue(owner.Email, subject, body, "registration-attempt");
     }
 
     public async Task SendActivationAsync(User user)

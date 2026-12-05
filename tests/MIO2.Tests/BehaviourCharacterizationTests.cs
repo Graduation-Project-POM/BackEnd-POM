@@ -45,7 +45,7 @@ public class RegistrationAndApprovalTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task Duplicate_email_is_a_conflict()
+    public async Task Duplicate_email_gets_the_generic_answer_and_creates_nothing()
     {
         var existing = await api.Data.CreateUserAsync(Role.Student);
         var response = await api.Data.AnonymousClient().PostAsJsonAsync("/User/register", new
@@ -55,8 +55,12 @@ public class RegistrationAndApprovalTests(ApiFixture api)
             roleID = 3, profileImageUrl = "",
         });
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("EMAIL_EXISTS", await response.ErrorCodeAsync());
+        // Until OD-59 this was "409 EMAIL_EXISTS", which told anyone whether an address
+        // is registered. Now it is answered like a successful registration (details and
+        // the comparison of answers: RegistrationEnumerationTests).
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(await response.ErrorCodeAsync());
+        Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.Email == existing.Email)));
     }
 
     // The BUG-15 known-defect test that stood here ("accepting an already accepted student

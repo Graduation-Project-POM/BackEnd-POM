@@ -66,9 +66,9 @@ namespace MIO.Infrastructure.Services
             
             // Profile viewing is open to any authenticated user (View Profile
             // feature): a student must be able to see their group's trainer.
-            // OD-48: a trainer's contact details go to staff and to the trainer themself,
-            // never to students.
-            var seesContact = _currentUser.Role != "Student" || trainer.UserId == _currentUser.UserId;
+            // OD-48, OD-54: a trainer's e-mail address and phone number go to administrators
+            // and to the trainer themself — not to students and not to other trainers.
+            var seesContact = _currentUser.Role == "Admin" || trainer.UserId == _currentUser.UserId;
             
             
             return new TrainerResponseDTO
@@ -91,7 +91,9 @@ namespace MIO.Infrastructure.Services
 
         public async Task<IEnumerable<TrainerResponseDTO>> GetTrainersService()
         {
+            // Profiles of accounts that are trainers now.
             var records =  await _dbContext.Trainers
+                .Where(t => t.User.RoleID == Role.Trainer)
                 .Include(s => s.User)
                 .ToListAsync();
             return records.Select(trainer => new TrainerResponseDTO

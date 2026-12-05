@@ -78,7 +78,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         }
         else if (dto.TrainerId > 0)
         {
-            bool trainerExists = await db.Trainers.AnyAsync(t => t.Id == dto.TrainerId);
+            // Only the profile of an account that is a trainer now can be given a group.
+            bool trainerExists = await db.Trainers.AnyAsync(t => t.Id == dto.TrainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer);
             if (!trainerExists)
                 throw new AppException($"Trainer with ID {dto.TrainerId} not found", StatusCodes.Status404NotFound);
             trainerId = dto.TrainerId;
@@ -127,7 +128,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             if (currentUser.Role != "Admin")
                 throw new AppException("Only an admin can change a group's trainer.", StatusCodes.Status403Forbidden);
 
-            bool trainerExists = await db.Trainers.AnyAsync(t => t.Id == newTrainerId);
+            bool trainerExists = await db.Trainers.AnyAsync(t => t.Id == newTrainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer);
             if (!trainerExists)
                 throw new AppException($"Trainer with ID {newTrainerId} not found", StatusCodes.Status404NotFound);
 

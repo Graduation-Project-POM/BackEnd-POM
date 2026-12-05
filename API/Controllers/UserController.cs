@@ -32,7 +32,7 @@ namespace MIO.API.Controllers
                 return new OkObjectResult(new
                 {
                     message = "User Created successfully",
-                    userId = created.User.Id,
+                    userId = created.User!.Id,
                     // No password is ever returned. Without one in the request the user
                     // receives an activation link and chooses it; with one, a link to
                     // confirm the address, and the password must be changed at first sign-in.
@@ -50,11 +50,12 @@ namespace MIO.API.Controllers
             // address (trimmed, case-insensitive) can only be tried a few times per hour.
             throttle.EnsureRegistrationAllowedForEmail(dto.Email);
 
-            var created = await userServices.RegisterUser(dto);
+            // One answer for every outcome that depends on the e-mail address or phone number
+            // (OD-59): no user id, and no hint whether an account already existed.
+            await userServices.RegisterUser(dto);
             return Ok(new
             {
-                message = "Account created successfully",
-                userId = created.User.Id
+                message = "If these details can be used, we have sent a confirmation link to the e-mail address. Please check your inbox."
             });
         }
 

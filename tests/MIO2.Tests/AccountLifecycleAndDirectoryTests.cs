@@ -117,9 +117,12 @@ public class AccountLifecycleTests(ApiFixture api)
         foreach (var role in new[] { Role.Trainer, Role.Admin })
             Assert.Equal("INVALID_ROLE", await (await anonymous.PostAsJsonAsync("/User/register", Body((int)role))).ErrorCodeAsync());
 
+        var usersBefore = await api.WithDbAsync(db => db.Users.MaxAsync(u => u.Id));
         var registered = await anonymous.PostAsJsonAsync("/User/register", Body((int)Role.Student));
         Assert.True(registered.IsSuccessStatusCode, $"register -> {(int)registered.StatusCode}");
-        var userId = (await registered.ReadJsonAsync()).GetProperty("userId").GetInt32();
+        // The answer no longer carries the new id (OD-59); the account is found in the data.
+        Assert.False((await registered.ReadJsonAsync()).TryGetProperty("userId", out _));
+        var userId = await api.WithDbAsync(db => db.Users.Where(u => u.Id > usersBefore && u.FirstName == "Synthetic" && u.LastName == "Applicant").MaxAsync(u => u.Id));
         Assert.False(await api.WithDbAsync(db => db.Students.Where(s => s.UserId == userId).Select(s => s.IsAccepted).SingleAsync()));
     }
 

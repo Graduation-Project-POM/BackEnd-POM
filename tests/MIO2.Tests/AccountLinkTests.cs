@@ -297,36 +297,9 @@ public class EmailVerificationTests(ApiFixture api) : AccountLinkTestBase
         Assert.DoesNotContain(TestSecrets.UserPassword, mail.Body);
     }
 
-    [Fact]
-    public async Task Changing_the_address_of_a_verified_account_requires_confirming_the_new_one()
-    {
-        var user = await Data.CreateUserAsync(Role.Trainer);
-        var login = await (await LoginAsync(user.UserName)).ReadJsonAsync();
-        var client = With(login.GetProperty("accessToken").GetString()!);
-        var newEmail = $"moved{Guid.NewGuid():N}@example.test";
-
-        var update = await client.PutAsJsonAsync("/User/me", new { firstName = "Test", lastName = "Moved", email = newEmail, userName = user.UserName, profileImageUrl = "" });
-        Assert.True(update.IsSuccessStatusCode, $"update -> {(int)update.StatusCode}");
-
-        // The new address is unproven: no renewal and no new sign-in until it is confirmed.
-        Assert.Null((await UserAsync(user.UserName)).EmailVerifiedAt);
-        Assert.Equal("ACCOUNT_UNVERIFIED",
-            await (await Anonymous.PostAsJsonAsync("/Auth/refresh", new { refreshToken = login.GetProperty("refreshToken").GetString() })).ErrorCodeAsync());
-        Assert.Equal("ACCOUNT_UNVERIFIED", await (await LoginAsync(user.UserName)).ErrorCodeAsync());
-        Assert.Equal(0, Host.Email.Sent.Count(m => m.To == user.Email && m.Subject.Contains(VerifySubject)));
-
-        var token = await TokenFromMailAsync(newEmail, VerifySubject);
-        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/verify-email", new { token })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(user.UserName)).StatusCode);
-
-        // A legacy (exempt) account stays exempt when its address changes.
-        var legacy = await Data.CreateUserAsync(Role.Trainer, verified: false, exempt: true);
-        var legacyLogin = await (await LoginAsync(legacy.UserName)).ReadJsonAsync();
-        Assert.True((await With(legacyLogin.GetProperty("accessToken").GetString()!).PutAsJsonAsync("/User/me",
-            new { firstName = "Test", lastName = "Legacy", email = $"legacy{Guid.NewGuid():N}@example.test", userName = legacy.UserName, profileImageUrl = "" })).IsSuccessStatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(legacy.UserName)).StatusCode);
-        Assert.Null((await UserAsync(legacy.UserName)).EmailVerifiedAt);
-    }
+    // The test that stood here ("changing the address of a verified account requires
+    // confirming the new one") pinned behaviour the owner did not approve (OD-57: the
+    // current address must stay active). It was replaced by EmailChangeGuardTests.
 }
 
 /// <summary>OD-29: accounts created by an administrator are activated by their owner; no password is ever handed out.</summary>

@@ -183,6 +183,13 @@ public sealed class AccountThrottle(AttemptLimiter limiter, IConfiguration confi
             throw Limited(wait, "link-" + kind);
     }
 
+    /// <summary>
+    /// For messages the system sends on its own (not requested by the recipient): quietly
+    /// allows a few per hour per recipient and drops the rest. Never an error to the caller.
+    /// </summary>
+    public bool TryAllowNotice(string kind, string key, int perHour) =>
+        limiter.TryConsume($"notice:{kind}:{key}", perHour, TimeSpan.FromHours(1), out _);
+
     private AppException Limited(TimeSpan wait, string rule)
     {
         // Security event: which rule fired, nothing about who or what was typed.

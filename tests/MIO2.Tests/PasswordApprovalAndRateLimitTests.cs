@@ -365,7 +365,8 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         var third = await client.PostAsJsonAsync("/User/register", Body($"{local}@Example.Test"));
 
         Assert.True(first.IsSuccessStatusCode, $"first -> {(int)first.StatusCode}");
-        Assert.Equal("EMAIL_EXISTS", await second.ErrorCodeAsync());
+        // The second attempt is for an address that now has an account: generic answer (OD-59).
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         await AssertLimitedAsync(third);
 
         // Another applicant on the same network is not affected.
