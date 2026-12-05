@@ -161,19 +161,10 @@ public class AuthenticationTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
     }
 
-    [Fact]
-    [Trait(KnownDefect.Trait, "SEC-10")]
-    public async Task KnownDefect_SEC10_a_second_login_invalidates_the_first_device_session()
-    {
-        var user = await api.Data.CreateUserAsync(Role.Student);
-        var firstDevice = (await api.Data.LoginAsync(user)).GetProperty("refreshToken").GetString();
-        await api.Data.LoginAsync(user); // second device
-
-        var response = await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken = firstDevice });
-
-        // Required behaviour (D-18): 200 — sessions are independent. Current behaviour: 401.
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-    }
+    // The SEC-10 known-defect test that stood here ("a second login invalidates the first
+    // device session") was replaced when device sessions were introduced: see
+    // DeviceSessionTests.Signing_in_on_a_second_device_keeps_the_first_session and the
+    // other tests in that class.
 }
 
 /// <summary>Login throttling, on its own host so the limit can be set low.</summary>

@@ -19,6 +19,7 @@ namespace MIO.Infrastructure
         }
 
         public DbSet<User> Users { get; set; }
+        public DbSet<UserSession> UserSessions { get; set; }
         public DbSet<Trainer> Trainers { get; set; }
         public DbSet<Student> Students { get; set; }
         public DbSet<Gallery> Gallery { get; set; }

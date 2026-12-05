@@ -11,6 +11,16 @@ namespace MIO.API.Extensions;
 public static class AuthenticationExtensions
 {
     private const string AccountInactive = "ACCOUNT_INACTIVE";
+    private const string SessionEnded = "SESSION_ENDED";
+
+    // The session named in the token must still be open, belong to that user, and the
+    // account must be active. One indexed lookup per request; returns the current role.
+    private static readonly Func<AppDbContext, int, Guid, DateTime, Task<MIO.Core.Enums.Role?>> OpenSessionRole =
+        EF.CompileAsyncQuery((AppDbContext db, int userId, Guid sessionId, DateTime now) =>
+            db.UserSessions
+                .Where(s => s.Id == sessionId && s.UserId == userId && s.RevokedAt == null && s.ExpiresAt > now && s.User.IsActive)
+                .Select(s => (MIO.Core.Enums.Role?)s.User.RoleID)
+                .FirstOrDefault());
 
     // Primary-key seek that reads a single bit. Compiled once so the per-request
     // cost is just the round trip. Deleted users count as inactive.
@@ -78,11 +88,20 @@ public static class AuthenticationExtensions
                             return;
                         }
 
+                        // Every access token names the session it was issued for. A token
+                        // without one predates device sessions and is no longer accepted.
+                        if (!Guid.TryParseExact(context.Principal?.FindFirstValue(MIO2.Infrastructure.Services.AuthService.SessionClaim), "N", out var sessionId))
+                        {
+                            context.Fail(SessionEnded);
+                            return;
+                        }
+
                         var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-                        var role = await ActiveUserRole(db, userId);
+                        var role = await OpenSessionRole(db, userId, sessionId, timeProvider.GetUtcNow().UtcDateTime);
                         if (role == null)
                         {
-                            context.Fail(AccountInactive);
+                            // Tell a deactivated account apart from an ended session.
+                            context.Fail(await ActiveUserRole(db, userId) == null ? AccountInactive : SessionEnded);
                             return;
                         }
 
@@ -96,7 +115,8 @@ public static class AuthenticationExtensions
                     // client can tell it apart from an expired/invalid token.
                     OnChallenge = async context =>
                     {
-                        if (context.AuthenticateFailure?.Message != AccountInactive)
+                        var reason = context.AuthenticateFailure?.Message;
+                        if (reason != AccountInactive && reason != SessionEnded)
                             return;
 
                         context.HandleResponse();
@@ -104,8 +124,10 @@ public static class AuthenticationExtensions
                         await context.Response.WriteAsJsonAsync(new
                         {
                             status = StatusCodes.Status401Unauthorized,
-                            code = AccountInactive,
-                            message = "Your account has been deactivated"
+                            code = reason,
+                            message = reason == AccountInactive
+                                ? "Your account has been deactivated"
+                                : "This session has ended. Please sign in again."
                         });
                     }
                 };

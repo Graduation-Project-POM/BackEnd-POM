@@ -409,11 +409,18 @@ namespace MIO.Infrastructure.Services
                 existingUser.PasswordSalt = passwordSalt;
             }
 
-            // Force a fresh login so the new password / role / status takes effect.
-            if (passwordChanged || roleChanged || deactivated)
-                existingUser.RefreshTokenRevokedAt = _time.GetUtcNow().UtcDateTime;
-
             await SaveUserChangesAsync();
+
+            // End every session so the new password / role / status takes effect at once:
+            // the open sessions' access tokens stop working on their next request.
+            if (passwordChanged || roleChanged || deactivated)
+                await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
+                    _dbContext, existingUser.Id,
+                    roleChanged ? SessionRevocationReason.RoleChanged
+                    : deactivated ? SessionRevocationReason.Deactivated
+                    : SessionRevocationReason.PasswordChanged,
+                    _time.GetUtcNow().UtcDateTime);
+
 
             await EnsureRoleProfile(existingUser);
 

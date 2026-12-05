@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using MIO.Core.DTOs;
 using MIO.Core.Interfaces;
 using MIO2.Core.Interfaces;
+using MIO2.Infrastructure.Services;
 
 namespace MIO2.API.Controllers;
 [ApiController]
@@ -13,14 +14,19 @@ namespace MIO2.API.Controllers;
 [Authorize]
 public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAuthService authService) : ControllerBase
 {
-    
+    private int CurrentUserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    private Guid? CurrentSessionId =>
+        Guid.TryParseExact(User.FindFirstValue(AuthService.SessionClaim), "N", out var id) ? id : null;
+
+    private string? UserAgent => Request.Headers.UserAgent.ToString();
+
     [HttpPost]
     [Route("auth")]
     [EnableRateLimiting("AuthLimiter")]
     [AllowAnonymous]
     public async Task<ActionResult<AuthResponseDTO>>AuthenticateUser([FromBody]AuthenticationRequest? request)
     {
-
         if (request == null ||
             string.IsNullOrWhiteSpace(request.UserName) ||
             string.IsNullOrWhiteSpace(request.Password))
@@ -28,19 +34,16 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
             return BadRequest("Please enter your login data");
         }
 
-
         var user= await userServices.GetUserService(request);
 
         if (user ==null)
             return Unauthorized("Invalid username or password");
 
-        var accessToken = await authService.CreateToken(jwtOptions, user);
-
-
+        var accessToken = await authService.CreateToken(jwtOptions, user, UserAgent);
         return Ok(accessToken);
 
     }
-    
+
     [HttpPost("refresh")]
     [EnableRateLimiting("AuthLimiter")]
     // Anonymous on purpose: it's called once the access token has expired. The
@@ -48,22 +51,40 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
     [AllowAnonymous]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest request)
     {
-        var refreshedToken = await authService.Refresh(jwtOptions, request);
+        var refreshedToken = await authService.Refresh(jwtOptions, request, UserAgent);
         return Ok(refreshedToken);
-
     }
 
+    // Ends the session this request was made with. Other devices stay signed in.
     [HttpPost("logout")]
-    public async Task<IActionResult> Logout([FromBody] LogoutRequest request)
+    public async Task<IActionResult> Logout([FromBody] LogoutRequest? request)
     {
-
-        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-
-        if (await authService.LogOut(request,userId))
+        if (await authService.LogOut(jwtOptions, request, CurrentUserId, CurrentSessionId))
             return Ok("Logged out successfully");
         else
         {
             return Ok();
         }
+    }
+
+    // Ends every session of the caller, on all devices, including this one.
+    [HttpPost("logout-all")]
+    public async Task<IActionResult> LogoutAll()
+    {
+        var ended = await authService.LogOutAll(CurrentUserId);
+        return Ok(new { message = "Signed out on all devices", sessionsEnded = ended });
+    }
+
+    // The caller's own active sessions.
+    [HttpGet("sessions")]
+    public async Task<ActionResult<IReadOnlyList<SessionDto>>> GetSessions() =>
+        Ok(await authService.GetSessions(CurrentUserId, CurrentSessionId));
+
+    // Ends one of the caller's own sessions (for example a lost phone).
+    [HttpDelete("sessions/{sessionId:guid}")]
+    public async Task<IActionResult> RevokeSession(Guid sessionId)
+    {
+        await authService.RevokeSession(CurrentUserId, sessionId);
+        return NoContent();
     }
 }

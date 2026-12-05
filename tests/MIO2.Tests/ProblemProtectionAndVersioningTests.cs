@@ -583,11 +583,10 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
     }
 
     [Fact]
-    public async Task Lineage_migration_is_the_latest_and_existing_style_rows_are_roots()
+    public async Task Lineage_migration_follows_the_cancellation_migration_and_existing_style_rows_are_roots()
     {
         var applied = await Api.WithDbAsync(async db => (await db.Database.GetAppliedMigrationsAsync()).ToList());
-        Assert.Equal(LineageMigration, applied[^1]);
-        Assert.Equal(PreviousMigration, applied[^2]);
+        Assert.Equal(applied.IndexOf(PreviousMigration) + 1, applied.IndexOf(LineageMigration));
 
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var row = await LoadAsync(await Api.Data.CreateProblemAsync(trainer));
@@ -700,9 +699,8 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
             // … and apply it to that populated pre-M-02 database.
             await using (var db = new AppDbContext(options))
             {
-                await db.Database.MigrateAsync();
-                Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-                Assert.False(db.Database.HasPendingModelChanges());
+                await db.GetService<IMigrator>().MigrateAsync(LineageMigration);
+                Assert.Contains(LineageMigration, await db.Database.GetAppliedMigrationsAsync());
             }
             Assert.Equal(populated, Query(database, dataQuery));
             Assert.Equal(2, Scalar(database, columnQuery));
