@@ -259,12 +259,10 @@ public class HistoricalParticipantTests(ApiFixture api) : ParticipationTestBase(
     }
 
     [Fact]
-    [Trait("PendingDecision", "OD-38")]
-    public async Task PendingDecision_withdrawing_the_only_submission_currently_ends_the_participation()
+    public async Task Withdrawing_the_only_submission_ends_the_participation()
     {
-        // Participation is derived from submissions, so withdrawing the only one during the
-        // contest removes the student from the count. Whether such a student should remain a
-        // historical participant is an open owner decision (OD-38); this pins today's behaviour.
+        // OD-38 (approved): participation is derived from the submissions that exist now,
+        // so withdrawing the only one during the contest removes the student from every count.
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var student = await Api.Data.CreateUserAsync(Role.Student);
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);

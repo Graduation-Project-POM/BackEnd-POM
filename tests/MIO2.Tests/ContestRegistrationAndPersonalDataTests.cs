@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
@@ -336,17 +337,21 @@ public class StudentPersonalDataTests(ApiFixture api)
     }
 
     [Fact]
-    [Trait(KnownDefect.Trait, "SEC-05")]
-    public async Task KnownDefect_SEC05_a_trainer_still_receives_the_full_student_record()
+    public async Task Trainer_does_not_receive_national_id_phone_or_email_of_a_student()
     {
-        // Required behaviour (BR-07): trainers get limited directory information only.
-        // The field list is an open owner decision (OD-12), so this part is unchanged.
+        // BR-07 / OD-12 (replaces the SEC-05 known-defect test). The full field policy
+        // is covered endpoint by endpoint in TrainerStudentPrivacyTests.
         var alice = await api.Data.CreateUserAsync(Role.Student);
         var trainer = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
 
-        var body = await (await trainer.GetAsync($"/Student/{alice.StudentId}")).ReadJsonAsync();
+        var response = await trainer.GetAsync($"/Student/{alice.StudentId}");
+        var body = await response.ReadJsonAsync();
 
-        Assert.Equal("900000001", body.GetProperty("nationalId").GetString());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("nationalId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("basicUser").GetProperty("email").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("basicUser").GetProperty("phoneNumber").ValueKind);
+        Assert.DoesNotContain(alice.Email, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

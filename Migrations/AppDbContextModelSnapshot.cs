@@ -590,6 +590,9 @@ namespace MIO.Migrations
                     b.Property<bool>("IsPublished")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("OriginProblemId")
+                        .HasColumnType("int");
+
                     b.Property<string>("PhotoFileKey")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -620,11 +623,25 @@ namespace MIO.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("VersionNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.HasKey("ID");
 
                     b.HasIndex("TrainerID");
 
-                    b.ToTable("Problems");
+                    b.HasIndex("OriginProblemId", "VersionNumber")
+                        .IsUnique()
+                        .HasFilter("[OriginProblemId] IS NOT NULL");
+
+                    b.ToTable("Problems", t =>
+                        {
+                            t.HasCheckConstraint("CK_Problems_OriginNotSelf", "[OriginProblemId] IS NULL OR [OriginProblemId] <> [ID]");
+
+                            t.HasCheckConstraint("CK_Problems_VersionLineage", "([OriginProblemId] IS NULL AND [VersionNumber] = 1) OR ([OriginProblemId] IS NOT NULL AND [VersionNumber] >= 2)");
+                        });
                 });
 
             modelBuilder.Entity("ContestProblem", b =>
@@ -825,10 +842,17 @@ namespace MIO.Migrations
 
             modelBuilder.Entity("Problem", b =>
                 {
+                    b.HasOne("Problem", "OriginProblem")
+                        .WithMany()
+                        .HasForeignKey("OriginProblemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("MIO.Core.Entities.Trainer", "Trainer")
                         .WithMany()
                         .HasForeignKey("TrainerID")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("OriginProblem");
 
                     b.Navigation("Trainer");
                 });

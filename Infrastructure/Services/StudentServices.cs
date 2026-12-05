@@ -73,6 +73,11 @@ namespace MIO.Infrastructure.Services
             return student;
         }
 
+        // OD-12: a trainer receives a student's name, school data, account status and
+        // results, never the national id, e-mail address or phone number — on every
+        // endpoint of this service, lists included.
+        private bool HiddenFromCaller => _currentUser.Role == "Trainer";
+
         public async Task<StudentResponseDTO?> GetStudentByIDService(int studentId)
         {
             var student = await _dbContext.Students
@@ -86,9 +91,9 @@ namespace MIO.Infrastructure.Services
             
             
             // National id, phone and email are personal data: returned to the student
-            // themself and to staff, never to other students.
+            // themself and to an admin. Trainers and other students never receive them.
             var seesPersonalData = student.UserId == _currentUser.UserId ||
-                                   _currentUser.Role is "Admin" or "Trainer";
+                                   _currentUser.Role == "Admin";
 
             return new StudentResponseDTO
             {
@@ -134,7 +139,7 @@ namespace MIO.Infrastructure.Services
                 GradeLevel = student.GradeLevel,
                 City = student.City,
                 SchoolName = student.SchoolName,
-                NationalId = student.NationalId,
+                NationalId = HiddenFromCaller ? null : student.NationalId,
                 ProblemSolved = student.ProblemSolved,
                 Score = student.Score,
                 JoinYear = student.JoinYear,
@@ -144,9 +149,9 @@ namespace MIO.Infrastructure.Services
                     Id = student.UserId,
                     FirstName = student.User.FirstName,
                     LastName = student.User.LastName,
-                    Email = student.User.Email,
+                    Email = HiddenFromCaller ? null : student.User.Email,
                     UserName = student.User.UserName,
-                    PhoneNumber = student.User.PhoneNumber
+                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                 }
             });
         }
@@ -171,7 +176,7 @@ namespace MIO.Infrastructure.Services
                     GradeLevel = student.GradeLevel,
                     City = student.City,
                     SchoolName = student.SchoolName,
-                    NationalId = student.NationalId,
+                    NationalId = HiddenFromCaller ? null : student.NationalId,
                     ProblemSolved = student.ProblemSolved,
                     Score = student.Score,
                     JoinYear = student.JoinYear,
@@ -181,9 +186,9 @@ namespace MIO.Infrastructure.Services
                         Id = student.UserId,
                         FirstName = student.User.FirstName,
                         LastName = student.User.LastName,
-                        Email = student.User.Email,
+                        Email = HiddenFromCaller ? null : student.User.Email,
                         UserName = student.User.UserName,
-                        PhoneNumber = student.User.PhoneNumber
+                        PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                     }
                 }),
                 MissingIds = missingIds
@@ -320,7 +325,7 @@ namespace MIO.Infrastructure.Services
                 GradeLevel = student.GradeLevel,
                 City = student.City,
                 SchoolName = student.SchoolName,
-                NationalId = student.NationalId,
+                NationalId = HiddenFromCaller ? null : student.NationalId,
                 ProblemSolved = student.ProblemSolved,
                 Score = student.Score,
                 JoinYear = student.JoinYear,
@@ -330,9 +335,9 @@ namespace MIO.Infrastructure.Services
                     Id = student.UserId,
                     FirstName = student.User.FirstName,
                     LastName = student.User.LastName,
-                    Email = student.User.Email,
+                    Email = HiddenFromCaller ? null : student.User.Email,
                     UserName = student.User.UserName,
-                    PhoneNumber = student.User.PhoneNumber
+                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                 }
             });
 
@@ -352,7 +357,7 @@ namespace MIO.Infrastructure.Services
                 GradeLevel = student.GradeLevel,
                 City = student.City,
                 SchoolName = student.SchoolName,
-                NationalId = student.NationalId,
+                NationalId = HiddenFromCaller ? null : student.NationalId,
                 ProblemSolved = student.ProblemSolved,
                 Score = student.Score,
                 JoinYear = student.JoinYear,
@@ -362,9 +367,9 @@ namespace MIO.Infrastructure.Services
                     Id = student.UserId,
                     FirstName = student.User.FirstName,
                     LastName = student.User.LastName,
-                    Email = student.User.Email,
+                    Email = HiddenFromCaller ? null : student.User.Email,
                     UserName = student.User.UserName,
-                    PhoneNumber = student.User.PhoneNumber
+                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                 }
             });
         }
@@ -400,7 +405,7 @@ namespace MIO.Infrastructure.Services
                 GradeLevel = student.GradeLevel,
                 City = student.City,
                 SchoolName = student.SchoolName,
-                NationalId = student.NationalId,
+                NationalId = HiddenFromCaller ? null : student.NationalId,
                 ProblemSolved = student.ProblemSolved,
                 Score = student.Score,
                 JoinYear = student.JoinYear,
@@ -410,9 +415,9 @@ namespace MIO.Infrastructure.Services
                     Id = student.UserId,
                     FirstName = student.User.FirstName,
                     LastName = student.User.LastName,
-                    Email = student.User.Email,
+                    Email = HiddenFromCaller ? null : student.User.Email,
                     UserName = student.User.UserName,
-                    PhoneNumber = student.User.PhoneNumber
+                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
                 }
             };
         }

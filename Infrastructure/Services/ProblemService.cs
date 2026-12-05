@@ -88,6 +88,8 @@ public class ProblemService : IProblemServices
             PhotoUrl = string.IsNullOrEmpty(p.PhotoFileKey) ? null : p.PhotoFileKey,
             p.Topic,
             p.IsPublished,
+            p.OriginProblemId,
+            p.VersionNumber,
             PublisherName = p.Trainer != null ? p.Trainer.User.FirstName + " " + p.Trainer.User.LastName : null,
             CanModify = isAdmin || (myTrainerId != null && p.TrainerID == myTrainerId),
             Points = p.Points,
@@ -96,6 +98,9 @@ public class ProblemService : IProblemServices
                             + _context.ProblemStudents.Count(s => s.ProblemId == p.ID),
             CommentCount = _context.ProblemComments.Count(c => c.ProblemId == p.ID)
         }).ToListAsync();
+
+        var protectedIds = await _access.ProtectedAmongAsync(rows.Select(r => r.ID).ToList());
+        var restrictedIds = await _access.BankRestrictedProblemIdsAsync();
 
         return rows.Select(r => new ProblemResponseDTO
         {
@@ -113,7 +118,11 @@ public class ProblemService : IProblemServices
             Points = r.Points,
             SolvedCount = r.SolvedCount,
             SubmissionCount = r.SubmissionCount,
-            CommentCount = r.CommentCount
+            CommentCount = r.CommentCount,
+            OriginProblemId = r.OriginProblemId,
+            VersionNumber = r.VersionNumber,
+            IsProtected = protectedIds.Contains(r.ID),
+            BankRestricted = restrictedIds.Contains(r.ID)
         });
     }
 
@@ -144,7 +153,11 @@ public class ProblemService : IProblemServices
             CanModify = _access.IsAdmin || (myTrainerId != null && p.TrainerID == myTrainerId),
             PhotoUrl = string.IsNullOrEmpty(p.PhotoFileKey) ? null : p.PhotoFileKey,
             Points = p.Points,
-            SolvedCount = p.SolvedCount
+            SolvedCount = p.SolvedCount,
+            OriginProblemId = p.OriginProblemId,
+            VersionNumber = p.VersionNumber,
+            IsProtected = await _access.IsProtectedAsync(p.ID),
+            BankRestricted = await _access.IsBankRestrictedAsync(p.ID)
         };
     }
 
@@ -223,6 +236,20 @@ public class ProblemService : IProblemServices
             }
         }
 
+        // A problem a contest relies on is frozen for everyone, admins included: nothing
+        // about it may change, not even a field that is sent unchanged. Changes are made
+        // on a new version (POST /Problem/{id}/versions).
+        if (await _access.IsProtectedAsync(id))
+            throw ProblemAccessService.Protected();
+
+        // BR-14: the maximum points never change once a submission has been graded.
+        if (dto.Points != problem.Points &&
+            await _context.ProblemStudents.AnyAsync(s => s.ProblemId == id && s.GradedAt != null))
+            throw new AppException(
+                "POINTS_LOCKED",
+                "The points of this problem cannot be changed because a submission has already been graded.",
+                StatusCodes.Status409Conflict);
+
         problem.PhotoFileKey = string.IsNullOrWhiteSpace(dto.PhotoFileKey)
             ? null
             : dto.PhotoFileKey;
@@ -242,6 +269,82 @@ public class ProblemService : IProblemServices
         await _context.RecomputeProblemSolvedAsync(problem.ID);
         await _context.SaveChangesAsync();
         return true;
+    }
+
+    /// <summary>
+    /// Creates a new version of a protected problem: a separate problem with its own id
+    /// that copies the content and starts as an unpublished draft. The original, its
+    /// contests, submissions, grades and discussion are not touched, and nothing is moved
+    /// or switched to the new version.
+    /// </summary>
+    public async Task<ProblemVersionDto> CreateVersion(int id)
+    {
+        var source = await _context.Problems.AsNoTracking().FirstOrDefaultAsync(p => p.ID == id);
+        if (source == null || !await _access.CanViewAsync(source))
+            throw ProblemAccessService.NotFound(id);
+
+        // Same permission as editing: an admin, or the trainer who created the problem.
+        var myTrainerId = await _access.CurrentTrainerIdAsync();
+        if (!_access.IsAdmin && (myTrainerId == null || source.TrainerID != myTrainerId))
+            throw new AppException(
+                "FORBIDDEN",
+                "You can only create a new version of problems you created.",
+                StatusCodes.Status403Forbidden);
+
+        if (!await _access.IsProtectedAsync(id))
+            throw new AppException(
+                "PROBLEM_NOT_PROTECTED",
+                "This problem is not used by a contest, so it can be edited directly.",
+                StatusCodes.Status409Conflict);
+
+        // Every version points at the root of its lineage, never at another version.
+        var rootId = source.OriginProblemId ?? source.ID;
+
+        // One version at a time per lineage, so two simultaneous requests get consecutive
+        // numbers. The unique index on (OriginProblemId, VersionNumber) backs this up.
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        var resource = $"pmo:problem-lineage:{rootId}";
+        await _context.Database.ExecuteSqlInterpolatedAsync($@"
+DECLARE @result int;
+EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
+
+        var latest = await _context.Problems
+            .Where(p => p.ID == rootId || p.OriginProblemId == rootId)
+            .MaxAsync(p => p.VersionNumber);
+
+        var version = new Problem
+        {
+            Title = source.Title,
+            Statement = source.Statement,
+            Constraints = source.Constraints,
+            Examples = source.Examples,
+            Difficulty = source.Difficulty,
+            Topic = source.Topic,
+            PhotoFileKey = source.PhotoFileKey,
+            Points = source.Points,
+            TrainerID = source.TrainerID,
+            IsBankProblem = source.IsBankProblem,
+            IsBankVisible = source.IsBankVisible,
+            // Always a draft: creating a version never publishes anything by itself.
+            IsPublished = false,
+            OriginProblemId = rootId,
+            VersionNumber = latest + 1,
+            CreatedAt = _time.GetUtcNow().UtcDateTime
+        };
+
+        _context.Problems.Add(version);
+        await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        return new ProblemVersionDto
+        {
+            Id = version.ID,
+            SourceProblemId = source.ID,
+            OriginProblemId = rootId,
+            VersionNumber = version.VersionNumber,
+            IsPublished = version.IsPublished
+        };
     }
 
     public async Task<bool> Delete(int id)
@@ -287,7 +390,13 @@ public class ProblemService : IProblemServices
         var hasSubmissions =
             await _context.ProblemStudents.AnyAsync(s => s.ProblemId == id) ||
             await _context.ProblemBankSubmissions.AnyAsync(s => s.ProblemId == id);
-        if (hasSubmissions)
+
+        // The row is also kept when a contest relies on the problem (it is part of that
+        // contest's history even without submissions) and when later versions derive from it.
+        var mustBeKept = hasSubmissions ||
+                         await _access.IsProtectedAsync(id) ||
+                         await _context.Problems.AnyAsync(p => p.OriginProblemId == id);
+        if (mustBeKept)
         {
             problem.IsDeleted = true;
             problem.DeletedAt = _time.GetUtcNow().UtcDateTime;
@@ -452,7 +561,7 @@ public class ProblemService : IProblemServices
         // the trainer still has to see and grade every submission. IsPublished is
         // returned so the UI can tell drafts apart. Submissions of archived contests
         // are left out: they can no longer be graded.
-        return await query
+        return HideContactFromTrainers(await query
             .Where(ps => !ps.Contest.IsDeleted)
             .OrderByDescending(ps => ps.SubmittedAt)
             .Select(ps => new SubmissionResponseDto
@@ -473,7 +582,22 @@ public class ProblemService : IProblemServices
                 ProblemPoints = problem.Points,
                 IsPublished = ps.IsPublished
             })
-            .ToListAsync();
+            .ToListAsync());
+    }
+
+    // OD-12: trainers work with a student's name and results, never with contact details.
+    private List<SubmissionResponseDto> HideContactFromTrainers(List<SubmissionResponseDto> rows)
+    {
+        if (_access.IsTrainer)
+            foreach (var row in rows) row.StudentEmail = null;
+        return rows;
+    }
+
+    private List<BankSubmissionResponseDto> HideContactFromTrainers(List<BankSubmissionResponseDto> rows)
+    {
+        if (_access.IsTrainer)
+            foreach (var row in rows) row.StudentEmail = null;
+        return rows;
     }
 
     public async Task<SubmissionResponseDto> GradeSubmission(int submissionId, GradeSubmissionDto dto)
@@ -539,7 +663,7 @@ public class ProblemService : IProblemServices
         await RecomputeAggregatesAsync(problem.ID, submission.StudentId, submission.ContestId);
         await _context.SaveChangesAsync();
 
-        return MapSubmission(submission, problem.Points);
+        return HideContactFromTrainers([MapSubmission(submission, problem.Points)])[0];
     }
 
     public async Task<IEnumerable<SubmissionResponseDto>> GetMySubmissions()
@@ -747,6 +871,9 @@ public class ProblemService : IProblemServices
         if (problem == null || !problem.IsBankProblem || !await _access.CanViewAsync(problem))
             throw ProblemAccessService.NotFound(problemId);
 
+        // No problem-bank work on a problem of a contest the student is sitting right now.
+        await _access.EnsureBankNotRestrictedAsync(problemId);
+
         var userId = _currentUser.UserId;
         var student = await _context.Students.FirstOrDefaultAsync(s => s.UserId == userId);
 
@@ -805,6 +932,7 @@ public class ProblemService : IProblemServices
         var problem = await _access.GetViewableAsync(problemId);
         if (!problem.IsBankProblem)
             throw ProblemAccessService.NotFound(problemId);
+        await _access.EnsureBankNotRestrictedAsync(problemId);
 
         // Drafts are owner-only — never surfaced in a community list, regardless
         // of the caller's role. Owners read their own drafts through the
@@ -812,7 +940,7 @@ public class ProblemService : IProblemServices
         var isStudent = _access.IsStudent;
         var myStudentId = await _access.CurrentStudentIdAsync();
 
-        return await _context.ProblemBankSubmissions
+        return HideContactFromTrainers(await _context.ProblemBankSubmissions
             .Where(s => s.ProblemId == problemId)
             .Where(s => s.IsPublished)
             .OrderByDescending(s => s.SubmittedAt)
@@ -832,7 +960,7 @@ public class ProblemService : IProblemServices
                 IsPublished = s.IsPublished,
                 IsMine = myStudentId != null && s.StudentId == myStudentId
             })
-            .ToListAsync();
+            .ToListAsync());
     }
 
     public async Task<IEnumerable<BankSubmissionResponseDto>> GetMyBankSubmissions()
@@ -841,8 +969,10 @@ public class ProblemService : IProblemServices
         if (student == null)
             return new List<BankSubmissionResponseDto>();
 
+        var restricted = await _access.BankRestrictedProblemIdsAsync();
+
         return await _context.ProblemBankSubmissions
-            .Where(s => s.StudentId == student.Id)
+            .Where(s => s.StudentId == student.Id && !restricted.Contains(s.ProblemId))
             .Include(s => s.Student).ThenInclude(st => st.User)
             .Include(s => s.Problem)
             .OrderByDescending(s => s.SubmittedAt)
@@ -870,8 +1000,10 @@ public class ProblemService : IProblemServices
         var student = await _context.Students.FirstOrDefaultAsync(s => s.UserId == _currentUser.UserId);
         if (student == null) return new List<MySolvedProblemSummaryDto>();
 
+        var restricted = await _access.BankRestrictedProblemIdsAsync();
+
         var bankRows = await _context.ProblemBankSubmissions
-            .Where(s => s.StudentId == student.Id)
+            .Where(s => s.StudentId == student.Id && !restricted.Contains(s.ProblemId))
             .GroupBy(s => s.ProblemId)
             .Select(g => new
             {
@@ -940,8 +1072,10 @@ public class ProblemService : IProblemServices
             .FirstOrDefaultAsync();
         if (problem == null) return null;
 
+        var bankRestricted = await _access.IsBankRestrictedAsync(problemId);
+
         var bank = await _context.ProblemBankSubmissions
-            .Where(s => s.StudentId == student.Id && s.ProblemId == problemId)
+            .Where(s => !bankRestricted && s.StudentId == student.Id && s.ProblemId == problemId)
             .Include(s => s.Student).ThenInclude(st => st.User)
             .OrderByDescending(s => s.SubmittedAt)
             .Select(s => new BankSubmissionResponseDto
@@ -978,7 +1112,7 @@ public class ProblemService : IProblemServices
             })
             .ToListAsync();
 
-        if (bank.Count == 0 && contest.Count == 0) return null;
+        if (bank.Count == 0 && contest.Count == 0 && !bankRestricted) return null;
 
         return new MyProblemSolutionsDto
         {
@@ -988,7 +1122,8 @@ public class ProblemService : IProblemServices
             Topic = problem.Topic,
             Difficulty = problem.Difficulty,
             BankSubmissions = bank,
-            ContestSubmissions = contest
+            ContestSubmissions = contest,
+            BankRestricted = bankRestricted
         };
     }
 
@@ -1012,8 +1147,10 @@ public class ProblemService : IProblemServices
 
         // Problem-bank submissions: published ones only (drafts are owner-only and come
         // from /{id}/my-drafts). Without general visibility, only the caller's own.
+        var bankRestricted = await _access.IsBankRestrictedAsync(problemId);
+
         var bank = await _context.ProblemBankSubmissions
-            .Where(s => s.ProblemId == problemId && s.IsPublished)
+            .Where(s => !bankRestricted && s.ProblemId == problemId && s.IsPublished)
             .Where(s => canView || s.StudentId == myStudentId)
             .OrderByDescending(s => s.SubmittedAt)
             .Select(s => new BankSubmissionResponseDto
@@ -1077,8 +1214,9 @@ public class ProblemService : IProblemServices
             Statement = problem.Statement,
             Topic = problem.Topic,
             Difficulty = problem.Difficulty,
-            BankSubmissions = bank,
-            ContestSubmissions = contest
+            BankSubmissions = HideContactFromTrainers(bank),
+            ContestSubmissions = HideContactFromTrainers(contest),
+            BankRestricted = bankRestricted
         };
     }
 
@@ -1095,14 +1233,19 @@ public class ProblemService : IProblemServices
         // Same visibility rule as opening the problem.
         var problem = await _access.GetViewableAsync(problemId);
 
+        // This endpoint also carries the student's own contest submissions, so it stays
+        // available during a contest; only its problem-bank lists are withheld.
+        var bankRestricted = await _access.IsBankRestrictedAsync(problemId);
+
         var me = studentId.Value;
         var result = new StudentProblemSolutionsDto
         {
             ProblemId = problemId,
+            BankRestricted = bankRestricted,
             Mine = new SubmissionListsDto
             {
                 BankSubmissions = await ProjectBankSubmissions(
-                    _context.ProblemBankSubmissions.Where(s => s.ProblemId == problemId && s.StudentId == me),
+                    _context.ProblemBankSubmissions.Where(s => !bankRestricted && s.ProblemId == problemId && s.StudentId == me),
                     isMine: true),
                 ContestSubmissions = await ProjectContestSubmissions(
                     _context.ProblemStudents.Where(s => s.ProblemId == problemId && s.StudentId == me),
@@ -1114,7 +1257,7 @@ public class ProblemService : IProblemServices
         {
             result.Others = new SubmissionListsDto
             {
-                BankSubmissions = problem.IsBankProblem
+                BankSubmissions = problem.IsBankProblem && !bankRestricted
                     ? await ProjectBankSubmissions(
                         _context.ProblemBankSubmissions.Where(s => s.ProblemId == problemId && s.StudentId != me && s.IsPublished),
                         isMine: false)
@@ -1190,8 +1333,10 @@ public class ProblemService : IProblemServices
             !await _access.StudentHasOwnSubmissionAsync(problemId, student.Id))
             return null;
 
+        var bankRestricted = await _access.IsBankRestrictedAsync(problemId);
+
         var bank = await _context.ProblemBankSubmissions
-            .Where(s => s.ProblemId == problemId && s.StudentId == student.Id && !s.IsPublished)
+            .Where(s => !bankRestricted && s.ProblemId == problemId && s.StudentId == student.Id && !s.IsPublished)
             .Include(s => s.Student).ThenInclude(st => st.User)
             .OrderByDescending(s => s.SubmittedAt)
             .Select(s => new BankSubmissionResponseDto
@@ -1240,7 +1385,8 @@ public class ProblemService : IProblemServices
             Topic = problem.Topic,
             Difficulty = problem.Difficulty,
             BankSubmissions = bank,
-            ContestSubmissions = contest
+            ContestSubmissions = contest,
+            BankRestricted = bankRestricted
         };
     }
 
@@ -1249,6 +1395,8 @@ public class ProblemService : IProblemServices
         var student = await _context.Students.FirstOrDefaultAsync(s => s.UserId == _currentUser.UserId);
         if (student == null)
             return new List<BankSubmissionResponseDto>();
+
+        await _access.EnsureBankNotRestrictedAsync(problemId);
 
         return await _context.ProblemBankSubmissions
             .Where(s => s.StudentId == student.Id && s.ProblemId == problemId)
@@ -1291,6 +1439,7 @@ public class ProblemService : IProblemServices
             throw new AppException($"Submission {submissionId} not found", StatusCodes.Status404NotFound);
         if (submission.StudentId != myStudentId)
             throw new AppException("You can only delete your own submissions", StatusCodes.Status403Forbidden);
+        await _access.EnsureBankNotRestrictedAsync(submission.ProblemId);
 
         _context.ProblemBankSubmissions.Remove(submission);
         await _context.SaveChangesAsync();
@@ -1308,8 +1457,13 @@ public class ProblemService : IProblemServices
             throw new AppException($"Submission {submissionId} not found", StatusCodes.Status404NotFound);
         if (submission.StudentId != myStudentId)
             throw new AppException("You can only change your own submissions", StatusCodes.Status403Forbidden);
+        await _access.EnsureBankNotRestrictedAsync(submission.ProblemId);
 
         submission.IsPublished = isPublished;
+        await _context.SaveChangesAsync();
+
+        // A draft does not count as solved, so publishing or hiding changes the counters.
+        await RecomputeAggregatesAsync(submission.ProblemId, submission.StudentId);
         await _context.SaveChangesAsync();
     }
 

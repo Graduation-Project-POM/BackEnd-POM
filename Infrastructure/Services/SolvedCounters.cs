@@ -4,8 +4,10 @@ namespace MIO.Infrastructure.Services;
 
 /// <summary>
 /// Single definition of the "solved" counters: a problem counts as solved by a
-/// student as soon as the student has submitted a solution to it (problem bank
-/// or contest, published or hidden). Grading does not affect these counts.
+/// student as soon as the student has submitted a solution to it: a published
+/// problem-bank solution, or a contest submission. A problem-bank draft (an unpublished
+/// bank solution) does not count (D-04). Each problem id counts once, and every version
+/// of a problem is a problem of its own (OD-26). Grading does not affect these counts.
 /// </summary>
 public static class SolvedCounters
 {
@@ -16,7 +18,7 @@ public static class SolvedCounters
         if (problem == null) return;
 
         var bankStudents = await db.ProblemBankSubmissions
-            .Where(s => s.ProblemId == problemId).Select(s => s.StudentId).Distinct().ToListAsync();
+            .Where(s => s.ProblemId == problemId && s.IsPublished).Select(s => s.StudentId).Distinct().ToListAsync();
         var contestStudents = await db.ProblemStudents
             .Where(s => s.ProblemId == problemId).Select(s => s.StudentId).Distinct().ToListAsync();
 
@@ -30,7 +32,7 @@ public static class SolvedCounters
         if (student == null) return;
 
         var bankProblems = await db.ProblemBankSubmissions
-            .Where(s => s.StudentId == studentId).Select(s => s.ProblemId).Distinct().ToListAsync();
+            .Where(s => s.StudentId == studentId && s.IsPublished).Select(s => s.ProblemId).Distinct().ToListAsync();
         var contestProblems = await db.ProblemStudents
             .Where(s => s.StudentId == studentId).Select(s => s.ProblemId).Distinct().ToListAsync();
 

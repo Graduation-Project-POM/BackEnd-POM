@@ -13,4 +13,8 @@ public class MyProblemSolutionsDto
 
     public List<BankSubmissionResponseDto> BankSubmissions { get; set; } = new();
     public List<SubmissionResponseDto> ContestSubmissions { get; set; } = new();
+
+    // True when the problem-bank part is withheld because a contest the student is
+    // taking part in uses this problem. BankSubmissions is then always empty.
+    public bool BankRestricted { get; set; }
 }

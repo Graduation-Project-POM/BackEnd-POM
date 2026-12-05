@@ -26,13 +26,17 @@ public class ProblemDiscussionService : IProblemDiscussionService
         _access = access;
     }
 
-    private bool IsModerator => _currentUser.Role is "Admin" or "Trainer";
-
-    // A discussion is visible exactly when its problem is (shared rule).
-    private async Task EnsureProblemVisibleAsync(int problemId) =>
+    /// <summary>
+    /// A discussion is reachable exactly when its problem is visible to the caller (shared
+    /// rule) and is not hidden from them by a contest they are currently taking part in.
+    /// </summary>
+    private async Task EnsureDiscussionAccessibleAsync(int problemId)
+    {
         await _access.GetViewableAsync(problemId);
+        await _access.EnsureBankNotRestrictedAsync(problemId);
+    }
 
-    private ProblemCommentDto ToDto(ProblemComment c) => new()
+    private ProblemCommentDto ToDto(ProblemComment c, bool canModerate) => new()
     {
         Id = c.Id,
         ProblemId = c.ProblemId,
@@ -49,12 +53,13 @@ public class ProblemDiscussionService : IProblemDiscussionService
         UpdatedAt = c.UpdatedAt,
         IsMine = c.UserId == _currentUser.UserId,
         CanEdit = c.UserId == _currentUser.UserId,
-        CanDelete = c.UserId == _currentUser.UserId || IsModerator,
+        CanDelete = c.UserId == _currentUser.UserId || canModerate,
     };
 
     public async Task<IEnumerable<ProblemCommentDto>> GetDiscussion(int problemId)
     {
-        await EnsureProblemVisibleAsync(problemId);
+        await EnsureDiscussionAccessibleAsync(problemId);
+        var canModerate = await _access.CanModerateCommentsAsync(problemId);
 
         var comments = await _context.ProblemComments
             .AsNoTracking()
@@ -65,13 +70,13 @@ public class ProblemDiscussionService : IProblemDiscussionService
 
         var roots = comments
             .Where(c => c.ParentCommentId == null)
-            .Select(ToDto)
+            .Select(c => ToDto(c, canModerate))
             .ToList();
 
         var repliesByParent = comments
             .Where(c => c.ParentCommentId != null)
             .GroupBy(c => c.ParentCommentId!.Value)
-            .ToDictionary(g => g.Key, g => g.Select(ToDto).ToList());
+            .ToDictionary(g => g.Key, g => g.Select(c => ToDto(c, canModerate)).ToList());
 
         foreach (var root in roots)
         {
@@ -84,7 +89,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
 
     public async Task<ProblemCommentDto> AddComment(int problemId, CreateProblemCommentDto dto)
     {
-        await EnsureProblemVisibleAsync(problemId);
+        await EnsureDiscussionAccessibleAsync(problemId);
 
         var body = dto.Body?.Trim();
         if (string.IsNullOrWhiteSpace(body) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))
@@ -119,7 +124,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
         await _context.SaveChangesAsync();
 
         await _context.Entry(comment).Reference(c => c.User).LoadAsync();
-        return ToDto(comment);
+        return ToDto(comment, await _access.CanModerateCommentsAsync(problemId));
     }
 
     public async Task<ProblemCommentDto> UpdateComment(int commentId, UpdateProblemCommentDto dto)
@@ -128,11 +133,15 @@ public class ProblemDiscussionService : IProblemDiscussionService
             .Include(c => c.User)
             .FirstOrDefaultAsync(c => c.Id == commentId);
 
-        if (comment == null)
+        // Reaching a comment by its id must not get around the rules of its discussion:
+        // a comment on a problem the caller cannot see answers like an unknown comment.
+        if (comment == null || !await CanSeeProblemAsync(comment.ProblemId))
             throw new AppException($"Comment {commentId} not found", StatusCodes.Status404NotFound);
 
         if (comment.UserId != _currentUser.UserId)
             throw new AppException("You can only edit your own messages", StatusCodes.Status403Forbidden);
+
+        await _access.EnsureBankNotRestrictedAsync(comment.ProblemId);
 
         var body = dto.Body?.Trim();
         if (string.IsNullOrWhiteSpace(body) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))
@@ -143,7 +152,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
         comment.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
         await _context.SaveChangesAsync();
-        return ToDto(comment);
+        return ToDto(comment, await _access.CanModerateCommentsAsync(comment.ProblemId));
     }
 
     public async Task DeleteComment(int commentId)
@@ -154,8 +163,18 @@ public class ProblemDiscussionService : IProblemDiscussionService
         if (comment == null)
             throw new AppException($"Comment {commentId} not found", StatusCodes.Status404NotFound);
 
-        if (comment.UserId != _currentUser.UserId && !IsModerator)
-            throw new AppException("You can only delete your own messages", StatusCodes.Status403Forbidden);
+        // Authors may remove their own comment. Anyone else needs moderation rights on
+        // this particular problem: an admin, or a trainer who owns the problem or manages
+        // a contest that contains it. Being a trainer is not enough by itself.
+        var isAuthor = comment.UserId == _currentUser.UserId;
+        if (!isAuthor && !await _access.CanModerateCommentsAsync(comment.ProblemId))
+            throw new AppException(
+                "FORBIDDEN",
+                "You can only delete your own messages, or messages on problems you manage.",
+                StatusCodes.Status403Forbidden);
+
+        // A student cannot act on a discussion that is currently hidden from them.
+        await _access.EnsureBankNotRestrictedAsync(comment.ProblemId);
 
         if (comment.ParentCommentId == null)
         {
@@ -169,5 +188,11 @@ public class ProblemDiscussionService : IProblemDiscussionService
 
         _context.ProblemComments.Remove(comment);
         await _context.SaveChangesAsync();
+    }
+
+    private async Task<bool> CanSeeProblemAsync(int problemId)
+    {
+        var problem = await _context.Problems.AsNoTracking().FirstOrDefaultAsync(p => p.ID == problemId);
+        return problem != null && await _access.CanViewAsync(problem);
     }
 }

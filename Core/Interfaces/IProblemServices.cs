@@ -8,6 +8,7 @@ public interface IProblemServices
     Task<ProblemResponseDTO> GetById(int id);
     Task<int> Create(CreateProblemDto dto);
     Task<bool> Update(int id, UpdateProblemDto dto);
+    Task<ProblemVersionDto> CreateVersion(int id);
     Task<bool> Delete(int id);
     Task<SubmitSolutionResponseDto> SubmitSolution(int problemId, SubmitSolutionDto dto);
     Task<IEnumerable<SubmissionResponseDto>> GetSubmissions(int problemId, int? contestId = null);

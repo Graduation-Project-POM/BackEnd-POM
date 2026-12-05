@@ -344,9 +344,14 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         await EnsureContestGroupCanChangeAsync(contestId);
 
-        db.GroupContests.Remove(entry);
-        await db.SaveChangesAsync();
-        return true;
+        // A contest always belongs to a group: its group decides who takes part and who
+        // grades. The link is never removed on its own. An upcoming contest is moved to
+        // another group by editing the contest (PUT /Contest/{id} with groupId), which
+        // replaces the link in one step.
+        throw new AppException(
+            "CONTEST_GROUP_REQUIRED",
+            "A contest cannot be removed from its group. Move it to another group by editing the contest, or archive it.",
+            StatusCodes.Status409Conflict);
     }
 
     public async Task<IEnumerable<GroupContestDto>> GetContestsForStudentAsync(int studentId)

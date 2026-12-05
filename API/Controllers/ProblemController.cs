@@ -112,6 +112,19 @@ public class ProblemsController : ControllerBase
         return CreatedAtAction("Get", new { id }, new { problemId = id });
     }
 
+    // POST /Problem/5/versions — new version (a separate, unpublished problem) of a
+    // problem whose content is frozen because a contest relies on it.
+    [HttpPost("{id}/versions")]
+    [Authorize(Roles = "Admin,Trainer")]
+    public async Task<ActionResult<ProblemVersionDto>> CreateVersion(int id)
+    {
+        if (id <= 0)
+            return BadRequest("Invalid ID");
+
+        var version = await _Problemservice.CreateVersion(id);
+        return CreatedAtAction("Get", new { id = version.Id }, version);
+    }
+
     [HttpPut("{id}")]
     [Authorize(Roles ="Admin,Trainer")]
     public async Task<ActionResult> Update(int id, UpdateProblemDto dto)

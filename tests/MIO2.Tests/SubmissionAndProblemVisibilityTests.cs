@@ -55,8 +55,20 @@ public class ContestSubmissionPrivacyTests(ApiFixture api)
         foreach (var route in routes)
         {
             var response = await bob.GetAsync(route);
-            Assert.True(response.IsSuccessStatusCode, $"{route} -> {(int)response.StatusCode}");
             Assert.DoesNotContain(s.AliceMarker, await response.Content.ReadAsStringAsync());
+
+            // While the contest is running, the bank-only list is refused outright for a
+            // participant (BR-19 / OD-22). Every other route still answers normally.
+            var contestIsRunning = startsInHours < 0 && endsInHours > 0;
+            if (contestIsRunning && route.EndsWith("/bank-submissions"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                Assert.Equal("RESTRICTED_DURING_CONTEST", await response.ErrorCodeAsync());
+            }
+            else
+            {
+                Assert.True(response.IsSuccessStatusCode, $"{route} -> {(int)response.StatusCode}");
+            }
         }
 
         // "Others" never carries contest submissions, even on request.

@@ -736,7 +736,9 @@ public class ContestService:IContestService
         var orphans = await _dbContext.Problems
             .Where(p => problemIds.Contains(p.ID) && !p.IsBankProblem && !p.Contests.Any() &&
                         !_dbContext.ProblemStudents.Any(ps => ps.ProblemId == p.ID) &&
-                        !_dbContext.ProblemBankSubmissions.Any(b => b.ProblemId == p.ID))
+                        !_dbContext.ProblemBankSubmissions.Any(b => b.ProblemId == p.ID) &&
+                        // The root of a version lineage is kept for its versions.
+                        !_dbContext.Problems.Any(v => v.OriginProblemId == p.ID))
             .ToListAsync();
 
         if (orphans.Count == 0) return;

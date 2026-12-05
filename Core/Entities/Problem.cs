@@ -57,4 +57,16 @@ public class Problem
     // closed to new submissions, but its submissions, grades and contest results stay.
     public bool IsDeleted { get; set; }
     public DateTime? DeletedAt { get; set; }
+
+    // ── Version lineage ────────────────────────────────────────────────────
+    // A problem whose content is frozen (it was used in a contest) is changed by
+    // creating a new version: a separate problem row with its own id.
+    //   - The first problem of a lineage is its root: OriginProblemId = null, VersionNumber = 1.
+    //   - Every later version points at that root (never at another version) and has
+    //     VersionNumber 2, 3, … unique within the lineage.
+    // Lineage is informational: each version is a distinct problem for submissions,
+    // contests and statistics.
+    public int? OriginProblemId { get; set; }
+    public Problem? OriginProblem { get; set; }
+    public int VersionNumber { get; set; } = 1;
 }
