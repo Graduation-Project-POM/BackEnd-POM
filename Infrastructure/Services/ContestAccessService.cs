@@ -50,6 +50,8 @@ public class ContestAccessService(AppDbContext db, ICurrentUserService currentUs
             s.Id == studentId &&
             s.IsAccepted &&
             s.User.IsActive &&
+            // a profile left over from an earlier role does not count
+            s.User.RoleID == MIO.Core.Enums.Role.Student &&
             db.GroupContests.Any(gc =>
                 gc.ContestId == contestId &&
                 gc.Group.GroupStudents.Any(gs => gs.StudentId == studentId)));

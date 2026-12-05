@@ -13,6 +13,11 @@ namespace MIO.Core.DTOs.UserDtos
         public string Email { get; set; }
         public string? PhoneNumber { get; set; }
         public bool IsAccepted { get; set; }
+
+        // The owner proved the e-mail address through a link.
+        public bool EmailVerified { get; set; }
+        // Verified, or an account from before verification existed. Only then can it be approved.
+        public bool CanBeApproved { get; set; }
         public DateTime CreatedAt { get; set; }
         // Role-specific detail: grade level for students, specialization for trainers.
         public string? GradeLevel { get; set; }

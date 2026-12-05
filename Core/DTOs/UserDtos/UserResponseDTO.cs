@@ -19,6 +19,9 @@ namespace MIO.Core.DTOs.UserDtos
         public string ProfileImageUrl { get; set; }
         public string? Bio { get; set; }
         public bool IsActive { get; set; }
+        public bool EmailVerified { get; set; }
+        public bool EmailVerificationExempt { get; set; }
+        public bool MustChangePassword { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime LastUpdatedAt { get; set; }
 

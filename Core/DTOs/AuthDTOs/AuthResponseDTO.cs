@@ -10,5 +10,9 @@
         public string Role { get; set; }
 
         public int? TrainerId { get; set; }
+
+        // True when an administrator chose this account's password: the user has to
+        // change it (PUT /User/me/password) before any other endpoint answers.
+        public bool MustChangePassword { get; set; }
     }
 }

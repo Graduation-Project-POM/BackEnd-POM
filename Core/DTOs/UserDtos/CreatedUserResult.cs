@@ -2,12 +2,14 @@ using MIO.Core.Entities;
 
 namespace MIO.Core.DTOs.UserDtos
 {
-    // A newly created account, plus the password the server generated for it
-    // when none was supplied (null otherwise). The generated password is only
-    // ever returned here, once; the database stores just its hash.
+    // A newly created account. No password is ever generated for display: an account
+    // created without one is sent an activation link through which its owner chooses it.
     public class CreatedUserResult
     {
         public required User User { get; init; }
-        public string? GeneratedPassword { get; init; }
+
+        // True: an activation link (confirm address + choose password) was sent.
+        // False: the account has a password and was sent a link to confirm the address.
+        public bool ActivationLinkSent { get; init; }
     }
 }

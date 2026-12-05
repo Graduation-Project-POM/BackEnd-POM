@@ -79,6 +79,57 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         return Ok(refreshedToken);
     }
 
+    // ── E-mailed account links ───────────────────────────────────────────────
+    // All anonymous. Requests for a link always get the same answer, whether or not an
+    // account exists; a link that cannot be used always gets the same error.
+
+    private const string LinkRequested = "If this address belongs to an account that needs it, a message has been sent.";
+
+    [HttpPost("verify-email")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> VerifyEmail([FromBody] LinkTokenRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        await links.VerifyEmailAsync(request?.Token);
+        return Ok(new { message = "Your e-mail address has been confirmed." });
+    }
+
+    [HttpPost("resend-verification")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> ResendVerification([FromBody] EmailRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        await links.ResendForEmailAsync(request?.Email);
+        return Ok(new { message = LinkRequested });
+    }
+
+    [HttpPost("activate")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> Activate([FromBody] LinkPasswordRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        await links.ActivateAsync(request?.Token, request?.NewPassword);
+        return Ok(new { message = "Your account is activated. You can sign in now." });
+    }
+
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> ForgotPassword([FromBody] EmailRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        await links.RequestPasswordResetAsync(request?.Email);
+        return Ok(new { message = LinkRequested });
+    }
+
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> ResetPassword([FromBody] LinkPasswordRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        await links.ResetPasswordAsync(request?.Token, request?.NewPassword);
+        return Ok(new { message = "Your password has been changed. Please sign in." });
+    }
+
     // Ends the session this request was made with. Other devices stay signed in.
     [HttpPost("logout")]
     public async Task<IActionResult> Logout([FromBody] LogoutRequest? request)

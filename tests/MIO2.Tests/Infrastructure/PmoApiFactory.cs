@@ -43,6 +43,8 @@ public class PmoApiFactory : WebApplicationFactory<Program>
                 ["Email:SenderName"] = "PMO Tests",
                 ["Email:SmtpHost"] = "localhost",
                 ["Email:Port"] = "1",
+                ["Frontend:BaseUrl"] = "https://app.tests.pmo.local",
+                ["AccountLinks:RequestsPerHour"] = "100000",
                 ["AWS:AccessKey"] = "dummy",
                 ["AWS:SecretKey"] = "dummy",
                 ["StartupTasks:SeedAdmin"] = "false",

@@ -242,8 +242,10 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Except(existingStudentIds)
             .ToList();
 
+        // Only profiles of accounts that are students now. A profile left over from an
+        // earlier role (the account is a trainer or admin today) is not a student.
         var students = await db.Students
-            .Where(s => newStudentIds.Contains(s.Id))
+            .Where(s => newStudentIds.Contains(s.Id) && s.User.RoleID == MIO.Core.Enums.Role.Student)
             .ToListAsync();
 
         var missingIds = newStudentIds

@@ -35,7 +35,10 @@ public sealed class TestData(PmoApiFactory factory)
         return await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
-    public async Task<TestUser> CreateUserAsync(Role role, bool accepted = true, bool active = true, bool withProfile = true)
+    /// <param name="verified">The synthetic owner "confirmed" the address (the normal case for a usable account).</param>
+    /// <param name="exempt">A legacy account from before verification existed: usable, never verified.</param>
+    public async Task<TestUser> CreateUserAsync(Role role, bool accepted = true, bool active = true, bool withProfile = true,
+        bool verified = true, bool exempt = false)
     {
         var name = Unique(role.ToString().ToLowerInvariant());
         return await Db(async db =>
@@ -52,6 +55,8 @@ public sealed class TestData(PmoApiFactory factory)
                 ProfileImageUrl = "",
                 PhoneNumber = "+9705" + Random.Shared.NextInt64(10_000_000, 99_999_999) + Interlocked.Increment(ref _sequence),
                 IsActive = active,
+                EmailVerifiedAt = verified ? now : null,
+                EmailVerificationExempt = exempt,
                 CreatedAt = now,
                 LastUpdatedAt = now,
                 RoleID = role,

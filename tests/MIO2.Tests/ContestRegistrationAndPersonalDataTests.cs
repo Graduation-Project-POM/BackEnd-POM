@@ -246,17 +246,19 @@ public class RegistrationHardeningTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task Admin_created_account_without_a_password_still_gets_a_generated_one()
+    public async Task Admin_created_account_without_a_password_gets_no_generated_password()
     {
-        // Unchanged in this phase: temporary passwords for admin-created accounts are
-        // reworked later (D-16, forced change at first login).
+        // OD-29 replaced the generated password by an activation link; the full workflow
+        // is covered in AccountActivationTests.
         var name = "adm" + Guid.NewGuid().ToString("N")[..12];
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
 
         var response = await admin.PostAsJsonAsync("/User", Registration(name, null));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.False(string.IsNullOrEmpty((await response.ReadJsonAsync()).GetProperty("generatedPassword").GetString()));
+        var body = await response.ReadJsonAsync();
+        Assert.False(body.TryGetProperty("generatedPassword", out _));
+        Assert.True(body.GetProperty("activationEmailSent").GetBoolean());
     }
 }
 

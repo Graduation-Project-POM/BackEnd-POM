@@ -129,7 +129,12 @@ public class StartupConfigurationValidatorTests
     [Fact]
     public void Remote_database_is_accepted_in_production() =>
         StartupConfigurationValidator.Validate(
-            Config(v => v["ConnectionStrings:DefaultConnection"] = "Server=db.example.invalid;Database=Any;Trusted_Connection=True"),
+            Config(v =>
+            {
+                v["ConnectionStrings:DefaultConnection"] = "Server=db.example.invalid;Database=Any;Trusted_Connection=True";
+                // Outside local development the address used in e-mailed links is required.
+                v["Frontend:BaseUrl"] = "https://app.example.invalid";
+            }),
             new Env("Production"));
 }
 

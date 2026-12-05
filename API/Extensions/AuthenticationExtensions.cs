@@ -15,11 +15,19 @@ public static class AuthenticationExtensions
 
     // The session named in the token must still be open, belong to that user, and the
     // account must be active. One indexed lookup per request; returns the current role.
-    private static readonly Func<AppDbContext, int, Guid, DateTime, Task<MIO.Core.Enums.Role?>> OpenSessionRole =
+    public const string PasswordChangeRequiredItem = "pmo:password-change-required";
+
+    public sealed class SessionCheck
+    {
+        public MIO.Core.Enums.Role Role { get; set; }
+        public bool MustChangePassword { get; set; }
+    }
+
+    private static readonly Func<AppDbContext, int, Guid, DateTime, Task<SessionCheck?>> OpenSession =
         EF.CompileAsyncQuery((AppDbContext db, int userId, Guid sessionId, DateTime now) =>
             db.UserSessions
                 .Where(s => s.Id == sessionId && s.UserId == userId && s.RevokedAt == null && s.ExpiresAt > now && s.User.IsActive)
-                .Select(s => (MIO.Core.Enums.Role?)s.User.RoleID)
+                .Select(s => new SessionCheck { Role = s.User.RoleID, MustChangePassword = s.User.MustChangePassword })
                 .FirstOrDefault());
 
     // Primary-key seek that reads a single bit. Compiled once so the per-request
@@ -97,8 +105,9 @@ public static class AuthenticationExtensions
                         }
 
                         var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-                        var role = await OpenSessionRole(db, userId, sessionId, timeProvider.GetUtcNow().UtcDateTime);
-                        if (role == null)
+                        var session = await OpenSession(db, userId, sessionId, timeProvider.GetUtcNow().UtcDateTime);
+                        var role = session?.Role;
+                        if (session == null)
                         {
                             // Tell a deactivated account apart from an ended session.
                             context.Fail(await ActiveUserRole(db, userId) == null ? AccountInactive : SessionEnded);
@@ -107,8 +116,16 @@ public static class AuthenticationExtensions
 
                         // A token keeps the role it was issued with. Once the account's
                         // role has changed, that token is worthless.
-                        if (context.Principal?.FindFirstValue(ClaimTypes.Role) != role.Value.ToString())
+                        if (context.Principal?.FindFirstValue(ClaimTypes.Role) != role!.Value.ToString())
+                        {
                             context.Fail("The role in this token is out of date.");
+                            return;
+                        }
+
+                        // Picked up by the middleware in Program.cs, which lets such a user
+                        // reach only the few endpoints needed to change the password.
+                        if (session.MustChangePassword)
+                            context.HttpContext.Items[PasswordChangeRequiredItem] = true;
                     },
 
                     // Give the inactive case the API's usual error shape so the

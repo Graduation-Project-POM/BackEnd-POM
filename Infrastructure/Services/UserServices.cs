@@ -18,8 +18,12 @@ namespace MIO.Infrastructure.Services
 
         private readonly TimeProvider _time;
 
-        public UserServices(AppDbContext dbContext, ICurrentUserService currentUser, TimeProvider timeProvider)
+        private readonly AccountLinkService _links;
+
+        public UserServices(AppDbContext dbContext, ICurrentUserService currentUser, TimeProvider timeProvider,
+                            AccountLinkService links)
         {
+            _links = links;
             _dbContext = dbContext;
             _currentUser = currentUser;
             _time = timeProvider;
@@ -32,7 +36,12 @@ namespace MIO.Infrastructure.Services
 
             var userName = await ResolveUserName(userDTO);
             var phoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber);
-            var (password, generatedPassword) = ResolvePassword(userDTO);
+
+            // Without a password the account gets one nobody knows; its owner chooses the
+            // real one through the activation link. With a password chosen by the
+            // administrator, the owner has to replace it at first sign-in.
+            var passwordSupplied = !string.IsNullOrEmpty(userDTO.Password);
+            var password = passwordSupplied ? userDTO.Password! : Security.GenerateRandomPassword() + Guid.NewGuid().ToString("N");
 
             Security.CreatePasswordHash(password, out byte[] passwordHash, out byte[] passwordSalt);
 
@@ -51,25 +60,24 @@ namespace MIO.Infrastructure.Services
                 IsActive = userDTO.IsActive ?? true,
                 CreatedAt = _time.GetUtcNow().UtcDateTime,
                 LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
-                RoleID = userDTO.RoleID
+                RoleID = userDTO.RoleID,
+                // Created by an administrator, but that proves nothing about the e-mail
+                // address: the account cannot be used until its owner confirms it.
+                EmailVerifiedAt = null,
+                EmailVerificationExempt = false,
+                MustChangePassword = passwordSupplied
             };
 
             _dbContext.Users.Add(user);
             await SaveUserChangesAsync();
             await EnsureRoleProfile(user);
-            return new CreatedUserResult { User = user, GeneratedPassword = generatedPassword };
-        }
 
-        // Password for a new account: the one supplied, or a secure random one
-        // when it was left empty. The generated value is returned so it can be
-        // shown to whoever created the account; only its hash is stored.
-        private static (string Password, string? Generated) ResolvePassword(CreateUserDTO userDTO)
-        {
-            if (!string.IsNullOrEmpty(userDTO.Password))
-                return (userDTO.Password, null);
+            if (passwordSupplied)
+                await _links.SendVerificationAsync(user);
+            else
+                await _links.SendActivationAsync(user);
 
-            var generated = Security.GenerateRandomPassword();
-            return (generated, generated);
+            return new CreatedUserResult { User = user, ActivationLinkSent = !passwordSupplied };
         }
 
         // Normalized phone number, or null when none was given. Every account's
@@ -214,9 +222,11 @@ namespace MIO.Infrastructure.Services
 
             _dbContext.Users.Add(user);
             await SaveUserChangesAsync();
-            // Public registration → pending until an admin approves on the Approvals page.
+            // Public registration → first the address has to be confirmed, then an admin
+            // approves on the Approvals page.
             await EnsureRoleProfile(user, accepted: false);
-            return new CreatedUserResult { User = user, GeneratedPassword = null };
+            await _links.SendVerificationAsync(user);
+            return new CreatedUserResult { User = user, ActivationLinkSent = false };
         }
 
         public async Task<User?> GetUserService(AuthenticationRequest request)
@@ -280,6 +290,7 @@ namespace MIO.Infrastructure.Services
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
             user.PasswordHash = hash;
             user.PasswordSalt = salt;
+            user.MustChangePassword = false;
             user.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
             await _dbContext.SaveChangesAsync();
             await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
@@ -310,6 +321,9 @@ namespace MIO.Infrastructure.Services
                 ProfileImageUrl = user.ProfileImageUrl,
                 Bio = user.Bio,
                 IsActive = user.IsActive,
+                EmailVerified = user.EmailVerifiedAt != null,
+                EmailVerificationExempt = user.EmailVerificationExempt,
+                MustChangePassword = user.MustChangePassword,
                 CreatedAt = user.CreatedAt,
                 LastUpdatedAt = user.LastUpdatedAt,
             };
@@ -353,6 +367,8 @@ namespace MIO.Infrastructure.Services
                     Email = s.User.Email,
                     PhoneNumber = s.User.PhoneNumber,
                     IsAccepted = s.IsAccepted,
+                    EmailVerified = s.User.EmailVerifiedAt != null,
+                    CanBeApproved = s.User.EmailVerifiedAt != null || s.User.EmailVerificationExempt,
                     CreatedAt = s.User.CreatedAt,
                     GradeLevel = s.GradeLevel,
                 })
@@ -372,6 +388,8 @@ namespace MIO.Infrastructure.Services
                     Email = t.User.Email,
                     PhoneNumber = t.User.PhoneNumber,
                     IsAccepted = t.IsAccepted,
+                    EmailVerified = t.User.EmailVerifiedAt != null,
+                    CanBeApproved = t.User.EmailVerifiedAt != null || t.User.EmailVerificationExempt,
                     CreatedAt = t.User.CreatedAt,
                     Specialization = t.Specialization,
                 })
@@ -402,6 +420,9 @@ namespace MIO.Infrastructure.Services
                     ProfileImageUrl = user.ProfileImageUrl,
                     Bio = user.Bio,
                     IsActive = user.IsActive,
+                    EmailVerified = user.EmailVerifiedAt != null,
+                    EmailVerificationExempt = user.EmailVerificationExempt,
+                    MustChangePassword = user.MustChangePassword,
                     CreatedAt = user.CreatedAt,
                     LastUpdatedAt = user.LastUpdatedAt,
                     BasicTrainer = user.Trainer != null
@@ -458,6 +479,8 @@ namespace MIO.Infrastructure.Services
                 Security.CreatePasswordHash(userDTO.NewPassword!, out byte[] passwordHash, out byte[] passwordSalt);
                 existingUser.PasswordHash = passwordHash;
                 existingUser.PasswordSalt = passwordSalt;
+                // The administrator knows this password, so its owner has to replace it.
+                existingUser.MustChangePassword = true;
             }
 
             await SaveUserChangesAsync();
@@ -474,6 +497,7 @@ namespace MIO.Infrastructure.Services
 
 
             await EnsureRoleProfile(existingUser);
+            await AfterProfileSavedAsync(existingUser);
 
             await transaction.CommitAsync();
             return existingUser;
@@ -544,10 +568,18 @@ namespace MIO.Infrastructure.Services
                 await _dbContext.Users.AnyAsync(u => u.Email == userDTO.Email && u.Id != id))
                 throw new AppException("EMAIL_EXISTS", $"Email '{userDTO.Email}' is already in use", StatusCodes.Status409Conflict);
 
+            // A new address has not been proven by anyone. A verified account goes back to
+            // "awaiting verification" (and gets a link at the new address after saving);
+            // an exempt legacy account stays exempt, as before.
+            var newEmail = (userDTO.Email ?? string.Empty).Trim();
+            _emailChanged = !string.Equals(existingUser.Email, newEmail, StringComparison.OrdinalIgnoreCase);
+            if (_emailChanged)
+                existingUser.EmailVerifiedAt = null;
+
             existingUser.FirstName = userDTO.FirstName;
             existingUser.MiddleName = userDTO.MiddleName;
             existingUser.LastName = userDTO.LastName;
-            existingUser.Email = userDTO.Email;
+            existingUser.Email = newEmail;
             existingUser.UserName = userDTO.UserName;
             existingUser.PhoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber, id);
             existingUser.Gender = userDTO.Gender;
@@ -560,6 +592,23 @@ namespace MIO.Infrastructure.Services
             return existingUser;
         }
 
+        private bool _emailChanged;
+
+        // After an address change is saved: links sent to the old address are cancelled,
+        // and an account that now needs verification is sent a link at the new one.
+        private async Task AfterProfileSavedAsync(User user)
+        {
+            if (!_emailChanged) return;
+            _emailChanged = false;
+
+            await _dbContext.UserTokens
+                .Where(t => t.UserId == user.Id && t.UsedAt == null && t.RevokedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)_time.GetUtcNow().UtcDateTime));
+
+            if (!user.EmailVerificationExempt)
+                await _links.SendVerificationAsync(user);
+        }
+
         public Task<UserResponseDTO?> GetCurrentUserService()
             => GetUserByIDService(_currentUser.UserId);
 
@@ -567,6 +616,7 @@ namespace MIO.Infrastructure.Services
         {
             var user = await ApplyProfileUpdate(_currentUser.UserId, userDTO);
             await SaveUserChangesAsync();
+            await AfterProfileSavedAsync(user);
             return user;
         }
 
@@ -608,6 +658,8 @@ namespace MIO.Infrastructure.Services
 
             await _dbContext.Gallery.Where(g => g.UploadedByID == id).ExecuteDeleteAsync();
 
+            // Link tokens have no cascade on purpose; they are removed here, explicitly.
+            await _dbContext.UserTokens.Where(t => t.UserId == id).ExecuteDeleteAsync();
             await _dbContext.Users.Where(u => u.Id == id).ExecuteDeleteAsync();
             await transaction.CommitAsync();
 

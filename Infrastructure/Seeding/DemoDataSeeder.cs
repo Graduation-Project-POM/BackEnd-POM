@@ -59,6 +59,8 @@ public static class DemoDataSeeder
                 PhoneNumber = PhoneNumbers.Normalize(su.Phone),
                 Gender = su.Gender, ProfileImageUrl = "", Bio = su.Bio,
                 IsActive = true, CreatedAt = created, LastUpdatedAt = created, RoleID = role,
+                // Synthetic demo accounts with made-up addresses: exempt, never "verified".
+                EmailVerificationExempt = true,
             };
             db.Users.Add(user);
             await db.SaveChangesAsync();

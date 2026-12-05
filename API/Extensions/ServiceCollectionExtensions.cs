@@ -38,6 +38,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AttemptLimiter>();
         services.AddSingleton<AccountThrottle>();
 
+        // E-mailed account links: verification, activation, password recovery.
+        services.AddSingleton<AccountLinkSettings>();
+        services.AddSingleton<AccountMailer>();
+        services.AddScoped<AccountTokenService>();
+        services.AddScoped<AccountLinkService>();
+
         services.AddScoped<IUserService, UserServices>();
         services.AddScoped<ITrainerService, TrainerServices>();
         services.AddScoped<IStudentService, StudentServices>();

@@ -73,7 +73,8 @@ public class AuthService : IAuthService
             UserId = user.Id,
             UserName = user.UserName,
             Role = user.RoleID.ToString(),
-            TrainerId = trainerId
+            TrainerId = trainerId,
+            MustChangePassword = user.MustChangePassword
         };
     }
 

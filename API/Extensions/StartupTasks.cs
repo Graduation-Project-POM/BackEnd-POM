@@ -74,6 +74,10 @@ public static class StartupTasks
                 Gender = Gender.Male,
                 ProfileImageUrl = "",
                 IsActive = true,
+                // The bootstrap administrator is created from deployment configuration and
+                // must be able to sign in before any e-mail can be sent or anyone exists to
+                // help; it is exempt from verification (never recorded as verified).
+                EmailVerificationExempt = true,
                 CreatedAt = now,
                 LastUpdatedAt = now,
                 RoleID = Role.Admin

@@ -47,6 +47,8 @@ public static class StartupConfigurationValidator
                 errors.Add($"Jwt:signingkey must be at least {MinimumSigningKeyBytes} bytes long.");
         }
 
+        errors.AddRange(MIO.Infrastructure.Services.AccountLinkSettings.Problems(configuration, environment));
+
         if (errors.Count > 0)
             throw new InvalidOperationException(
                 "Invalid application configuration: " + string.Join(" ", errors) +

@@ -26,25 +26,9 @@ public class RegistrationAndApprovalTests(ApiFixture api)
         profileImageUrl = "",
     };
 
-    [Fact]
-    public async Task Student_registers_waits_for_approval_then_can_log_in_and_gets_one_email()
-    {
-        var name = "reg" + Guid.NewGuid().ToString("N")[..12];
-        var anonymous = api.Data.AnonymousClient();
-
-        var register = await anonymous.PostAsJsonAsync("/User/register", Registration(name, 3, TestSecrets.UserPassword));
-        Assert.Equal(HttpStatusCode.OK, register.StatusCode);
-
-        var beforeApproval = await api.Data.LoginRawAsync(name, TestSecrets.UserPassword);
-        Assert.Equal("ACCOUNT_PENDING", await beforeApproval.ErrorCodeAsync());
-
-        var studentId = await api.WithDbAsync(db => db.Students.Where(s => s.User.UserName == name).Select(s => s.Id).SingleAsync());
-        var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
-        Assert.Equal(HttpStatusCode.OK, (await admin.PatchAsync($"/Student/{studentId}/accept", null)).StatusCode);
-
-        Assert.Equal(HttpStatusCode.OK, (await api.Data.LoginRawAsync(name, TestSecrets.UserPassword)).StatusCode);
-        Assert.Equal(1, api.Factory.Email.CountTo($"{name}@example.test"));
-    }
+    // The registration flow test that stood here ("registers, waits for approval, signs
+    // in") was replaced when e-mail verification was added in front of approval: see
+    // EmailVerificationTests.Student_registers_confirms_the_address_is_approved_and_only_then_signs_in.
 
     [Theory]
     [InlineData(1)]

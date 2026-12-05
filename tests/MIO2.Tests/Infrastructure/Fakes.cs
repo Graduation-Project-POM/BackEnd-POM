@@ -30,6 +30,30 @@ public sealed class FakeEmailService : IEmailService
     public string AcceptedInMIOBody(string StudentName) => $"accepted:{StudentName}";
 
     public int CountTo(string email) => Sent.Count(e => e.To == email);
+
+    /// <summary>
+    /// Account e-mails are sent after the response, so tests wait for them. Returns the
+    /// newest matching message, or null if none arrives in time.
+    /// </summary>
+    public async Task<SentEmail?> WaitForAsync(string to, string subjectContains, int expectedCount = 1, int timeoutMs = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (true)
+        {
+            var matches = Sent.Where(e => string.Equals(e.To, to, StringComparison.OrdinalIgnoreCase) &&
+                                          e.Subject.Contains(subjectContains, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count >= expectedCount) return matches[^1];
+            if (Environment.TickCount64 > deadline) return null;
+            await Task.Delay(25);
+        }
+    }
+
+    /// <summary>The single-use token inside the link of an account e-mail.</summary>
+    public static string TokenIn(SentEmail email)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(email.Body, @"[?&]token=([A-Za-z0-9_\-]+)");
+        return match.Success ? match.Groups[1].Value : throw new InvalidOperationException("The e-mail contains no link token.");
+    }
 }
 
 /// <summary>In-memory stand-in for S3. No AWS call is ever made.</summary>

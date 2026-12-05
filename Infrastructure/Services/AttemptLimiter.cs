@@ -172,6 +172,17 @@ public sealed class AccountThrottle(AttemptLimiter limiter, IConfiguration confi
             throw Limited(wait, "registration-email");
     }
 
+    /// <summary>
+    /// E-mailed links (verification, activation, recovery): a few requests per hour for the
+    /// same address or account. Keyed on what was typed, so it behaves the same whether or
+    /// not an account exists.
+    /// </summary>
+    public void EnsureLinkRequestAllowed(string kind, string key, int perHour)
+    {
+        if (!limiter.TryConsume($"link:{kind}:{key}", perHour, TimeSpan.FromHours(1), out var wait))
+            throw Limited(wait, "link-" + kind);
+    }
+
     private AppException Limited(TimeSpan wait, string rule)
     {
         // Security event: which rule fired, nothing about who or what was typed.

@@ -1,0 +1,408 @@
+using System.Net;
+using System.Security.Cryptography;
+using Microsoft.EntityFrameworkCore;
+using MIO.Core.Entities;
+using MIO.Core.Interfaces;
+using MIO.Core.Settings;
+
+namespace MIO.Infrastructure.Services;
+
+/// <summary>
+/// Settings for the e-mailed account links. Everything is configurable; the numbers are
+/// the approved defaults. Read fresh on each use, validated once at start-up.
+/// </summary>
+public sealed class AccountLinkSettings(IConfiguration configuration, IHostEnvironment environment)
+{
+    public const string DevelopmentFrontendUrl = "http://localhost:5173";
+
+    public TimeSpan VerificationLifetime => TimeSpan.FromHours(Positive("AccountLinks:VerificationHours", 24));
+    public TimeSpan ActivationLifetime => TimeSpan.FromHours(Positive("AccountLinks:ActivationHours", 72));
+    public TimeSpan RecoveryLifetime => TimeSpan.FromMinutes(Positive("AccountLinks:RecoveryMinutes", 30));
+    public int RequestsPerHour => Positive("AccountLinks:RequestsPerHour", 3);
+
+    /// <summary>
+    /// Where links point. Always taken from configuration — never from a request header,
+    /// which an attacker could set to send a victim a link to a site of their own.
+    /// </summary>
+    public string FrontendBaseUrl
+    {
+        get
+        {
+            var configured = configuration["Frontend:BaseUrl"];
+            if (!string.IsNullOrWhiteSpace(configured)) return configured.TrimEnd('/');
+            return environment.IsDevelopment() || environment.IsEnvironment(LocalDatabaseGuard.TestingEnvironment)
+                ? DevelopmentFrontendUrl
+                : throw new InvalidOperationException("Frontend:BaseUrl is not set.");
+        }
+    }
+
+    public TimeSpan LifetimeOf(string purpose) => purpose switch
+    {
+        UserTokenPurpose.EmailVerification => VerificationLifetime,
+        UserTokenPurpose.AccountActivation => ActivationLifetime,
+        UserTokenPurpose.PasswordReset => RecoveryLifetime,
+        _ => throw new ArgumentOutOfRangeException(nameof(purpose))
+    };
+
+    private int Positive(string key, int fallback)
+    {
+        var raw = configuration[key];
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        return int.TryParse(raw, out var value) && value > 0
+            ? value
+            : throw new InvalidOperationException($"{key} must be a positive whole number.");
+    }
+
+    /// <summary>Problems with these settings, named by key (never by value). Used at start-up.</summary>
+    public static IEnumerable<string> Problems(IConfiguration configuration, IHostEnvironment environment)
+    {
+        foreach (var key in new[] { "AccountLinks:VerificationHours", "AccountLinks:ActivationHours", "AccountLinks:RecoveryMinutes", "AccountLinks:RequestsPerHour" })
+        {
+            var raw = configuration[key];
+            if (!string.IsNullOrWhiteSpace(raw) && !(int.TryParse(raw, out var value) && value > 0))
+                yield return $"{key} must be a positive whole number.";
+        }
+
+        var baseUrl = configuration["Frontend:BaseUrl"];
+        var local = environment.IsDevelopment() || environment.IsEnvironment(LocalDatabaseGuard.TestingEnvironment);
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            if (!local) yield return "Frontend:BaseUrl is not set (it is used to build the links sent by e-mail).";
+        }
+        else if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            yield return "Frontend:BaseUrl must be an absolute http(s) address.";
+        }
+        else if (!local && uri.Scheme != Uri.UriSchemeHttps)
+        {
+            yield return "Frontend:BaseUrl must use https outside local development.";
+        }
+    }
+}
+
+/// <summary>
+/// Creates and consumes the single-use tokens behind e-mailed links. The token itself is
+/// returned once, to be put into the link; only its hash is stored.
+/// </summary>
+public sealed class AccountTokenService(AppDbContext db, TimeProvider time, AccountLinkSettings settings)
+{
+    private const int KeepEndedTokensDays = 30;
+
+    private DateTime Now => time.GetUtcNow().UtcDateTime;
+
+    public static string Hash(string token) => Security.HashRefreshToken(token);
+
+    /// <summary>
+    /// Issues a new token and cancels the earlier unused ones it replaces, so asking again
+    /// never leaves several valid links. Verification and activation both prove the e-mail
+    /// address, so a new one of either kind cancels both kinds.
+    /// </summary>
+    public async Task<string> IssueAsync(User user, string purpose)
+    {
+        var now = Now;
+        var replaced = purpose == UserTokenPurpose.PasswordReset
+            ? new[] { UserTokenPurpose.PasswordReset }
+            : new[] { UserTokenPurpose.EmailVerification, UserTokenPurpose.AccountActivation };
+
+        await db.UserTokens
+            .Where(t => t.UserId == user.Id && replaced.Contains(t.Purpose) && t.UsedAt == null && t.RevokedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)now));
+
+        // Housekeeping for this account only.
+        var cutoff = now.AddDays(-KeepEndedTokensDays);
+        await db.UserTokens.Where(t => t.UserId == user.Id && t.ExpiresAt < cutoff).ExecuteDeleteAsync();
+
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        db.UserTokens.Add(new UserToken
+        {
+            UserId = user.Id,
+            Purpose = purpose,
+            TokenHash = Hash(token),
+            Email = user.Email,
+            CreatedAt = now,
+            ExpiresAt = now + settings.LifetimeOf(purpose),
+        });
+        await db.SaveChangesAsync();
+        return token;
+    }
+
+    /// <summary>
+    /// Uses up a token of exactly this purpose. Returns it when this call was the one that
+    /// consumed it; null when it is unknown, of another purpose, expired, cancelled or
+    /// already used — callers answer all of those identically. Call inside a transaction
+    /// together with the change the token authorizes.
+    /// </summary>
+    public async Task<UserToken?> ConsumeAsync(string? token, string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 200) return null;
+
+        var hash = Hash(token);
+        var now = Now;
+        var row = await db.UserTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash && t.Purpose == purpose);
+        if (row == null) return null;
+
+        var consumed = await db.UserTokens
+            .Where(t => t.Id == row.Id && t.UsedAt == null && t.RevokedAt == null && t.ExpiresAt > now)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.UsedAt, (DateTime?)now));
+
+        return consumed == 1 ? row : null;
+    }
+
+    public Task RevokeAllAsync(int userId, params string[] purposes)
+    {
+        var now = Now;
+        return db.UserTokens
+            .Where(t => t.UserId == userId && purposes.Contains(t.Purpose) && t.UsedAt == null && t.RevokedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)now));
+    }
+}
+
+/// <summary>
+/// Sends account e-mails after the request has been answered. That keeps the answer time
+/// independent of the mail server, so it does not tell whether a message was sent.
+/// Delivery is "at most once": a failure is logged (without the address) and not retried.
+/// </summary>
+public sealed class AccountMailer(IServiceScopeFactory scopes, ILogger<AccountMailer> logger)
+{
+    public void Queue(string to, string subject, string htmlBody, string kind)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<IEmailService>().SendEmailAsync(to, subject, htmlBody);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "An account e-mail ({Kind}) could not be sent.", kind);
+            }
+        });
+    }
+}
+
+/// <summary>The texts of the account e-mails. Everything that comes from a person is HTML-encoded.</summary>
+public static class AccountEmails
+{
+    public const string VerifyPath = "/verify-email";
+    public const string ActivatePath = "/activate-account";
+    public const string ResetPath = "/reset-password";
+
+    public static string Link(string frontendBaseUrl, string path, string token) =>
+        $"{frontendBaseUrl}{path}?token={Uri.EscapeDataString(token)}";
+
+    public static (string Subject, string Body) Verification(string firstName, string link, TimeSpan validFor) => (
+        "Confirm your e-mail address — Palestinian Mathematics Olympiad",
+        Wrap(firstName,
+            "Please confirm that this e-mail address belongs to you.",
+            link, "Confirm e-mail address", validFor,
+            "Your registration is reviewed by an administrator after you have confirmed the address."));
+
+    public static (string Subject, string Body) Activation(string firstName, string link, TimeSpan validFor) => (
+        "Activate your account — Palestinian Mathematics Olympiad",
+        Wrap(firstName,
+            "An account has been created for you. Use the link below to confirm your e-mail address and choose your password.",
+            link, "Activate account", validFor, null));
+
+    public static (string Subject, string Body) PasswordReset(string firstName, string link, TimeSpan validFor) => (
+        "Reset your password — Palestinian Mathematics Olympiad",
+        Wrap(firstName,
+            "We received a request to reset the password of your account.",
+            link, "Choose a new password", validFor,
+            "If you did not ask for this, you can ignore this message; your password stays as it is."));
+
+    private static string Wrap(string firstName, string intro, string link, string action, TimeSpan validFor, string? note)
+    {
+        var name = WebUtility.HtmlEncode(firstName);
+        var href = WebUtility.HtmlEncode(link);
+        var validity = validFor.TotalHours >= 1 ? $"{validFor.TotalHours:0} hours" : $"{validFor.TotalMinutes:0} minutes";
+        return $"""
+            <p>Dear <strong>{name}</strong>,</p>
+            <p>{WebUtility.HtmlEncode(intro)}</p>
+            <p><a href="{href}">{WebUtility.HtmlEncode(action)}</a></p>
+            <p>The link can be used once and is valid for {validity}.</p>
+            {(note == null ? "" : $"<p>{WebUtility.HtmlEncode(note)}</p>")}
+            <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
+            """;
+    }
+}
+
+/// <summary>
+/// E-mail verification, account activation with password setup, and password recovery.
+/// Anonymous callers always get the same answer whether or not an account exists.
+/// </summary>
+public sealed class AccountLinkService(
+    AppDbContext db, TimeProvider time, AccountTokenService tokens, AccountLinkSettings settings,
+    AccountMailer mailer, AccountThrottle throttle)
+{
+    public const string InvalidTokenCode = "INVALID_OR_EXPIRED_LINK";
+
+    private DateTime Now => time.GetUtcNow().UtcDateTime;
+
+    private static AppException InvalidLink() =>
+        new(InvalidTokenCode, "This link is not valid any more. Please request a new one.", StatusCodes.Status400BadRequest);
+
+    public static void EnsureAcceptablePassword(string? password)
+    {
+        if (string.IsNullOrEmpty(password) || password.Length < 8 || password.Length > 256)
+            throw new AppException("WEAK_PASSWORD", "The password must be at least 8 characters long", StatusCodes.Status400BadRequest);
+    }
+
+    // ── Sending links ────────────────────────────────────────────────────────
+
+    public async Task SendVerificationAsync(User user)
+    {
+        var token = await tokens.IssueAsync(user, UserTokenPurpose.EmailVerification);
+        var (subject, body) = AccountEmails.Verification(
+            user.FirstName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.VerifyPath, token), settings.VerificationLifetime);
+        mailer.Queue(user.Email, subject, body, "verification");
+    }
+
+    public async Task SendActivationAsync(User user)
+    {
+        var token = await tokens.IssueAsync(user, UserTokenPurpose.AccountActivation);
+        var (subject, body) = AccountEmails.Activation(
+            user.FirstName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.ActivatePath, token), settings.ActivationLifetime);
+        mailer.Queue(user.Email, subject, body, "activation");
+    }
+
+    /// <summary>
+    /// Anonymous "send it again". Same answer and same limit for every address typed. A new
+    /// link goes out only to an active account that still needs to prove its address, and
+    /// it is of the kind that account was last sent (activation or verification).
+    /// </summary>
+    public async Task ResendForEmailAsync(string? email)
+    {
+        var normalized = Identifiers.Email(email);
+        throttle.EnsureLinkRequestAllowed("resend", normalized, settings.RequestsPerHour);
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == normalized);
+        if (user == null || !user.IsActive || user.EmailVerifiedAt != null || user.EmailVerificationExempt)
+            return;
+
+        var lastKind = await db.UserTokens
+            .Where(t => t.UserId == user.Id && t.Purpose != UserTokenPurpose.PasswordReset)
+            .OrderByDescending(t => t.Id)
+            .Select(t => t.Purpose)
+            .FirstOrDefaultAsync();
+
+        if (lastKind == UserTokenPurpose.AccountActivation)
+            await SendActivationAsync(user);
+        else
+            await SendVerificationAsync(user);
+    }
+
+    /// <summary>An administrator sends (or re-sends) the activation link of an account that has not proven its address.</summary>
+    public async Task SendActivationByAdminAsync(int userId)
+    {
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+                   ?? throw new AppException("USER_NOT_FOUND", $"User with ID {userId} not found", StatusCodes.Status404NotFound);
+
+        if (user.EmailVerifiedAt != null || user.EmailVerificationExempt)
+            throw new AppException("ALREADY_ACTIVATED", "This account is already activated.", StatusCodes.Status409Conflict);
+
+        throttle.EnsureLinkRequestAllowed("activation", "user-id:" + userId, settings.RequestsPerHour);
+        await SendActivationAsync(user);
+    }
+
+    public async Task RequestPasswordResetAsync(string? email)
+    {
+        var normalized = Identifiers.Email(email);
+        throttle.EnsureLinkRequestAllowed("recovery", normalized, settings.RequestsPerHour);
+
+        // Deactivated accounts get nothing: recovery is not a way around deactivation.
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == normalized);
+        if (user == null || !user.IsActive)
+            return;
+
+        var token = await tokens.IssueAsync(user, UserTokenPurpose.PasswordReset);
+        var (subject, body) = AccountEmails.PasswordReset(
+            user.FirstName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.ResetPath, token), settings.RecoveryLifetime);
+        mailer.Queue(user.Email, subject, body, "recovery");
+    }
+
+    // ── Using links ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Records that the owner of the address the link was sent to has proven it. Changes
+    /// nothing else: approval and deactivation stay exactly as they are.
+    /// </summary>
+    public async Task VerifyEmailAsync(string? token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var used = await tokens.ConsumeAsync(token, UserTokenPurpose.EmailVerification) ?? throw InvalidLink();
+        await MarkVerifiedAsync(used);
+
+        await transaction.CommitAsync();
+    }
+
+    /// <summary>Proves the address and sets the first password, in one step. Does not sign the user in.</summary>
+    public async Task ActivateAsync(string? token, string? newPassword)
+    {
+        EnsureAcceptablePassword(newPassword);
+        var (hash, salt) = await HashAsync(newPassword!);
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var used = await tokens.ConsumeAsync(token, UserTokenPurpose.AccountActivation) ?? throw InvalidLink();
+        await MarkVerifiedAsync(used);
+
+        var now = Now;
+        await db.Users.Where(u => u.Id == used.UserId).ExecuteUpdateAsync(u => u
+            .SetProperty(x => x.PasswordHash, hash)
+            .SetProperty(x => x.PasswordSalt, salt)
+            .SetProperty(x => x.MustChangePassword, false)
+            .SetProperty(x => x.LastUpdatedAt, now));
+        await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
+
+        await transaction.CommitAsync();
+    }
+
+    /// <summary>
+    /// Sets a new password from a recovery link and ends every session of the account.
+    /// It does not sign the user in, verify anything, approve anything or re-activate anything.
+    /// </summary>
+    public async Task ResetPasswordAsync(string? token, string? newPassword)
+    {
+        EnsureAcceptablePassword(newPassword);
+        var (hash, salt) = await HashAsync(newPassword!);
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var used = await tokens.ConsumeAsync(token, UserTokenPurpose.PasswordReset) ?? throw InvalidLink();
+
+        var now = Now;
+        var changed = await db.Users.Where(u => u.Id == used.UserId && u.IsActive).ExecuteUpdateAsync(u => u
+            .SetProperty(x => x.PasswordHash, hash)
+            .SetProperty(x => x.PasswordSalt, salt)
+            .SetProperty(x => x.MustChangePassword, false)
+            .SetProperty(x => x.LastUpdatedAt, now));
+        if (changed == 0)
+            throw InvalidLink();   // deactivated since the link was sent; the transaction rolls back
+
+        await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
+
+        await transaction.CommitAsync();
+    }
+
+    private async Task MarkVerifiedAsync(UserToken used)
+    {
+        // The link proves the address it was sent to and no other. If the account's
+        // address was changed afterwards, the link proves nothing about the new one.
+        var now = Now;
+        var matched = await db.Users
+            .Where(u => u.Id == used.UserId && u.Email == used.Email)
+            .ExecuteUpdateAsync(u => u.SetProperty(
+                x => x.EmailVerifiedAt, x => x.EmailVerifiedAt ?? now));
+        if (matched == 0)
+            throw InvalidLink();
+    }
+
+    private static Task<(byte[] Hash, byte[] Salt)> HashAsync(string password) =>
+        PasswordHashGate.RunAsync(() =>
+        {
+            Security.CreatePasswordHash(password, out var hash, out var salt);
+            return (hash, salt);
+        });
+}

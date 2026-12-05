@@ -117,6 +117,33 @@ app.UseRateLimiter();
 
 app.UseAuthentication();
 
+// An account whose password was chosen by an administrator has to replace it first.
+// Until then every endpoint except the ones below answers 403 PASSWORD_CHANGE_REQUIRED.
+app.Use(async (context, next) =>
+{
+    if (context.Items.ContainsKey(AuthenticationExtensions.PasswordChangeRequiredItem))
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        var allowed =
+            path.Equals("/User/me/password", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/User/me", StringComparison.OrdinalIgnoreCase) && HttpMethods.IsGet(context.Request.Method) ||
+            path.Equals("/Auth/logout", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/Auth/logout-all", StringComparison.OrdinalIgnoreCase);
+        if (!allowed)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                status = StatusCodes.Status403Forbidden,
+                code = "PASSWORD_CHANGE_REQUIRED",
+                message = "Please choose a new password before you continue."
+            });
+            return;
+        }
+    }
+    await next();
+});
+
 app.UseAuthorization();
 
 app.MapControllers();

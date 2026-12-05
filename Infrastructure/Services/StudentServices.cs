@@ -416,6 +416,14 @@ namespace MIO.Infrastructure.Services
                     $"Student with ID {studentId} not found",
                     StatusCodes.Status404NotFound);
 
+            // A registration can be approved only after its owner has confirmed the e-mail
+            // address (accounts from before verification existed are exempt).
+            if (!student.IsAccepted && student.User.EmailVerifiedAt == null && !student.User.EmailVerificationExempt)
+                throw new AppException(
+                    "EMAIL_NOT_VERIFIED",
+                    "This student has not confirmed their e-mail address yet, so the registration cannot be approved.",
+                    StatusCodes.Status409Conflict);
+
             // The change from "pending" to "accepted" happens in one conditional statement,
             // so of several simultaneous or repeated requests exactly one performs it, and
             // only that one produces the e-mail. Accepting an accepted student changes nothing.

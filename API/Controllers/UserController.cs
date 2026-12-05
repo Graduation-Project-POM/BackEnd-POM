@@ -33,8 +33,11 @@ namespace MIO.API.Controllers
                 {
                     message = "User Created successfully",
                     userId = created.User.Id,
-                    // Only set when the admin left the password empty; shown once.
-                    generatedPassword = created.GeneratedPassword
+                    // No password is ever returned. Without one in the request the user
+                    // receives an activation link and chooses it; with one, a link to
+                    // confirm the address, and the password must be changed at first sign-in.
+                    activationEmailSent = created.ActivationLinkSent,
+                    verificationEmailSent = !created.ActivationLinkSent
                 });
         }
 
@@ -94,6 +97,15 @@ namespace MIO.API.Controllers
                 message = "Profile updated successfully",
                 userId = updated!.Id
             });
+        }
+
+        // An administrator sends the activation link again (for example after it expired).
+        [HttpPost("{id:int}/send-activation")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> SendActivation(int id, [FromServices] AccountLinkService links)
+        {
+            await links.SendActivationByAdminAsync(id);
+            return Ok(new { message = "Activation link sent." });
         }
 
         // The signed-in user changes their own password (current password required).
