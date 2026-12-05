@@ -69,7 +69,8 @@ public class ContestService:IContestService
             Title = createContestDTO.Title,
             Description = createContestDTO.Description,
             TrainerId = trainerId,
-            Status = createContestDTO.Status,
+            // The state is derived from the dates; a client-supplied status is ignored.
+            Status = ContestStatus.Upcoming,
             Difficulty = createContestDTO.Difficulty,
             Problems = problems,
             StartAt = startAt,
@@ -96,8 +97,14 @@ public class ContestService:IContestService
         if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
+        if (ContestLifecycle.IsCancelled(contest.Status))
+            throw new AppException(
+                "CONTEST_CANCELLED",
+                "This contest was cancelled and can no longer be changed.",
+                StatusCodes.Status409Conflict);
+
         // An ended contest is read-only — no further roster changes.
-        if (_time.GetUtcNow().UtcDateTime > contest.EndAt)
+        if (ContestLifecycle.HasEnded(contest.EndAt, _time.GetUtcNow().UtcDateTime))
             throw new AppException(
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be edited.",
@@ -204,6 +211,7 @@ public class ContestService:IContestService
                 Difficulty = c.Difficulty,
                 StartAt = c.StartAt,
                 EndAt = c.EndAt,
+                CancelledAt = c.CancelledAt,
                 TrainerId = c.TrainerId ?? 0,
                 ProblemCount = c.Problems.Count(p => !p.IsDeleted),
                 GroupId = _dbContext.GroupContests
@@ -218,8 +226,12 @@ public class ContestService:IContestService
             .ToListAsync();
 
         var counts = await _dbContext.CountByContestAsync(contests.Select(c => c.Id).ToList());
+        var now = _time.GetUtcNow().UtcDateTime;
         foreach (var contest in contests)
+        {
             contest.StudentCount = counts.GetValueOrDefault(contest.Id);
+            contest.Status = ContestLifecycle.GetStatus(contest.Status, contest.StartAt, contest.EndAt, now);
+        }
         return contests;
     }
 
@@ -236,6 +248,7 @@ public class ContestService:IContestService
                 Difficulty = c.Difficulty,
                 StartAt = c.StartAt,
                 EndAt = c.EndAt,
+                CancelledAt = c.CancelledAt,
                 TrainerId = c.TrainerId ?? 0,
                 ProblemCount = c.Problems.Count(p => !p.IsDeleted),
                 GroupId = _dbContext.GroupContests
@@ -253,6 +266,8 @@ public class ContestService:IContestService
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
         contest.StudentCount = await _dbContext.CountForContestAsync(contestId);
+        contest.Status = ContestLifecycle.GetStatus(
+            contest.Status, contest.StartAt, contest.EndAt, _time.GetUtcNow().UtcDateTime);
         return contest;
     }
 
@@ -346,11 +361,15 @@ public class ContestService:IContestService
 
         // Statements become visible to students when the contest starts (UTC, start
         // inclusive) and stay available afterwards. Before that nothing is returned.
-        var startAt = await _dbContext.Contests
+        // A contest cancelled before it started never shows its statements; one cancelled
+        // after it started stays available for review. A cancelled contest without a
+        // recorded cancellation time is treated conservatively (not shown).
+        var timing = await _dbContext.Contests
             .Where(c => c.Id == contestId)
-            .Select(c => c.StartAt)
+            .Select(c => new { c.Status, c.StartAt, c.CancelledAt })
             .FirstAsync();
-        if (_time.GetUtcNow().UtcDateTime < startAt)
+        if (!ContestLifecycle.StatementsVisibleToStudents(
+                timing.Status, timing.StartAt, timing.CancelledAt, _time.GetUtcNow().UtcDateTime))
             return new List<StudentContestProblemDto>();
 
         var problems = await _dbContext.Contests
@@ -529,31 +548,46 @@ public class ContestService:IContestService
         if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
-
         if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
             throw new AppException("You are not authorized to update this contest", StatusCodes.Status403Forbidden);
 
+        // Judged on the contest as stored, before this request changes anything.
+        var state = ContestLifecycle.GetStatus(contest, _time.GetUtcNow().UtcDateTime);
+
+        // Cancellation is terminal: nothing can be changed, and it cannot be undone.
+        if (state == ContestStatus.Cancelled)
+            throw ContestCancelled();
+
         // Once a contest has ended it is read-only — no field (title, description,
-        // dates, status, problems) may be changed by anyone, including admins.
-        if (_time.GetUtcNow().UtcDateTime > contest.EndAt)
+        // dates, problems) may be changed by anyone, including admins.
+        if (state == ContestStatus.Ended)
             throw new AppException(
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be edited.",
                 StatusCodes.Status403Forbidden);
 
-        // Judged on the contest as stored, before this request changes dates or status.
-        var nowUtc = _time.GetUtcNow().UtcDateTime;
-        var isRunning = contest.Status != ContestStatus.Cancelled &&
-                        contest.StartAt <= nowUtc && nowUtc < contest.EndAt;
+        // The state is derived from the dates. The only state a user can set is
+        // "cancelled", and that has its own action.
+        if (dto.Status == ContestStatus.Cancelled)
+            throw new AppException(
+                "USE_CANCEL_ACTION",
+                "A contest is cancelled with the cancel action, not by editing its status.",
+                StatusCodes.Status400BadRequest);
+
+        if (state == ContestStatus.Running)
+        {
+            await ApplyRunningContestChangesAsync(contest, dto);
+            await _dbContext.SaveChangesAsync();
+            return await BuildContestDtoAsync(contest);
+        }
+
+        // ── Upcoming: everything may still change ─────────────────────────────
 
         if (!string.IsNullOrWhiteSpace(dto.Title))
             contest.Title = dto.Title;
 
         if (!string.IsNullOrWhiteSpace(dto.Description))
             contest.Description = dto.Description;
-
-        if (dto.Status.HasValue)
-            contest.Status = dto.Status.Value;
 
         if (dto.Difficulty.HasValue)
             contest.Difficulty = dto.Difficulty.Value;
@@ -607,14 +641,6 @@ public class ContestService:IContestService
                 .Except(problems.Select(p => p.ID))
                 .ToList();
 
-            // While the contest is running students may be answering these problems,
-            // so none can be removed (adding problems and editing them stay allowed).
-            if (isRunning && removedProblemIds.Count > 0)
-                throw new AppException(
-                    "CONTEST_RUNNING",
-                    "Problems can't be removed from a running contest. You can still edit them or add new ones.",
-                    StatusCodes.Status409Conflict);
-
             contest.Problems = problems.Concat(keptDeleted).ToList();
         }
 
@@ -632,30 +658,136 @@ public class ContestService:IContestService
         // still hold their title, blocking a new problem with the same name.
         await DeleteOrphanedContestProblemsAsync(removedProblemIds);
 
-        return new ContestDTO
-        {
-            Id = contest.Id,
-            Title = contest.Title,
-            Description = contest.Description,
-            Status = contest.Status,
-            Difficulty = contest.Difficulty,
-            StartAt = contest.StartAt,
-            EndAt = contest.EndAt,
-            TrainerId = contest.TrainerId ?? 0,
-            ProblemCount = contest.Problems.Count(p => !p.IsDeleted),
-            StudentCount = await _dbContext.CountForContestAsync(contest.Id),
-            GroupId = await _dbContext.GroupContests
-                .Where(gc => gc.ContestId == contest.Id)
-                .Select(gc => (int?)gc.GroupId)
-                .FirstOrDefaultAsync(),
-            GroupName = await _dbContext.GroupContests
-                .Where(gc => gc.ContestId == contest.Id)
-                .Select(gc => gc.Group.Name)
-                .FirstOrDefaultAsync()
-        };
+        return await BuildContestDtoAsync(contest);
     }
-    
-    
+
+    /// <summary>
+    /// While a contest is running only its title, its description and a later end time
+    /// may change. A request may repeat the current values of the other fields (clients
+    /// send the whole form); any real change to them is refused and nothing is saved.
+    /// </summary>
+    private async Task ApplyRunningContestChangesAsync(Contest contest, UpdateContestDTO dto)
+    {
+        var locked = new List<string>();
+
+        if (dto.StartAt.HasValue && dto.StartAt.Value != contest.StartAt)
+            locked.Add("start time");
+
+        if (dto.EndAt.HasValue && dto.EndAt.Value < contest.EndAt)
+            locked.Add("end time (it can only be extended)");
+
+        if (dto.Difficulty.HasValue && dto.Difficulty.Value != contest.Difficulty)
+            locked.Add("difficulty");
+
+        if (dto.GroupId is > 0)
+        {
+            var currentGroupIds = await _dbContext.GroupContests
+                .Where(gc => gc.ContestId == contest.Id)
+                .Select(gc => gc.GroupId)
+                .ToListAsync();
+            if (currentGroupIds.Count != 1 || currentGroupIds[0] != dto.GroupId.Value)
+                locked.Add("group");
+        }
+
+        if (dto.ProblemIds != null)
+        {
+            var current = contest.Problems.Where(p => !p.IsDeleted).Select(p => p.ID).ToHashSet();
+            if (!current.SetEquals(dto.ProblemIds))
+                locked.Add("problems");
+        }
+
+        if (locked.Count > 0)
+            throw new AppException(
+                "CONTEST_RUNNING",
+                "While a contest is running only its title, description and a later end time can be changed. " +
+                $"Not allowed now: {string.Join(", ", locked)}.",
+                StatusCodes.Status409Conflict);
+
+        if (!string.IsNullOrWhiteSpace(dto.Title))
+            contest.Title = dto.Title;
+
+        if (!string.IsNullOrWhiteSpace(dto.Description))
+            contest.Description = dto.Description;
+
+        if (dto.EndAt.HasValue)
+            contest.EndAt = dto.EndAt.Value;
+    }
+
+    /// <summary>
+    /// Cancels an upcoming or running contest. Cancellation is permanent: it cannot be
+    /// undone, and the contest accepts no further submissions, changes or grading.
+    /// Existing submissions, grades and feedback are left untouched.
+    /// </summary>
+    public async Task<ContestDTO> CancelContest(int contestId)
+    {
+        var isAdmin = _currentUser.Role == "Admin";
+
+        var trainerId = await _dbContext.Trainers
+            .Where(t => t.UserId == _currentUser.UserId)
+            .Select(t => (int?)t.Id)
+            .FirstOrDefaultAsync();
+
+        if (trainerId == null && !isAdmin)
+            throw new AppException("You must be a Trainer to cancel a contest", StatusCodes.Status403Forbidden);
+
+        var contest = await _dbContext.Contests
+            .Include(c => c.Problems)
+            .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
+
+        if (contest == null)
+            throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
+
+        if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
+            throw new AppException("You are not authorized to cancel this contest", StatusCodes.Status403Forbidden);
+
+        var now = _time.GetUtcNow().UtcDateTime;
+        var state = ContestLifecycle.GetStatus(contest, now);
+
+        if (state == ContestStatus.Cancelled)
+            throw ContestCancelled();
+
+        if (state == ContestStatus.Ended)
+            throw new AppException(
+                "CONTEST_ENDED",
+                "This contest has ended and can no longer be cancelled.",
+                StatusCodes.Status403Forbidden);
+
+        contest.Status = ContestStatus.Cancelled;
+        contest.CancelledAt = now;
+        await _dbContext.SaveChangesAsync();
+
+        return await BuildContestDtoAsync(contest);
+    }
+
+    private static AppException ContestCancelled() =>
+        new("CONTEST_CANCELLED",
+            "This contest was cancelled. It cannot be changed or reactivated.",
+            StatusCodes.Status409Conflict);
+
+    private async Task<ContestDTO> BuildContestDtoAsync(Contest contest) => new()
+    {
+        Id = contest.Id,
+        Title = contest.Title,
+        Description = contest.Description!,
+        Status = ContestLifecycle.GetStatus(contest, _time.GetUtcNow().UtcDateTime),
+        CancelledAt = contest.CancelledAt,
+        Difficulty = contest.Difficulty,
+        StartAt = contest.StartAt,
+        EndAt = contest.EndAt,
+        TrainerId = contest.TrainerId ?? 0,
+        ProblemCount = contest.Problems.Count(p => !p.IsDeleted),
+        StudentCount = await _dbContext.CountForContestAsync(contest.Id),
+        GroupId = await _dbContext.GroupContests
+            .Where(gc => gc.ContestId == contest.Id)
+            .Select(gc => (int?)gc.GroupId)
+            .FirstOrDefaultAsync(),
+        GroupName = await _dbContext.GroupContests
+            .Where(gc => gc.ContestId == contest.Id)
+            .Select(gc => gc.Group.Name)
+            .FirstOrDefaultAsync()
+    };
+
+
     public async Task DeleteContest(int contestId)
     {
         var isAdmin = _currentUser.Role == "Admin";

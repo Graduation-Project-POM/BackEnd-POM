@@ -289,6 +289,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         if (!contestExists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
+        await EnsureContestGroupCanChangeAsync(contestId);
+
         bool alreadyIn = await db.GroupContests
             .AnyAsync(gc => gc.GroupId == groupId && gc.ContestId == contestId);
         if (alreadyIn)
@@ -313,6 +315,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         if (entry is null)
             throw new AppException($"Contest {contestId} is not in group {groupId}", StatusCodes.Status404NotFound);
+
+        await EnsureContestGroupCanChangeAsync(contestId);
 
         db.GroupContests.Remove(entry);
         await db.SaveChangesAsync();
@@ -371,6 +375,38 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 g.Trainer != null ? g.Trainer.User.Email : null,
                 g.Trainer != null ? g.Trainer.Specialization : null))
             .ToListAsync();
+    }
+
+    /// <summary>
+    /// The group of a contest decides who takes part in it, so the link can only be
+    /// added or removed while the contest is upcoming — the same rule as editing it.
+    /// </summary>
+    private async Task EnsureContestGroupCanChangeAsync(int contestId)
+    {
+        var contest = await db.Contests
+            .Where(c => c.Id == contestId)
+            .Select(c => new { c.Status, c.StartAt, c.EndAt })
+            .FirstOrDefaultAsync();
+        if (contest is null) return;
+
+        switch (ContestLifecycle.GetStatus(contest.Status, contest.StartAt, contest.EndAt, time.GetUtcNow().UtcDateTime))
+        {
+            case MIO.Core.Enums.ContestStatus.Cancelled:
+                throw new AppException(
+                    "CONTEST_CANCELLED",
+                    "This contest was cancelled. It cannot be changed or reactivated.",
+                    StatusCodes.Status409Conflict);
+            case MIO.Core.Enums.ContestStatus.Ended:
+                throw new AppException(
+                    "CONTEST_ENDED",
+                    "This contest has ended and can no longer be edited.",
+                    StatusCodes.Status403Forbidden);
+            case MIO.Core.Enums.ContestStatus.Running:
+                throw new AppException(
+                    "CONTEST_RUNNING",
+                    "The group of a running contest cannot be changed.",
+                    StatusCodes.Status409Conflict);
+        }
     }
 
     private Task<int?> CurrentTrainerIdAsync() =>

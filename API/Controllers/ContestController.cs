@@ -97,6 +97,15 @@ public ContestController(IContestService contestService)
         return Ok(result);
     }
     
+    // Cancels an upcoming or running contest. Permanent: there is no way to reactivate.
+    [HttpPost("{contestId}/cancel")]
+    [Authorize(Policy = "ContestOwnerOrAdmin")]
+    public async Task<ActionResult<ContestDTO>> CancelContest(int contestId)
+    {
+        var result = await _contestService.CancelContest(contestId);
+        return Ok(result);
+    }
+
     [HttpDelete("{contestId}")]
     [Authorize(Policy = "ContestOwnerOrAdmin")]
     public async Task<IActionResult> DeleteContest(int contestId)

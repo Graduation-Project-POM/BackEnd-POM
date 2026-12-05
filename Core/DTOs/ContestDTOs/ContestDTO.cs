@@ -7,7 +7,9 @@ public class ContestDTO
     public int Id { get; set; }
     public string Title { get; set; }
     public string Description { get; set; }
+    // Derived from the dates (UTC; start inclusive, end exclusive); Cancelled overrides.
     public ContestStatus Status { get; set; }
+    public DateTime? CancelledAt { get; set; }
     public Difficulty Difficulty { get; set; }
     public DateTime StartAt { get; set; }
     public DateTime EndAt { get; set; }

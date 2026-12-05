@@ -478,7 +478,7 @@ public class ProblemService : IProblemServices
         // grades it, and only after that contest has finished (Admin included).
         var contest = await _context.Contests
             .Where(c => c.Id == submission.ContestId && !c.IsDeleted)
-            .Select(c => new { c.TrainerId, c.EndAt })
+            .Select(c => new { c.TrainerId, c.EndAt, c.Status })
             .FirstOrDefaultAsync()
             ?? throw new AppException(
                 "CONTEST_NOT_FOUND",
@@ -487,8 +487,16 @@ public class ProblemService : IProblemServices
 
         await EnsureCanGradeContestAsync(contest.TrainerId);
 
+        // A cancelled contest is never graded; its existing grades stay as they are.
+        if (ContestLifecycle.IsCancelled(contest.Status))
+            throw new AppException(
+                "CONTEST_CANCELLED",
+                "This contest was cancelled; its submissions cannot be graded.",
+                StatusCodes.Status409Conflict);
+
+        // End is exclusive for submitting, so grading opens exactly when submitting closes.
         var now = _time.GetUtcNow().UtcDateTime;
-        if (contest.EndAt >= now)
+        if (!ContestLifecycle.HasEnded(contest.EndAt, now))
             throw new AppException(
                 "CONTEST_NOT_ENDED",
                 "You can grade submissions only after the contest has ended.",
@@ -603,19 +611,19 @@ public class ProblemService : IProblemServices
                 "You are not a participant in this contest.",
                 StatusCodes.Status403Forbidden);
 
-        if (contest.Status == ContestStatus.Cancelled)
+        if (ContestLifecycle.IsCancelled(contest.Status))
             throw new AppException(
                 "CONTEST_CANCELLED",
                 "This contest has been cancelled; submissions are closed.",
                 StatusCodes.Status409Conflict);
 
-        if (now < contest.StartAt)
+        if (!ContestLifecycle.HasStarted(contest.StartAt, now))
             throw new AppException(
                 "CONTEST_NOT_STARTED",
                 "The contest has not started yet; submissions open when it starts.",
                 StatusCodes.Status409Conflict);
 
-        if (now >= contest.EndAt)
+        if (ContestLifecycle.HasEnded(contest.EndAt, now))
             throw new AppException(
                 "CONTEST_ENDED",
                 "The contest has ended; submissions are closed.",

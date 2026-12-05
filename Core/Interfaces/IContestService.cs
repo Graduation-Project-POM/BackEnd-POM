@@ -16,4 +16,5 @@ public interface IContestService
      Task<List<ContestLeaderboardEntryDTO>> GetContestLeaderboard(int contestId);
      Task<ContestDTO> UpdateContest(int contestId, UpdateContestDTO dto);
      Task DeleteContest(int contestId);
+     Task<ContestDTO> CancelContest(int contestId);
 }
