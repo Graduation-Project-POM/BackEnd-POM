@@ -163,6 +163,23 @@ public class DeviceSessionTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task Signing_out_needs_no_refresh_token_in_the_body()
+    {
+        // Found by the manual smoke test on PMO_Dev: an empty body was answered with 400.
+        var user = await api.Data.CreateUserAsync(Role.Student);
+        var first = await SignInAsync(user);
+        var second = await SignInAsync(user);
+        var third = await SignInAsync(user);
+
+        Assert.Equal(HttpStatusCode.OK, (await With(first.AccessToken).PostAsJsonAsync("/Auth/logout", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await With(second.AccessToken).PostAsJsonAsync("/Auth/logout", new { refreshToken = (string?)null })).StatusCode);
+
+        await AssertEndedAsync(first);
+        await AssertEndedAsync(second);
+        await AssertOpenAsync(third);
+    }
+
+    [Fact]
     public async Task Signing_out_with_another_sessions_refresh_token_is_refused_and_ends_nothing()
     {
         var user = await api.Data.CreateUserAsync(Role.Student);
