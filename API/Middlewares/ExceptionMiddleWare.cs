@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using MIO.Core.Settings;
 
 namespace MIO.API.Middlewares
@@ -29,12 +29,21 @@ namespace MIO.API.Middlewares
                 if (ex.RetryAfterSeconds is int retryAfter)
                     context.Response.Headers.RetryAfter = retryAfter.ToString();
                 context.Response.ContentType = "application/json";
-                await context.Response.WriteAsJsonAsync(new
-                {
-                    status = ex.StatusCode,
-                    code = ex.ErrorCode,
-                    message = ex.Message
-                });
+                if (ex.Details is { Count: > 0 } details)
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        status = ex.StatusCode,
+                        code = ex.ErrorCode,
+                        message = ex.Message,
+                        details
+                    });
+                else
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        status = ex.StatusCode,
+                        code = ex.ErrorCode,
+                        message = ex.Message
+                    });
             }
             catch (Exception ex)
             {

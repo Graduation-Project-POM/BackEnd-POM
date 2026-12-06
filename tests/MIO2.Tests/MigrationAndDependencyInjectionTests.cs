@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,7 +23,7 @@ public class MigrationTests(ApiFixture api)
             (await db.Database.GetAppliedMigrationsAsync()).ToList(),
             (await db.Database.GetPendingMigrationsAsync()).ToList()));
 
-        Assert.Equal(54, all.Count);
+        Assert.Equal(55, all.Count); // 54 up to M-10, plus M-07 (Phase 5, approved)
         Assert.Equal(all, applied);
         Assert.Empty(pending);
     }

@@ -33,6 +33,7 @@ namespace MIO.Infrastructure
         public DbSet<ProblemStudent> ProblemStudents { get; set; }
         public DbSet<ProblemBankSubmission> ProblemBankSubmissions { get; set; }
         public DbSet<ProblemComment> ProblemComments { get; set; }
+        public DbSet<SystemSetting> SystemSettings { get; set; }
 
     }
 }

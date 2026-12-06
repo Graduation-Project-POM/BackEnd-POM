@@ -27,15 +27,17 @@ public class ProblemService : IProblemServices
     private readonly TimeProvider _time;
     private readonly ProblemAccessService _access;
     private readonly ContestAccessService _contests;
+    private readonly SystemSettingsService _settings;
 
     public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider,
-                          ProblemAccessService access, ContestAccessService contests)
+                          ProblemAccessService access, ContestAccessService contests, SystemSettingsService settings)
     {
         _context = context;
         _currentUser = currentUser;
         _time = timeProvider;
         _access = access;
         _contests = contests;
+        _settings = settings;
     }
 
     internal static List<ProblemExampleDto>? DeserializeExamples(string? json)
@@ -892,8 +894,22 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             SubmittedAt = _time.GetUtcNow().UtcDateTime
         };
 
-        _context.ProblemBankSubmissions.Add(submission);
-        await _context.SaveChangesAsync();
+        // D-01/D-03: at most N rows (drafts and published) per student and problem. Count and
+        // insert happen under one lock per (student, problem), shared with deletion, so
+        // simultaneous requests can never pass the limit and a refused request stores nothing.
+        await using (var transaction = await _context.Database.BeginTransactionAsync())
+        {
+            await LockBankSubmissionsAsync(student.Id, problemId);
+
+            var limit = await _settings.GetBankSubmissionLimitAsync();
+            var used = await CountBankSubmissionsAsync(student.Id, problemId);
+            if (used >= limit)
+                throw BankSubmissionLimitReached(limit, used);
+
+            _context.ProblemBankSubmissions.Add(submission);
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
 
         await RecomputeAggregatesAsync(problemId, student.Id);
         await _context.SaveChangesAsync();
@@ -1425,12 +1441,64 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             throw new AppException("You can only delete your own submissions", StatusCodes.Status403Forbidden);
         await _access.EnsureBankNotRestrictedAsync(submission.ProblemId);
 
-        _context.ProblemBankSubmissions.Remove(submission);
-        await _context.SaveChangesAsync();
+        // OD-21: deleting frees one slot. Same lock as creation, so a deletion and a creation
+        // for the same student and problem are applied one after the other.
+        await using (var transaction = await _context.Database.BeginTransactionAsync())
+        {
+            await LockBankSubmissionsAsync(submission.StudentId, submission.ProblemId);
+            _context.ProblemBankSubmissions.Remove(submission);
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
 
         await RecomputeAggregatesAsync(submission.ProblemId, submission.StudentId);
         await _context.SaveChangesAsync();
     }
+
+    /// <summary>
+    /// The current student's use of the bank submission limit for one problem (D-01, D-02).
+    /// Same access rules as submitting: a visible bank problem, not restricted by a running contest.
+    /// </summary>
+    public async Task<BankSubmissionLimitDto> GetBankSubmissionLimit(int problemId)
+    {
+        var problem = await _context.Problems.FindAsync(problemId);
+        if (problem == null || !problem.IsBankProblem || !await _access.CanViewAsync(problem))
+            throw ProblemAccessService.NotFound(problemId);
+        await _access.EnsureBankNotRestrictedAsync(problemId);
+
+        var studentId = await CurrentStudentIdOrThrowAsync();
+        var limit = await _settings.GetBankSubmissionLimitAsync();
+        var used = await CountBankSubmissionsAsync(studentId, problemId);
+        return new BankSubmissionLimitDto
+        {
+            ProblemId = problemId,
+            Limit = limit,
+            Used = used,
+            Remaining = Math.Max(0, limit - used)
+        };
+    }
+
+    private Task<int> CountBankSubmissionsAsync(int studentId, int problemId) =>
+        _context.ProblemBankSubmissions.CountAsync(s => s.StudentId == studentId && s.ProblemId == problemId);
+
+    // The only lock taken by bank submission writes; never combined with another
+    // application lock, so it cannot take part in a lock-order deadlock.
+    private async Task LockBankSubmissionsAsync(int studentId, int problemId)
+    {
+        var resource = $"pmo:bank-submissions:{studentId}:{problemId}";
+        await _context.Database.ExecuteSqlInterpolatedAsync($@"
+DECLARE @result int;
+EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+IF @result < 0 THROW 51000, 'Could not acquire the bank submission lock.', 1;");
+    }
+
+    private static AppException BankSubmissionLimitReached(int limit, int used) => new(
+        "BANK_SUBMISSION_LIMIT_REACHED",
+        $"You have reached the limit of {limit} submissions for this problem. Delete one of your submissions to submit again.",
+        StatusCodes.Status409Conflict)
+    {
+        Details = new Dictionary<string, object?> { ["limit"] = limit, ["used"] = used }
+    };
 
     public async Task SetBankSubmissionVisibility(int submissionId, bool isPublished)
     {

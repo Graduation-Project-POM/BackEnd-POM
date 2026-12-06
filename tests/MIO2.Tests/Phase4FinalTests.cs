@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -789,9 +789,11 @@ public class EmailChangePurposeMigrationTests(ApiFixture api)
     public async Task Purpose_migration_is_the_latest_and_the_model_matches()
     {
         var applied = await api.WithDbAsync(async db => (await db.Database.GetAppliedMigrationsAsync()).ToList());
-        Assert.Equal(54, applied.Count);
+        // M-10 directly follows M-09 and is the last migration of Phase 4; the Phase 5
+        // migrations (approved M-07, M-08) come after it and nothing was inserted before it.
+        Assert.Equal(54, applied.IndexOf(Purpose) + 1);
         Assert.Equal(applied.IndexOf(Previous) + 1, applied.IndexOf(Purpose));
-        Assert.Equal(Purpose, applied[^1]);
+        Assert.All(applied.Skip(54), m => Assert.True(string.CompareOrdinal(m, Purpose) > 0));
         Assert.False(await api.WithDbAsync(db => Task.FromResult(db.Database.HasPendingModelChanges())));
     }
 

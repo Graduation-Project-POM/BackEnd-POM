@@ -154,6 +154,28 @@ namespace MIO.Migrations
                     b.ToTable("Students");
                 });
 
+            modelBuilder.Entity("MIO.Core.Entities.SystemSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("SystemSettings", (string)null);
+                });
+
             modelBuilder.Entity("MIO.Core.Entities.Trainer", b =>
                 {
                     b.Property<int>("Id")
@@ -573,6 +595,8 @@ namespace MIO.Migrations
                     b.HasIndex("ProblemId");
 
                     b.HasIndex("StudentId");
+
+                    b.HasIndex("StudentId", "ProblemId");
 
                     b.ToTable("ProblemBankSubmissions");
                 });
