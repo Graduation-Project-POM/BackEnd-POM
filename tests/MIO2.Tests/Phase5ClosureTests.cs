@@ -421,6 +421,57 @@ public class DirectUploadFailClosedTests
     }
 
     [Fact]
+    public async Task Retention_report_distinguishes_pending_expired_staging_and_finalized_objects_and_changes_nothing()
+    {
+        var (factory, _, admin, adminUser) = await StartAsync();
+        try
+        {
+            var mediated = await Media.FileKeyAsync(admin, "/Gallery/upload");          // finalized, no staging object
+            var pending = Guid.NewGuid();
+            var expired = Guid.NewGuid();
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                foreach (var (id, age) in new[] { (pending, TimeSpan.FromMinutes(1)), (expired, TimeSpan.FromHours(2)) })
+                    db.Uploads.Add(new MediaUpload
+                    {
+                        Id = id, OwnerUserId = adminUser.UserId, UploadedByUserId = adminUser.UserId, Provider = MediaProvider.S3,
+                        StorageKey = $"private/media/gallery/2026/12/{id:N}.png", Purpose = MediaPurpose.Gallery,
+                        ContentType = "image/png", SizeBytes = 100, CreatedAt = factory.Clock.UtcNow - age,
+                    });
+                await db.SaveChangesAsync();
+            }
+            factory.S3.Objects[$"private/media/staging/{expired:N}.png"] = (TestImages.Png(), "image/png");   // uploaded, never completed
+            var objectsBefore = factory.S3.Objects.Keys.OrderBy(k => k).ToList();
+
+            var report = await admin.GetAsync("/api/Media/reports/orphans?checkStorage=true");
+            Assert.Equal(HttpStatusCode.OK, report.StatusCode);
+            var body = await report.ReadJsonAsync();
+            Assert.Equal(1, body.GetProperty("pendingDirectUploads").GetProperty("count").GetInt32());
+            Assert.Equal(pending, body.GetProperty("pendingDirectUploads").GetProperty("uploadIds")[0].GetGuid());
+            Assert.Equal(1, body.GetProperty("expiredUnverifiedUploads").GetProperty("count").GetInt32());
+            Assert.Equal(expired, body.GetProperty("expiredUnverifiedUploads").GetProperty("uploadIds")[0].GetGuid());
+            var objects = body.GetProperty("storageObjects");
+            Assert.Equal(1, objects.GetProperty("finalizedExpected").GetInt32());
+            Assert.Equal(2, objects.GetProperty("stagingExpected").GetInt32());
+            Assert.Equal(1, objects.GetProperty("staging").GetProperty("present").GetInt32());
+            Assert.Equal(1, objects.GetProperty("staging").GetProperty("absent").GetInt32());
+            Assert.Contains("not an inventory", objects.GetProperty("description").GetString());
+            var text = await report.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("private/media", text);                              // no storage keys or links
+            Assert.DoesNotContain(FakeS3Service.BaseUrl, text);
+
+            Assert.Equal(objectsBefore, factory.S3.Objects.Keys.OrderBy(k => k).ToList());   // report only, nothing deleted
+            Assert.NotNull(mediated);
+        }
+        finally
+        {
+            factory.Dispose();
+            factory.Database.Drop();
+        }
+    }
+
+    [Fact]
     public async Task Uploads_through_the_application_keep_working_with_the_S3_provider()
     {
         var (factory, _, admin, _) = await StartAsync();

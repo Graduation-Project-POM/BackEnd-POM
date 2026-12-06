@@ -8,7 +8,8 @@ namespace MIO.Infrastructure.Media;
 /// or served by them. They return identifiers and counts only: no file contents, no stored
 /// reference values (legacy values may be URLs or paths) and no delivery links.
 /// </summary>
-public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, TimeProvider time)
+public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, TimeProvider time, MediaOptions options,
+    MIO2.Core.Interfaces.IS3Service s3)
 {
     /// <summary>One stored image reference of a record.</summary>
     private sealed record Reference(string Table, string Column, int RecordId, string Value, bool Historical);
@@ -130,6 +131,32 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
         }
         else missing = new { checkedProvider = (string?)null, note = "Pass checkStorage=true to check the active provider." };
 
+        // AWS-D7 (reporting only). Direct uploads are recognisable from the metadata alone: an
+        // upload through the application is created verified (VerifiedAt == CreatedAt); a direct
+        // upload starts unverified and, if verified, later. Each direct upload had one staging
+        // object key (derived from its id); each verified upload has one finalized object key.
+        var now = time.GetUtcNow().UtcDateTime;
+        var direct = uploads.Where(u => u.Provider == MediaProvider.S3 && u.Purpose == MediaPurpose.Gallery &&
+                                        (u.VerifiedAt == null || u.VerifiedAt != u.CreatedAt)).ToList();
+        var pending = uploads.Where(u => u.VerifiedAt == null && u.CreatedAt + options.DirectUploadLifetime > now).Select(u => u.Id).ToList();
+        var expired = uploads.Where(u => u.VerifiedAt == null && u.CreatedAt + options.DirectUploadLifetime <= now).Select(u => u.Id).ToList();
+        object stagingCheck;
+        if (checkStorage && storage.Provider == MediaProvider.S3)
+        {
+            int present = 0, absent = 0, unchecked_ = 0;
+            foreach (var u in direct)
+            {
+                try
+                {
+                    if (await s3.GetObjectInfoAsync(MIO2.Infrastructure.Services.GalleryServices.StagingKeyFor(u, options)) != null) present++;
+                    else absent++;
+                }
+                catch (MIO2.Core.Interfaces.MediaStorageException) { unchecked_++; }
+            }
+            stagingCheck = new { checkedProvider = MediaProvider.S3, present, absent, notChecked = unchecked_ };
+        }
+        else stagingCheck = new { checkedProvider = (string?)null, note = "Staging objects exist only with the S3 provider; pass checkStorage=true there to check them." };
+
         return new
         {
             generatedAt = time.GetUtcNow().UtcDateTime,
@@ -138,6 +165,16 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
             unreferenced = new { description = "Confirmed uploads never attached to any record.", count = unreferenced.Count, uploadIds = unreferenced.Take(500) },
             previouslyReferencedDetached = new { description = "Uploads that were attached once and are no longer referenced.", count = detached.Count, uploadIds = detached.Take(500) },
             unconfirmedGalleryUploads = new { description = "Gallery upload links issued but never confirmed.", count = unconfirmed.Count, uploadIds = unconfirmed.Take(500) },
+            pendingDirectUploads = new { description = "Unverified uploads whose upload link has not expired yet.", count = pending.Count, uploadIds = pending.Take(500) },
+            expiredUnverifiedUploads = new { description = "Unverified uploads whose upload link has expired; never served or attached; kept (AWS-D7).", count = expired.Count, uploadIds = expired.Take(500) },
+            storageObjects = new
+            {
+                description = "Objects the application expects from its own metadata. This is not an inventory of the bucket.",
+                finalizedExpected = uploads.Count(u => u.VerifiedAt != null),
+                stagingExpected = direct.Count,
+                staging = stagingCheck,
+                limitations = "Objects written outside the application (legacy public prefixes, manual uploads, partial or failed writes, object versions) are not visible here. A complete inventory needs a bucket listing or S3 Inventory, which the application is deliberately not granted. Staging objects are retained indefinitely and count towards storage costs (AWS-D7).",
+            },
             unverifiedLegacyReferences = new { description = "Stored references that are not registered uploads (see the legacy report).", count = legacy.Count },
             missingStorageObjects = missing,
             requiredByHistoricalRecordsOnly = new { description = "Referenced only by contest submissions, deleted problems or deleted gallery items: keep.", count = historicalOnly.Count, uploadIds = historicalOnly.Take(500) },
