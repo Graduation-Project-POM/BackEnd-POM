@@ -72,6 +72,8 @@ public sealed partial class MediaService(
         if (!ImageInspector.ContentTypeMatches(info, declaredContentType))
             throw new AppException("UNSUPPORTED_MEDIA_TYPE", "The declared content type does not match the image content.", StatusCodes.Status400BadRequest);
 
+        // OD-79a: only the sanitized bytes are ever stored; type and size describe them.
+        content = Sanitize(content, info);
         var upload = NewUpload(userId, purpose, info.ContentType, info.Extension, content.LongLength, verified: true);
 
         // Stored-file quota: count and insert under one lock per user, so simultaneous
@@ -108,6 +110,31 @@ public sealed partial class MediaService(
         catch (ImageInspector.InvalidImageException ex)
         {
             throw new AppException(ex.Code, ex.Message, StatusCodes.Status400BadRequest);
+        }
+    }
+
+    /// <summary>
+    /// OD-79a: removes metadata structurally (<see cref="ImageSanitizer"/>), then inspects the
+    /// result again with the same limits. The result must be the same image (format, content
+    /// type, dimensions, frames) and within the size limit; anything else is refused with the
+    /// generic INVALID_IMAGE answer and nothing is stored — there is no fallback to the original.
+    /// </summary>
+    public byte[] Sanitize(byte[] content, ImageInfo info)
+    {
+        try
+        {
+            var clean = ImageSanitizer.Sanitize(content, info);
+            var again = ImageInspector.Inspect(clean, options);
+            if (again != info) throw new ImageInspector.InvalidImageException("INVALID_IMAGE", "changed");
+            if (clean.LongLength > options.MaxImageBytes)
+                throw new AppException("FILE_TOO_LARGE", "The image is too large.", StatusCodes.Status413PayloadTooLarge);
+            return clean;
+        }
+        catch (Exception ex) when (ex is ImageInspector.InvalidImageException or IndexOutOfRangeException
+                                       or ArgumentOutOfRangeException or ArgumentException or OverflowException)
+        {
+            logger.LogWarning("Image metadata could not be removed safely ({Format}); upload refused.", info.Format);
+            throw new AppException("INVALID_IMAGE", "The file is not a complete, valid image.", StatusCodes.Status400BadRequest);
         }
     }
 

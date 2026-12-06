@@ -192,7 +192,7 @@ public static class ImageInspector
         return table;
     }
 
-    private static uint Crc32(ReadOnlySpan<byte> bytes)
+    internal static uint Crc32(ReadOnlySpan<byte> bytes)
     {
         var c = 0xFFFFFFFFu;
         foreach (var b in bytes) c = CrcTable[(c ^ b) & 0xFF] ^ (c >> 8);

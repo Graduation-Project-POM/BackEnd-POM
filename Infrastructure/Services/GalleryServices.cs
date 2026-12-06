@@ -196,6 +196,7 @@ namespace MIO2.Infrastructure.Services
             var image = media.Inspect(bytes);
             if (image.ContentType != current.ContentType)
                 throw Invalid("UNSUPPORTED_MEDIA_TYPE", "The uploaded file is not the declared image type.");
+            bytes = media.Sanitize(bytes, image);                     // OD-79a: the final key holds sanitized bytes only
 
             try { await storage.SaveAsync(current.StorageKey, bytes, image.ContentType); }
             catch (MediaStorageException) { throw MediaService.StorageUnavailable(); }
