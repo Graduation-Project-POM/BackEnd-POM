@@ -31,6 +31,9 @@ public class PmoApiFactory : WebApplicationFactory<Program>
     /// <summary>Extra or overriding settings for a specific test host.</summary>
     protected virtual IDictionary<string, string?> Overrides => new Dictionary<string, string?>();
 
+    /// <summary>Extra test-only service replacements for a specialised host.</summary>
+    protected virtual void ConfigureExtraServices(IServiceCollection services) { }
+
     public IReadOnlyDictionary<string, string?> Settings
     {
         get
@@ -92,6 +95,8 @@ public class PmoApiFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<IS3Service>();
             services.AddSingleton<IS3Service>(S3);
+
+            ConfigureExtraServices(services);
         });
     }
 

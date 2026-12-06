@@ -854,13 +854,18 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
         }
 
         /// <summary>
-        /// BR-09 / D-06 with OD-15 unresolved — fail closed. A permanent deletion would erase,
-        /// through the database cascades on Students, the account's contest submissions with
-        /// their scores and feedback (ProblemStudents), its contest participation records
-        /// (ContestStudents) and, explicitly, its bank submissions. Until the owner sets the
-        /// "historical results" threshold, an account with any such record — under any of its
-        /// student profiles, whatever its current role — is not deleted; it can be deactivated.
-        /// The range locks keep a concurrent submission from slipping in before the commit.
+        /// OD-15 Option A (approved), BR-09 / D-06. An account is never permanently deleted while
+        /// any of its records is protected history, whatever the state of the contest or group
+        /// (running, ended, cancelled, archived) and whatever the account's current role (also
+        /// under a student profile left from an earlier role):
+        /// contest submissions and solutions with their grades and feedback (ProblemStudents),
+        /// contest participation including legacy rows (ContestStudents), problem-bank
+        /// submissions including drafts (ProblemBankSubmissions), comments and replies written by
+        /// the account (ProblemComments) and group memberships (GroupStudents).
+        /// The check runs inside the deletion transaction, under the account lock and the
+        /// per-account write lock that every creator of such records also takes; the range locks
+        /// additionally keep any other writer from inserting a row before the commit. A refused
+        /// deletion has changed nothing. Uploads and gallery records never block (OD-75d, OD-77).
         /// </summary>
         private async Task EnsureNoProtectedHistoryAsync(int userId)
         {
@@ -872,10 +877,14 @@ SELECT CASE WHEN
             WHERE cs.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
  OR EXISTS (SELECT 1 FROM ProblemBankSubmissions b WITH (UPDLOCK, HOLDLOCK)
             WHERE b.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
+ OR EXISTS (SELECT 1 FROM GroupStudents gs WITH (UPDLOCK, HOLDLOCK)
+            WHERE gs.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
+ OR EXISTS (SELECT 1 FROM ProblemComments pc WITH (UPDLOCK, HOLDLOCK)
+            WHERE pc.UserId = {userId})
 THEN 1 ELSE 0 END AS [Value]").SingleAsync();
             if (hasHistory == 1)
                 throw new AppException("ACCOUNT_HAS_HISTORY",
-                    "This account has contest or problem-bank history and cannot be permanently deleted. Deactivate it instead.",
+                    "This account has contest, problem-bank, discussion or group history and cannot be permanently deleted. It can be deactivated instead.",
                     StatusCodes.Status409Conflict);
         }
 
@@ -912,17 +921,12 @@ THEN 1 ELSE 0 END AS [Value]").SingleAsync();
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.TrainerId, (int?)null));
             await _dbContext.Trainers.Where(t => t.UserId == id).ExecuteDeleteAsync();
 
-            // Student: contest/group/problem rows cascade in the database;
-            // bank submissions don't.
-            var studentIds = _dbContext.Students.Where(st => st.UserId == id).Select(st => st.Id);
-            await _dbContext.ProblemBankSubmissions.Where(b => studentIds.Contains(b.StudentId)).ExecuteDeleteAsync();
+            // Student profile(s): only empty ones reach this point (no submissions, participation,
+            // bank submissions or memberships — checked above under lock), so nothing cascades.
+            // Nothing protected is deleted explicitly any more: bank submissions and comments
+            // keep NO ACTION foreign keys, so a row the check had missed would abort the whole
+            // transaction instead of being erased.
             await _dbContext.Students.Where(st => st.UserId == id).ExecuteDeleteAsync();
-
-            // Same rule as deleting a discussion comment: replies go with their
-            // top-level comment (replies are only ever one level deep).
-            var commentIds = _dbContext.ProblemComments.Where(c => c.UserId == id).Select(c => (int?)c.Id);
-            await _dbContext.ProblemComments.Where(c => commentIds.Contains(c.ParentCommentId)).ExecuteDeleteAsync();
-            await _dbContext.ProblemComments.Where(c => c.UserId == id).ExecuteDeleteAsync();
 
             // OD-77: gallery records survive their administrator's account. Only the live
             // relationship is cleared; AddedByUserId, publication state and audit stay.

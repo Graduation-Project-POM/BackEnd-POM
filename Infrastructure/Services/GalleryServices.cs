@@ -26,6 +26,9 @@ namespace MIO2.Infrastructure.Services
     ///   checks those bytes and the server itself writes exactly those bytes to the final key,
     ///   which no upload link ever targets — a reused upload link cannot replace verified content.
     /// * New gallery videos are not accepted: no video upload policy is approved.
+    /// * AWS-D6: direct uploads are unavailable — no link is issued and no pending direct upload
+    ///   is completed — until the storage service enforces the size limit before storing
+    ///   (<see cref="IDirectUploadPolicy"/>). Uploads through the application are unaffected.
     /// </summary>
     public class GalleryServices(
         AppDbContext db,
@@ -33,7 +36,8 @@ namespace MIO2.Infrastructure.Services
         MediaService media,
         IMediaStorage storage,
         IS3Service s3,
-        TimeProvider time) : IGalleryService
+        TimeProvider time,
+        IDirectUploadPolicy directUploads) : IGalleryService
     {
         private static readonly string[] ImageTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
@@ -42,6 +46,11 @@ namespace MIO2.Infrastructure.Services
 
         private static AppException Invalid(string code, string message) =>
             new(code, message, StatusCodes.Status400BadRequest);
+
+        private static AppException DirectUploadDisabled() =>
+            new("GALLERY_DIRECT_UPLOAD_DISABLED",
+                "Direct uploads are not available. Upload images through POST /Gallery/upload.",
+                StatusCodes.Status409Conflict);
 
         private static AppException VideoDisabled() =>
             new("GALLERY_VIDEO_UPLOAD_DISABLED",
@@ -54,6 +63,7 @@ namespace MIO2.Infrastructure.Services
 
         public async Task<object> CreateUploadLinkAsync(CreateUploadUrlDto dto)
         {
+            if (!directUploads.PreStorageSizeLimitEnforced) throw DirectUploadDisabled();   // AWS-D6, fail closed
             if (storage.Provider != MediaProvider.S3)
                 throw new AppException("GALLERY_DIRECT_UPLOAD_UNAVAILABLE",
                     "Direct uploads need the S3 provider. Use POST /Gallery/upload for images.",
@@ -114,6 +124,9 @@ namespace MIO2.Infrastructure.Services
 
             if (upload.VerifiedAt == null)
             {
+                // A pending direct upload (link issued earlier) is never completed while direct
+                // uploads are unavailable: its staging object is not even read (AWS-D6).
+                if (!directUploads.PreStorageSizeLimitEnforced) throw DirectUploadDisabled();
                 await VerifyDirectUploadAsync(upload);
                 upload = await db.Uploads.AsNoTracking().SingleAsync(u => u.Id == id);   // verified size
             }

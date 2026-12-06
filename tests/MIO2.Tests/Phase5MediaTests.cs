@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using MIO.API.Extensions;
 using MIO.Core.Entities;
@@ -892,6 +893,13 @@ public class S3ProviderTests
             ["AWS:BucketName"] = "test-bucket",
             ["AWS:Region"] = "eu-north-1",
         };
+
+        // Exercises the protections a future, size-enforcing direct upload would rely on (AWS-D6).
+        protected override void ConfigureExtraServices(IServiceCollection services)
+        {
+            services.RemoveAll<MIO.Infrastructure.Media.IDirectUploadPolicy>();
+            services.AddSingleton<MIO.Infrastructure.Media.IDirectUploadPolicy, EnforcedDirectUploadPolicyForTests>();
+        }
     }
 
     [Fact]

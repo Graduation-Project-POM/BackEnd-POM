@@ -9,7 +9,8 @@ using MIO2.Core.Interfaces;
 
 namespace MIO.Infrastructure.Services;
 
-public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time, ContestAccessService contestAccess) : IGroupService
+public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time, ContestAccessService contestAccess,
+    MIO.Infrastructure.Media.MediaService media) : IGroupService
 {
     // OD-48: students never receive their trainer's e-mail address.
     private bool ShowTrainerEmail => currentUser.Role != "Student";
@@ -297,6 +298,17 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Except(existingStudentIds)
             .ToList();
 
+        // OD-15: a membership is protected history, so adding one is serialized with the
+        // deletion of each student's account (the same per-account write lock, ascending order).
+        // Students are read again under the locks: an account deleted meanwhile is reported as
+        // missing instead of failing the insert.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var affectedUserIds = await db.Students
+            .Where(s => newStudentIds.Contains(s.Id))
+            .Select(s => s.UserId)
+            .ToListAsync();
+        await media.LockAccountWritesAsync(affectedUserIds);
+
         // Only profiles of accounts that are students now. A profile left over from an
         // earlier role (the account is a trainer or admin today) is not a student.
         var students = await db.Students
@@ -324,6 +336,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         db.GroupStudents.AddRange(groupStudents);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         return new AddStudentsToGroupResponseDto(
             Message: $"{students.Count} students added successfully",

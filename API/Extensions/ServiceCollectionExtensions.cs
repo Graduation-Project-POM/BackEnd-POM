@@ -75,6 +75,8 @@ public static class ServiceCollectionExtensions
                 ? new MIO.Infrastructure.Media.S3MediaStorage(sp.GetRequiredService<IS3Service>(), sp.GetRequiredService<MIO.Infrastructure.Media.MediaOptions>())
                 : ActivatorUtilities.CreateInstance<MIO.Infrastructure.Media.LocalMediaStorage>(sp));
         services.AddScoped<MIO.Infrastructure.Media.MediaService>();
+        // AWS-D6: fail closed; deliberately not configurable (see the policy's documentation).
+        services.AddSingleton<MIO.Infrastructure.Media.IDirectUploadPolicy, MIO.Infrastructure.Media.PresignedPutDirectUploadPolicy>();
         services.AddScoped<MIO.Infrastructure.Media.MediaReportService>();
         services.AddScoped<MIO.API.Media.MediaLinkResultFilter>();
         // BUG-01: the gallery service was never registered, so every gallery request failed.

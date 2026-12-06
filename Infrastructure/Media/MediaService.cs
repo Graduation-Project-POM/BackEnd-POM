@@ -172,6 +172,18 @@ IF @result < 0 THROW 51000, 'Could not acquire the upload lock.', 1;");
     }
 
     /// <summary>
+    /// OD-15: a write that creates protected records for other accounts (e.g. adding students
+    /// to a group) takes the same per-account write lock as account deletion, for every
+    /// affected account, in ascending order (so two such writes cannot deadlock; a deletion
+    /// only ever holds one of these locks). Requires the caller's transaction.
+    /// </summary>
+    public async Task LockAccountWritesAsync(IEnumerable<int> userIds)
+    {
+        foreach (var userId in userIds.Distinct().Order())
+            await LockUserUploadsAsync(userId);
+    }
+
+    /// <summary>
     /// Called under <see cref="LockUserUploadsAsync"/>, which account deletion also takes: an
     /// account deleted or deactivated while its request was in flight cannot gain an upload.
     /// </summary>

@@ -143,3 +143,13 @@ public sealed class FakeS3Service : IS3Service
         return Task.FromResult(bytes);
     }
 }
+
+/// <summary>
+/// Test-only stand-in for a future direct-upload mechanism whose size limit is enforced before
+/// storage (AWS-D6). Used only by the fake-S3 hosts that exercise the staging, verification and
+/// replacement protections; the application itself never registers it.
+/// </summary>
+public sealed class EnforcedDirectUploadPolicyForTests : MIO.Infrastructure.Media.IDirectUploadPolicy
+{
+    public bool PreStorageSizeLimitEnforced => true;
+}
