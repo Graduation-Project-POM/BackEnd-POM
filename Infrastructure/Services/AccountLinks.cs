@@ -21,6 +21,13 @@ public sealed class AccountLinkSettings(IConfiguration configuration, IHostEnvir
     public int RequestsPerHour => Positive("AccountLinks:RequestsPerHour", 3);
 
     /// <summary>
+    /// OD-65: after a registration attempt with details of an existing account, that
+    /// account's owner is told at most once in this many hours (rolling). Separate from
+    /// the limit for links a person requests themself.
+    /// </summary>
+    public TimeSpan RegistrationNoticeInterval => TimeSpan.FromHours(Positive("AccountLinks:RegistrationNoticeHours", 24));
+
+    /// <summary>
     /// Where links point. Always taken from configuration — never from a request header,
     /// which an attacker could set to send a victim a link to a site of their own.
     /// </summary>
@@ -41,6 +48,9 @@ public sealed class AccountLinkSettings(IConfiguration configuration, IHostEnvir
         UserTokenPurpose.EmailVerification => VerificationLifetime,
         UserTokenPurpose.AccountActivation => ActivationLifetime,
         UserTokenPurpose.PasswordReset => RecoveryLifetime,
+        // Confirming a new address is e-mail verification, so the approved verification
+        // lifetime applies; there is no separate setting.
+        UserTokenPurpose.EmailChange => VerificationLifetime,
         _ => throw new ArgumentOutOfRangeException(nameof(purpose))
     };
 
@@ -56,7 +66,7 @@ public sealed class AccountLinkSettings(IConfiguration configuration, IHostEnvir
     /// <summary>Problems with these settings, named by key (never by value). Used at start-up.</summary>
     public static IEnumerable<string> Problems(IConfiguration configuration, IHostEnvironment environment)
     {
-        foreach (var key in new[] { "AccountLinks:VerificationHours", "AccountLinks:ActivationHours", "AccountLinks:RecoveryMinutes", "AccountLinks:RequestsPerHour" })
+        foreach (var key in new[] { "AccountLinks:VerificationHours", "AccountLinks:ActivationHours", "AccountLinks:RecoveryMinutes", "AccountLinks:RequestsPerHour", "AccountLinks:RegistrationNoticeHours" })
         {
             var raw = configuration[key];
             if (!string.IsNullOrWhiteSpace(raw) && !(int.TryParse(raw, out var value) && value > 0))
@@ -97,12 +107,20 @@ public sealed class AccountTokenService(AppDbContext db, TimeProvider time, Acco
     /// never leaves several valid links. Verification and activation both prove the e-mail
     /// address, so a new one of either kind cancels both kinds.
     /// </summary>
-    public async Task<string> IssueAsync(User user, string purpose)
+    /// <param name="forEmail">
+    /// The address the link is sent to and therefore proves. Defaults to the account's
+    /// current address; for an e-mail change it is the requested new address.
+    /// </param>
+    public async Task<string> IssueAsync(User user, string purpose, string? forEmail = null)
     {
         var now = Now;
-        var replaced = purpose == UserTokenPurpose.PasswordReset
-            ? new[] { UserTokenPurpose.PasswordReset }
-            : new[] { UserTokenPurpose.EmailVerification, UserTokenPurpose.AccountActivation };
+        var replaced = purpose switch
+        {
+            UserTokenPurpose.PasswordReset => new[] { UserTokenPurpose.PasswordReset },
+            // A newer change request replaces every older one of the account.
+            UserTokenPurpose.EmailChange => new[] { UserTokenPurpose.EmailChange },
+            _ => new[] { UserTokenPurpose.EmailVerification, UserTokenPurpose.AccountActivation },
+        };
 
         await db.UserTokens
             .Where(t => t.UserId == user.Id && replaced.Contains(t.Purpose) && t.UsedAt == null && t.RevokedAt == null)
@@ -118,7 +136,7 @@ public sealed class AccountTokenService(AppDbContext db, TimeProvider time, Acco
             UserId = user.Id,
             Purpose = purpose,
             TokenHash = Hash(token),
-            Email = user.Email,
+            Email = forEmail ?? user.Email,
             CreatedAt = now,
             ExpiresAt = now + settings.LifetimeOf(purpose),
         });
@@ -146,6 +164,35 @@ public sealed class AccountTokenService(AppDbContext db, TimeProvider time, Acco
             .ExecuteUpdateAsync(u => u.SetProperty(t => t.UsedAt, (DateTime?)now));
 
         return consumed == 1 ? row : null;
+    }
+
+    /// <summary>
+    /// Whose token this is, without using it up. Used to take that account's lock before
+    /// the token is consumed. Null for an unknown token or another purpose.
+    /// </summary>
+    public async Task<int?> OwnerOfAsync(string? token, string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 200) return null;
+        var hash = Hash(token);
+        return await db.UserTokens.AsNoTracking()
+            .Where(t => t.TokenHash == hash && t.Purpose == purpose)
+            .Select(t => (int?)t.UserId)
+            .FirstOrDefaultAsync();
+    }
+
+    /// <summary>
+    /// One lock per account for everything that changes the account together with its link
+    /// tokens (using a link; an administrator's edit; deleting the account). They all take
+    /// it first, inside their transaction, so they run one after the other instead of
+    /// locking the same rows in opposite order and deadlocking.
+    /// </summary>
+    public static Task LockAccountAsync(AppDbContext db, int userId)
+    {
+        var resource = $"pmo:account:{userId}";
+        return db.Database.ExecuteSqlInterpolatedAsync($@"
+DECLARE @result int;
+EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+IF @result < 0 THROW 51000, 'Could not acquire the account lock.', 1;");
     }
 
     public Task RevokeAllAsync(int userId, params string[] purposes)
@@ -187,6 +234,7 @@ public static class AccountEmails
     public const string VerifyPath = "/verify-email";
     public const string ActivatePath = "/activate-account";
     public const string ResetPath = "/reset-password";
+    public const string ConfirmEmailChangePath = "/confirm-email-change";
 
     public static string Link(string frontendBaseUrl, string path, string token) =>
         $"{frontendBaseUrl}{path}?token={Uri.EscapeDataString(token)}";
@@ -210,6 +258,24 @@ public static class AccountEmails
             "We received a request to reset the password of your account.",
             link, "Choose a new password", validFor,
             "If you did not ask for this, you can ignore this message; your password stays as it is."));
+
+    public static (string Subject, string Body) EmailChangeConfirmation(string firstName, string link, TimeSpan validFor) => (
+        "Confirm your new e-mail address — Palestinian Mathematics Olympiad",
+        Wrap(firstName,
+            "You asked to use this e-mail address for your account. Please confirm that it belongs to you.",
+            link, "Confirm new e-mail address", validFor,
+            "Your current address stays in use until you confirm. After confirming you will be signed out on all devices and sign in again."));
+
+    /// <summary>Sent to the address the account has now, so its owner hears about a change they did not ask for.</summary>
+    public static (string Subject, string Body) EmailChangeRequested(string firstName, string newEmail) => (
+        "A change of your e-mail address was requested — Palestinian Mathematics Olympiad",
+        $"""
+            <p>Dear <strong>{WebUtility.HtmlEncode(firstName)}</strong>,</p>
+            <p>A request was made to change the e-mail address of your account to <strong>{WebUtility.HtmlEncode(newEmail)}</strong>.</p>
+            <p>Nothing has changed yet. The change happens only if the link sent to that new address is opened.</p>
+            <p>If this was not you, change your password now and contact an administrator.</p>
+            <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
+            """);
 
     public static (string Subject, string Body) RegistrationAttempt(string firstName, string frontendBaseUrl) => (
         "Registration attempt with your details — Palestinian Mathematics Olympiad",
@@ -272,12 +338,14 @@ public sealed class AccountLinkService(
     /// OD-59. Somebody tried to register with an e-mail address or phone number that
     /// already belongs to this account. The owner is told at their own registered
     /// address — never at an address supplied in the request — and the message contains
-    /// nothing from the request. At most a few notices per hour per account, however often
-    /// it is attempted, so this cannot be used to flood someone's mailbox.
+    /// nothing from the request. At most one notice per account per interval (OD-65),
+    /// however often it is attempted, so this cannot be used to flood someone's mailbox.
     /// </summary>
     public async Task NotifyOwnerOfRegistrationAttemptAsync(int ownerUserId)
     {
-        if (!throttle.TryAllowNotice("registration-attempt", "user-id:" + ownerUserId, settings.RequestsPerHour))
+        // One notice per account per interval (24 hours by default), whether the attempt
+        // used the address or the phone number, and however many arrive at once.
+        if (!throttle.TryAllowNotice("registration-attempt", "user-id:" + ownerUserId, settings.RegistrationNoticeInterval))
             return;
 
         var owner = await db.Users.AsNoTracking()
@@ -353,6 +421,96 @@ public sealed class AccountLinkService(
         mailer.Queue(user.Email, subject, body, "recovery");
     }
 
+    // ── Changing the e-mail address (OD-57) ──────────────────────────────────
+
+    public const string EmailChangeRequested = "If this address can be used, we have sent a confirmation link to it. Your current address stays in use until you confirm.";
+
+    /// <summary>
+    /// Starts a change of the account's address. Nothing about the account changes here:
+    /// the current address, its verification state and all sessions stay as they are. A
+    /// link goes to the new address and a notice to the current one. The caller has already
+    /// established who is asking (the owner with their password, or an administrator).
+    ///
+    /// The outcome is not reported back in detail: an address that is malformed is an
+    /// error, but an address that already belongs to another account is answered like a
+    /// usable one, so this cannot be used to find out which addresses are registered.
+    /// </summary>
+    public async Task RequestEmailChangeAsync(int userId, string? newEmail)
+    {
+        var address = (newEmail ?? string.Empty).Trim();
+        if (address.Length is 0 or > 256 || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(address) || address.Contains(' '))
+            throw new AppException("INVALID_EMAIL", "Please enter a valid e-mail address.", StatusCodes.Status400BadRequest);
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+                   ?? throw new AppException("USER_NOT_FOUND", $"User with ID {userId} not found", StatusCodes.Status404NotFound);
+
+        if (string.Equals(user.Email, address, StringComparison.OrdinalIgnoreCase))
+            throw new AppException("EMAIL_UNCHANGED", "This is already the e-mail address of the account.", StatusCodes.Status400BadRequest);
+
+        // The request-and-confirm workflow is for accounts whose current address is in use
+        // (verified or exempt). One that never proved its address is corrected by an administrator.
+        if (user.EmailVerifiedAt == null && !user.EmailVerificationExempt)
+            throw new AppException("EMAIL_CHANGE_UNAVAILABLE", "This account has not confirmed its e-mail address yet.", StatusCodes.Status409Conflict);
+
+        throttle.EnsureLinkRequestAllowed("email-change", "user-id:" + userId, settings.RequestsPerHour);
+
+        // Deactivated accounts and addresses that are already taken: same answer, nothing sent.
+        if (!user.IsActive || await db.Users.AnyAsync(u => u.Email == address && u.Id != userId))
+            return;
+
+        var token = await tokens.IssueAsync(user, UserTokenPurpose.EmailChange, forEmail: address);
+        var (subject, body) = AccountEmails.EmailChangeConfirmation(
+            user.FirstName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.ConfirmEmailChangePath, token), settings.VerificationLifetime);
+        mailer.Queue(address, subject, body, "email-change");
+
+        var (noticeSubject, noticeBody) = AccountEmails.EmailChangeRequested(user.FirstName, address);
+        mailer.Queue(user.Email, noticeSubject, noticeBody, "email-change-notice");
+    }
+
+    /// <summary>
+    /// Completes a change: in one transaction the token is used up, the address is checked
+    /// again for uniqueness, replaced and marked as verified, every other pending link of
+    /// the account is cancelled, and every session of the account is ended. Nobody is
+    /// signed in by this. If anything fails, nothing changes — including the sessions.
+    /// </summary>
+    public async Task ConfirmEmailChangeAsync(string? token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await LockOwnerAsync(token, UserTokenPurpose.EmailChange);
+
+        var used = await tokens.ConsumeAsync(token, UserTokenPurpose.EmailChange) ?? throw InvalidLink();
+        var now = Now;
+
+        int changed;
+        try
+        {
+            changed = await db.Users
+                .Where(u => u.Id == used.UserId && u.IsActive &&
+                            !db.Users.Any(other => other.Email == used.Email && other.Id != used.UserId))
+                .ExecuteUpdateAsync(u => u
+                    .SetProperty(x => x.Email, used.Email)
+                    .SetProperty(x => x.EmailVerifiedAt, (DateTime?)now)
+                    .SetProperty(x => x.LastUpdatedAt, now));
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            changed = 0;   // another account took the address at this very moment (unique index)
+        }
+
+        // Deactivated since the request, or the address is no longer free: the link is dead
+        // and the transaction is rolled back, so the account is exactly as before.
+        if (changed == 0)
+            throw InvalidLink();
+
+        await db.UserTokens
+            .Where(t => t.UserId == used.UserId && t.UsedAt == null && t.RevokedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)now));
+
+        await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.EmailChanged, now);
+
+        await transaction.CommitAsync();
+    }
+
     // ── Using links ──────────────────────────────────────────────────────────
 
     /// <summary>
@@ -362,6 +520,7 @@ public sealed class AccountLinkService(
     public async Task VerifyEmailAsync(string? token)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
+        await LockOwnerAsync(token, UserTokenPurpose.EmailVerification);
 
         var used = await tokens.ConsumeAsync(token, UserTokenPurpose.EmailVerification) ?? throw InvalidLink();
         await MarkVerifiedAsync(used);
@@ -376,6 +535,7 @@ public sealed class AccountLinkService(
         var (hash, salt) = await HashAsync(newPassword!);
 
         await using var transaction = await db.Database.BeginTransactionAsync();
+        await LockOwnerAsync(token, UserTokenPurpose.AccountActivation);
 
         var used = await tokens.ConsumeAsync(token, UserTokenPurpose.AccountActivation) ?? throw InvalidLink();
         await MarkVerifiedAsync(used);
@@ -401,6 +561,7 @@ public sealed class AccountLinkService(
         var (hash, salt) = await HashAsync(newPassword!);
 
         await using var transaction = await db.Database.BeginTransactionAsync();
+        await LockOwnerAsync(token, UserTokenPurpose.PasswordReset);
 
         var used = await tokens.ConsumeAsync(token, UserTokenPurpose.PasswordReset) ?? throw InvalidLink();
 
@@ -416,6 +577,12 @@ public sealed class AccountLinkService(
         await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
 
         await transaction.CommitAsync();
+    }
+
+    private async Task LockOwnerAsync(string? token, string purpose)
+    {
+        var ownerId = await tokens.OwnerOfAsync(token, purpose) ?? throw InvalidLink();
+        await AccountTokenService.LockAccountAsync(db, ownerId);
     }
 
     private async Task MarkVerifiedAsync(UserToken used)

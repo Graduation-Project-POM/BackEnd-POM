@@ -19,10 +19,15 @@ namespace MIO.Infrastructure.Services
         private readonly TimeProvider _time;
 
         private readonly AccountLinkService _links;
+        private readonly ILogger<UserServices> _logger;
+
+        public const string SignInFailedMessage =
+            "Unable to sign in. Please check your credentials and ensure that your account activation is complete.";
 
         public UserServices(AppDbContext dbContext, ICurrentUserService currentUser, TimeProvider timeProvider,
-                            AccountLinkService links)
+                            AccountLinkService links, ILogger<UserServices> logger)
         {
+            _logger = logger;
             _links = links;
             _dbContext = dbContext;
             _currentUser = currentUser;
@@ -153,11 +158,13 @@ namespace MIO.Infrastructure.Services
         // so they appear in GET /Student and GET /Trainer (and can join groups).
         // accepted: admin-created accounts are accepted immediately; public
         // self-registrations start pending so an admin approves them.
-        private async Task EnsureRoleProfile(User user, bool accepted = true)
+        private async Task EnsureRoleProfile(User user, bool accepted = true, bool acceptExisting = false)
         {
-            // A profile left from an earlier time in this role is used again (it is never
-            // deleted). The administrator's action decides its state, as for a new profile.
-            if (accepted)
+            // Only when the ROLE was just changed to this one: a profile left from an earlier
+            // time in the role is used again (it is never deleted), and the administrator's
+            // role change decides its state, as for a new profile. An ordinary edit must
+            // never touch the approval state of an existing profile.
+            if (accepted && acceptExisting)
             {
                 if (user.RoleID == Role.Student)
                     await _dbContext.Students.Where(s => s.UserId == user.Id && !s.IsAccepted)
@@ -301,8 +308,14 @@ namespace MIO.Infrastructure.Services
             var (hash, salt) = user != null ? (user.PasswordHash, user.PasswordSalt) : DecoyPassword.Value;
             var passwordMatches = await PasswordHashGate.RunAsync(() => Security.VerifyPasswordHash(request.Password, hash, salt));
 
-            if (user == null || !passwordMatches)
-                throw new AppException("INVALID_CREDENTIALS", "Invalid username or password", StatusCodes.Status401Unauthorized);
+            // OD-63: an account that has never confirmed its e-mail address answers exactly
+            // like a wrong name or password — same status, code and text, and it is counted
+            // as a failed attempt by the caller like any other. Otherwise anyone could
+            // register with someone's address and then sign in with the name and password
+            // they chose, to see whether an account was created.
+            var neverVerified = user != null && user.EmailVerifiedAt == null && !user.EmailVerificationExempt;
+            if (user == null || !passwordMatches || neverVerified)
+                throw new AppException("INVALID_CREDENTIALS", SignInFailedMessage, StatusCodes.Status401Unauthorized);
 
             // Only after the password is proven: deactivated, pending and incomplete accounts
             // are refused (one rule, see AccountAccess). A student or trainer without the
@@ -519,6 +532,8 @@ namespace MIO.Infrastructure.Services
             // One transaction: the profile fields, the role, the new role's profile and the
             // revocation of the old sign-in either all apply or none does.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+            // Same lock as "using an e-mailed link", so the two never deadlock on the account.
+            await AccountTokenService.LockAccountAsync(_dbContext, id);
 
             var existingUser = await ApplyProfileUpdate(id, userDTO);
 
@@ -563,7 +578,7 @@ namespace MIO.Infrastructure.Services
                     _time.GetUtcNow().UtcDateTime);
 
 
-            await EnsureRoleProfile(existingUser);
+            await EnsureRoleProfile(existingUser, acceptExisting: roleChanged);
             await AfterProfileSavedAsync(existingUser);
 
             await transaction.CommitAsync();
@@ -679,20 +694,46 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             _emailChanged = !string.Equals(existingUser.Email, newEmail, StringComparison.OrdinalIgnoreCase);
             if (_emailChanged)
             {
-                // OD-57: the address of an account in use (verified or exempt) is not replaced
-                // directly. It will change only through "request → confirm at the new address",
-                // which needs a dedicated token purpose (migration M-10, awaiting approval).
-                // Until then such a change is refused and the current address stays active.
+                // OD-57: the address of an account in use (verified or exempt) is never
+                // replaced by a profile edit. It changes only through "request → confirm at the
+                // new address" (POST /User/me/email-change, POST /User/{id}/email-change).
                 //
-                // An account that has never proven its address (awaiting verification or
-                // activation) has nothing to protect: an administrator may correct a mistyped
-                // address, and the link is sent again to the corrected one.
+                // OD-64: an account that has never proven its address (awaiting verification
+                // or activation) has nothing to protect: an administrator may correct a
+                // mistyped address. The corrected address is not verified by this, and the
+                // link is sent again to it.
                 var neverProven = existingUser.EmailVerifiedAt == null && !existingUser.EmailVerificationExempt;
                 if (!(neverProven && _currentUser.Role == "Admin"))
                     throw new AppException(
                         "EMAIL_CHANGE_UNAVAILABLE",
-                        "The e-mail address of this account cannot be changed here.",
+                        "The e-mail address cannot be changed here. Use the e-mail change request instead.",
                         StatusCodes.Status409Conflict);
+
+                // The correction is applied only if the account is STILL unproven at this
+                // moment. If its owner confirms the old address at the same time, one of the
+                // two wins cleanly: either this statement changes nothing and the correction
+                // is refused, or the old link no longer matches the address.
+                int corrected;
+                try
+                {
+                    corrected = await _dbContext.Users
+                        .Where(u => u.Id == id && u.EmailVerifiedAt == null && !u.EmailVerificationExempt)
+                        .ExecuteUpdateAsync(u => u.SetProperty(x => x.Email, newEmail));
+                }
+                catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 2601 or 2627)
+                {
+                    throw new AppException("EMAIL_EXISTS", $"Email '{newEmail}' is already in use", StatusCodes.Status409Conflict);
+                }
+                if (corrected == 0)
+                    throw new AppException(
+                        "EMAIL_CHANGE_UNAVAILABLE",
+                        "The e-mail address cannot be changed here. Use the e-mail change request instead.",
+                        StatusCodes.Status409Conflict);
+
+                // Recorded with ids only: no address and no token.
+                _logger.LogInformation(
+                    "Administrator {AdminId} corrected the unconfirmed e-mail address of account {UserId}.",
+                    _currentUser.UserId, id);
             }
 
             existingUser.FirstName = userDTO.FirstName;
@@ -709,6 +750,23 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             existingUser.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
 
             return existingUser;
+        }
+
+        /// <summary>
+        /// OD-57, step 1 for the owner: asks for a change of their own address. The current
+        /// password has to be given again. Nothing changes until the new address is confirmed.
+        /// </summary>
+        public async Task RequestOwnEmailChangeAsync(string? newEmail, string? currentPassword)
+        {
+            var user = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId)
+                       ?? throw new AppException("USER_NOT_FOUND", "User not found", StatusCodes.Status404NotFound);
+
+            var matches = await PasswordHashGate.RunAsync(() =>
+                Security.VerifyPasswordHash(currentPassword ?? string.Empty, user.PasswordHash, user.PasswordSalt));
+            if (!matches)
+                throw new AppException("INVALID_CREDENTIALS", "The current password is not correct", StatusCodes.Status400BadRequest);
+
+            await _links.RequestEmailChangeAsync(user.Id, newEmail);
         }
 
         private bool _emailChanged;
@@ -731,6 +789,10 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             await _dbContext.UserTokens
                 .Where(t => t.UserId == user.Id && t.UsedAt == null && t.RevokedAt == null)
                 .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)_time.GetUtcNow().UtcDateTime));
+
+            // A deactivated account is corrected too, but gets no new link while deactivated.
+            if (!user.IsActive)
+                return;
 
             if (awaitedActivation)
                 await _links.SendActivationAsync(user);
@@ -762,6 +824,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             // Users, Trainers, Students, comments and gallery rows use NO ACTION
             // foreign keys, so dependents must be cleared first, all-or-nothing.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+            await AccountTokenService.LockAccountAsync(_dbContext, id);
 
             if (existingUser.RoleID == Role.Admin)
                 await EnsureAnotherEffectiveAdminRemainsAsync(id);

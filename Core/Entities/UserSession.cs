@@ -48,5 +48,6 @@ public static class SessionRevocationReason
     public const string ReuseDetected = "ReuseDetected";
     public const string PasswordChanged = "PasswordChanged";
     public const string RoleChanged = "RoleChanged";
+    public const string EmailChanged = "EmailChanged";
     public const string Deactivated = "Deactivated";
 }

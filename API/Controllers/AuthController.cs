@@ -59,7 +59,7 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         }
 
         if (user ==null)
-            return Unauthorized("Invalid username or password");
+            throw new AppException("INVALID_CREDENTIALS", MIO.Infrastructure.Services.UserServices.SignInFailedMessage, StatusCodes.Status401Unauthorized);
 
         throttle.RecordSuccessfulPassword(account);
 
@@ -110,6 +110,17 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
     {
         await links.ActivateAsync(request?.Token, request?.NewPassword);
         return Ok(new { message = "Your account is activated. You can sign in now." });
+    }
+
+    // OD-57, step 2: the owner of the new address opens the link. The address is replaced,
+    // every session of the account ends, and the user signs in again.
+    [HttpPost("confirm-email-change")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> ConfirmEmailChange([FromBody] LinkTokenRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        await links.ConfirmEmailChangeAsync(request?.Token);
+        return Ok(new { message = "Your e-mail address has been changed. Please sign in again." });
     }
 
     [HttpPost("forgot-password")]

@@ -230,7 +230,6 @@ public class GroupArchiveTests(ApiFixture api)
         const string archive = "20261205170559_AddGroupArchive";
         var applied = await api.WithDbAsync(async db => (await db.Database.GetAppliedMigrationsAsync()).ToList());
         Assert.Equal(applied.IndexOf(previous) + 1, applied.IndexOf(archive));
-        Assert.Equal(archive, applied[^1]);
 
         var database = new TestDatabase();
         try

@@ -10,7 +10,7 @@ public class UserTokenConfiguration : IEntityTypeConfiguration<UserToken>
     {
         builder.ToTable("UserTokens", t => t.HasCheckConstraint(
             "CK_UserTokens_Purpose",
-            "[Purpose] IN ('EmailVerification', 'AccountActivation', 'PasswordReset')"));
+            "[Purpose] IN ('EmailVerification', 'AccountActivation', 'PasswordReset', 'EmailChange')"));
         builder.HasKey(t => t.Id);
 
         // No cascade: deleting an account removes its tokens explicitly, in the same

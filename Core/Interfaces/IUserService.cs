@@ -31,6 +31,7 @@ namespace MIO.Core.Interfaces
         Task<UserResponseDTO?> GetCurrentUserService();
         Task<User?> UpdateCurrentUserService(UpdateUserDTO userDTO);
         Task ChangeOwnPasswordAsync(string currentPassword, string newPassword, Guid? keepSessionId);
+        Task RequestOwnEmailChangeAsync(string? newEmail, string? currentPassword);
 
     }
 }

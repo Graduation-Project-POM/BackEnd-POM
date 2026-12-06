@@ -42,5 +42,11 @@ public static class UserTokenPurpose
     public const string AccountActivation = "AccountActivation";
     public const string PasswordReset = "PasswordReset";
 
-    public static readonly string[] All = [EmailVerification, AccountActivation, PasswordReset];
+    /// <summary>
+    /// Confirms a requested change of the account's e-mail address. The token's Email is the
+    /// NEW address; the account keeps its current address until this token is used.
+    /// </summary>
+    public const string EmailChange = "EmailChange";
+
+    public static readonly string[] All = [EmailVerification, AccountActivation, PasswordReset, EmailChange];
 }

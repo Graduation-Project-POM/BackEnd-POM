@@ -100,6 +100,40 @@ namespace MIO.API.Controllers
             });
         }
 
+        // OD-57: the signed-in user asks to change their own e-mail address (password required).
+        // The current address stays in use until the link sent to the new one is opened.
+        [HttpPost("me/email-change")]
+        [Authorize]
+        public async Task<ActionResult> RequestOwnEmailChange(MIO.Core.DTOs.EmailChangeRequest request)
+        {
+            var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var account = "user-id:" + userId;
+            var address = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            throttle.EnsurePasswordCheckAllowed(account, address, countAttempt: false);
+            try
+            {
+                await userServices.RequestOwnEmailChangeAsync(request?.NewEmail, request?.CurrentPassword);
+            }
+            catch (AppException ex) when (ex.ErrorCode == "INVALID_CREDENTIALS")
+            {
+                throttle.RecordFailedPassword(account, address);
+                throw;
+            }
+
+            throttle.RecordSuccessfulPassword(account);
+            return Ok(new { message = AccountLinkService.EmailChangeRequested });
+        }
+
+        // OD-57: an administrator starts the same change for an account in use. The account's
+        // owner still has to confirm at the new address; nothing changes before that.
+        [HttpPost("{id:int}/email-change")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> RequestEmailChange(int id, MIO.Core.DTOs.EmailChangeRequest request, [FromServices] AccountLinkService links)
+        {
+            await links.RequestEmailChangeAsync(id, request?.NewEmail);
+            return Ok(new { message = AccountLinkService.EmailChangeRequested });
+        }
+
         // An administrator sends the activation link again (for example after it expired).
         [HttpPost("{id:int}/send-activation")]
         [Authorize(Roles = "Admin")]

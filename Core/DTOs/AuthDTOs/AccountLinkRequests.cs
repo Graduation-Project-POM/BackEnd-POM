@@ -13,6 +13,13 @@ public class LinkPasswordRequest
     public string? NewPassword { get; set; }
 }
 
+/// <summary>A request to change the account's e-mail address. The password is required when the owner asks.</summary>
+public class EmailChangeRequest
+{
+    public string? NewEmail { get; set; }
+    public string? CurrentPassword { get; set; }
+}
+
 /// <summary>An e-mail address typed by an anonymous visitor.</summary>
 public class EmailRequest
 {

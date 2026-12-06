@@ -133,28 +133,9 @@ public class RegistrationEnumerationTests(ApiFixture api)
         }
     }
 
-    [Fact]
-    public async Task Repeated_attempts_cannot_flood_the_existing_owner_with_notices()
-    {
-        await using var host = await LimitedHost.StartAsync(("AccountLinks:RequestsPerHour", "3"), ("RateLimiting:Registration:PerEmailLimit", "100000"));
-        var owner = await host.Data.CreateUserAsync(Role.Student);
-        var ownerPhone = await DbAsync(host, db => db.Users.Where(u => u.Id == owner.UserId).Select(u => u.PhoneNumber!).SingleAsync());
-        var client = host.Api.CreateApiClient();
-
-        // Twelve attempts, through the address and through the phone number.
-        for (var i = 0; i < 6; i++)
-        {
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/User/register", Body(NewName(), owner.Email))).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/User/register", Body(NewName(), $"{NewName()}@example.test", ownerPhone))).StatusCode);
-        }
-
-        Assert.NotNull(await host.Api.Email.WaitForAsync(owner.Email, NoticeSubject, expectedCount: 3));
-        await Task.Delay(300);
-        Assert.Equal(3, host.Api.Email.Sent.Count(m => m.To == owner.Email && m.Subject.Contains(NoticeSubject)));
-        // Every notice went to the owner's registered address and nowhere else.
-        Assert.All(host.Api.Email.Sent.Where(m => m.Subject.Contains(NoticeSubject)), m => Assert.Equal(owner.Email, m.To));
-        Assert.Equal(1, await DbAsync(host, db => db.Users.CountAsync()));
-    }
+    // The test that stood here ("repeated attempts cannot flood the owner": three notices
+    // per hour) was replaced when the limit became one notice per account per 24 hours
+    // (OD-65): see OwnerNoticeLimitTests.
 
     private static async Task<T> DbAsync<T>(LimitedHost host, Func<AppDbContext, Task<T>> query)
     {
@@ -290,7 +271,7 @@ public class VerificationExemptionTests(ApiFixture api)
             var row = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.UserName == userName));
             Assert.False(row.EmailVerificationExempt);
             Assert.Null(row.EmailVerifiedAt);
-            Assert.Equal("ACCOUNT_UNVERIFIED", await (await api.Data.LoginRawAsync(userName, "A-synthetic-Passw0rd")).ErrorCodeAsync());
+            Assert.Equal("INVALID_CREDENTIALS", await (await api.Data.LoginRawAsync(userName, "A-synthetic-Passw0rd")).ErrorCodeAsync());
         }
         Assert.True(await api.WithDbAsync(db => db.Users.Where(u => u.UserName == adminMade).Select(u => u.MustChangePassword).SingleAsync()));
 
@@ -648,6 +629,27 @@ public class RoleProfileConsistencyTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task Ordinary_administrator_edit_never_changes_the_approval_state()
+    {
+        // Regression: the "re-used profile is accepted" rule once ran on every edit and
+        // silently approved pending registrations.
+        var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
+        var pending = await api.Data.CreateUserAsync(Role.Student, accepted: false);
+        var row = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == pending.UserId));
+
+        foreach (var payload in new object[]
+                 {
+                     new { firstName = "Renamed", lastName = row.LastName, email = row.Email, userName = row.UserName, phoneNumber = row.PhoneNumber, profileImageUrl = "" },
+                     new { firstName = "Renamed", lastName = row.LastName, email = row.Email, userName = row.UserName, phoneNumber = row.PhoneNumber, profileImageUrl = "", roleID = (int)Role.Student, isActive = true },
+                     new { firstName = "Renamed", lastName = row.LastName, email = row.Email, userName = row.UserName, phoneNumber = row.PhoneNumber, profileImageUrl = "", newPassword = "Assigned-By-Admin-1!" },
+                 })
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{pending.UserId}", payload)).StatusCode);
+
+        Assert.False(await api.WithDbAsync(db => db.Students.Where(s => s.Id == pending.StudentId).Select(s => s.IsAccepted).SingleAsync()));
+        Assert.Equal("ACCOUNT_PENDING", await (await api.Data.LoginRawAsync(pending.UserName, "Assigned-By-Admin-1!")).ErrorCodeAsync());
+    }
+
+    [Fact]
     public async Task Changing_back_reuses_the_old_profile_as_an_accepted_one()
     {
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
@@ -817,7 +819,7 @@ public class ConfirmedDecisionTests(ApiFixture api)
         Assert.Equal(acceptedBefore, await api.WithDbAsync(db => db.Students.Where(s => s.Id == user.StudentId).Select(s => s.IsAccepted).SingleAsync()));
 
         var login = await api.Data.LoginRawAsync(user.UserName, "Recovered-Passw0rd-1!");
-        var expected = state switch { "unverified" => "ACCOUNT_UNVERIFIED", "pending" => "ACCOUNT_PENDING", _ => null };
+        var expected = state switch { "unverified" => "INVALID_CREDENTIALS", "pending" => "ACCOUNT_PENDING", _ => null };
         if (expected == null) Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         else Assert.Equal(expected, await login.ErrorCodeAsync());
     }
@@ -897,6 +899,18 @@ public class SensitiveLogTests(ApiFixture api)
         secrets.Add(recovery);
         await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = recovery, newPassword = recovered });
         await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = recovery, newPassword = recovered });
+
+        // E-mail change: request and confirmation.
+        var mover = await host.Data.CreateUserAsync(Role.Student);
+        var moverClient = await host.Data.ClientForAsync(mover);
+        var movedTo = $"moved{Guid.NewGuid():N}@example.test";
+        await moverClient.PostAsJsonAsync("/User/me/email-change", new { newEmail = movedTo, currentPassword = wrong });
+        await moverClient.PostAsJsonAsync("/User/me/email-change", new { newEmail = movedTo, currentPassword = TestSecrets.UserPassword });
+        var change = FakeEmailService.TokenIn((await host.Api.Email.WaitForAsync(movedTo, "Confirm your new e-mail"))!);
+        secrets.Add(change);
+        await anonymous.PostAsJsonAsync("/Auth/verify-email", new { token = change });                           // wrong purpose
+        await anonymous.PostAsJsonAsync("/Auth/confirm-email-change", new { token = change });
+        await anonymous.PostAsJsonAsync("/Auth/confirm-email-change", new { token = change });                   // consumed
 
         // Password change, with a wrong and a right current password; a mail failure; a malformed body.
         var client = await host.Data.ClientForAsync(await host.Data.CreateUserAsync(Role.Trainer));

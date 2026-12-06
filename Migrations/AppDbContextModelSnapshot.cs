@@ -378,7 +378,7 @@ namespace MIO.Migrations
 
                     b.ToTable("UserTokens", null, t =>
                         {
-                            t.HasCheckConstraint("CK_UserTokens_Purpose", "[Purpose] IN ('EmailVerification', 'AccountActivation', 'PasswordReset')");
+                            t.HasCheckConstraint("CK_UserTokens_Purpose", "[Purpose] IN ('EmailVerification', 'AccountActivation', 'PasswordReset', 'EmailChange')");
                         });
                 });
 

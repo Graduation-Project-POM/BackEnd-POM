@@ -105,7 +105,7 @@ public class EmailVerificationTests(ApiFixture api) : AccountLinkTestBase
         var user = await UserAsync(name);
         Assert.Null(user.EmailVerifiedAt);
         Assert.False(user.EmailVerificationExempt);
-        Assert.Equal("ACCOUNT_UNVERIFIED", await (await LoginAsync(name)).ErrorCodeAsync());
+        Assert.Equal("INVALID_CREDENTIALS", await (await LoginAsync(name)).ErrorCodeAsync());
         var early = await admin.PatchAsync($"/Student/{studentId}/accept", null);
         Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
         Assert.Equal("EMAIL_NOT_VERIFIED", await early.ErrorCodeAsync());
@@ -406,7 +406,7 @@ public class AccountActivationTests(ApiFixture api) : AccountLinkTestBase
         Assert.True(created.GetProperty("verificationEmailSent").GetBoolean());
 
         // Creation by an administrator does not replace confirming the address.
-        Assert.Equal("ACCOUNT_UNVERIFIED", await (await LoginAsync(name)).ErrorCodeAsync());
+        Assert.Equal("INVALID_CREDENTIALS", await (await LoginAsync(name)).ErrorCodeAsync());
         var mail = await Host.Email.WaitForAsync(email, VerifySubject);
         Assert.DoesNotContain(TestSecrets.UserPassword, mail!.Body);
         Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/verify-email", new { token = FakeEmailService.TokenIn(mail) })).StatusCode);
@@ -640,7 +640,7 @@ public class PasswordRecoveryTests(ApiFixture api) : AccountLinkTestBase
         var unverified = await Data.CreateUserAsync(Role.Trainer, verified: false);
         Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/reset-password", new { token = await RequestLinkAsync(unverified), newPassword = ChosenPassword })).StatusCode);
         Assert.Null((await UserAsync(unverified.UserName)).EmailVerifiedAt);
-        Assert.Equal("ACCOUNT_UNVERIFIED", await (await LoginAsync(unverified.UserName, ChosenPassword)).ErrorCodeAsync());
+        Assert.Equal("INVALID_CREDENTIALS", await (await LoginAsync(unverified.UserName, ChosenPassword)).ErrorCodeAsync());
 
         // Deactivated after the link was sent: the link is dead and the password unchanged.
         var user = await Data.CreateUserAsync(Role.Student);

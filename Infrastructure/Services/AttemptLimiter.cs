@@ -185,10 +185,11 @@ public sealed class AccountThrottle(AttemptLimiter limiter, IConfiguration confi
 
     /// <summary>
     /// For messages the system sends on its own (not requested by the recipient): quietly
-    /// allows a few per hour per recipient and drops the rest. Never an error to the caller.
+    /// allows one per recipient per interval and drops the rest. Never an error to the
+    /// caller. The check and the count are one step, so simultaneous attempts allow one.
     /// </summary>
-    public bool TryAllowNotice(string kind, string key, int perHour) =>
-        limiter.TryConsume($"notice:{kind}:{key}", perHour, TimeSpan.FromHours(1), out _);
+    public bool TryAllowNotice(string kind, string key, TimeSpan interval) =>
+        limiter.TryConsume($"notice:{kind}:{key}", 1, interval, out _);
 
     private AppException Limited(TimeSpan wait, string rule)
     {
