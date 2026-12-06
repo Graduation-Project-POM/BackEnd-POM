@@ -120,6 +120,8 @@ namespace MIO2.Infrastructure.Services
             if (!upload.ContentType.StartsWith("image/", StringComparison.Ordinal))
                 throw Invalid("UNSUPPORTED_MEDIA_TYPE", "The file does not match the gallery category.");
 
+            // Serialized with the deletion of the caller's account (OD-75d, OD-77).
+            await using var transaction = await media.BeginOwnerWriteAsync(currentUser.UserId);
             // Ownership, purpose, verification and the Gallery binding, in one conditional update.
             await media.ResolveAsync(dto.FileKey, null, MediaAttachKind.Gallery, currentUser.UserId);
 
@@ -139,6 +141,7 @@ namespace MIO2.Infrastructure.Services
             };
             db.Gallery.Add(item);
             await db.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
             return item.Id;
         }
 

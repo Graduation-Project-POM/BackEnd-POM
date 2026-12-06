@@ -113,6 +113,8 @@ public class ProblemDiscussionService : IProblemDiscussionService
             parentId = parent.ParentCommentId ?? parent.Id;
         }
 
+        // Serialized with the deletion of the caller's account (OD-75d).
+        await using var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId);
         var photoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
             MIO.Core.Entities.MediaAttachKind.Comment, _currentUser.UserId);
 
@@ -128,6 +130,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
 
         _context.ProblemComments.Add(comment);
         await _context.SaveChangesAsync();
+        if (transaction != null) await transaction.CommitAsync();
 
         await _context.Entry(comment).Reference(c => c.User).LoadAsync();
         return ToDto(comment, await _access.CanModerateCommentsAsync(problemId));
@@ -153,12 +156,14 @@ public class ProblemDiscussionService : IProblemDiscussionService
         if (string.IsNullOrWhiteSpace(body) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))
             throw new AppException("A message or an image is required", StatusCodes.Status400BadRequest);
 
+        await using var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // OD-75d
         comment.Body = body;
         comment.PhotoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, comment.PhotoFileKey,
             MIO.Core.Entities.MediaAttachKind.Comment, _currentUser.UserId);
         comment.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
         await _context.SaveChangesAsync();
+        if (transaction != null) await transaction.CommitAsync();
         return ToDto(comment, await _access.CanModerateCommentsAsync(comment.ProblemId));
     }
 

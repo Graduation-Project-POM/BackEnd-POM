@@ -207,7 +207,8 @@ public class UploadOwnershipTests(ApiFixture api)
         var deletion = admin.DeleteAsync($"/User/{user.UserId}");
         var responses = await Task.WhenAll(uploads.Append(attach).Append(deletion));
 
-        Assert.All(responses, r => Assert.True((int)r.StatusCode < 500, $"{(int)r.StatusCode}"));
+        Assert.All(responses, r => Assert.True((int)r.StatusCode < 500,
+            $"{(int)r.StatusCode}: " + string.Join(" | ", api.Factory.Logs.Lines.Where(l => l.StartsWith("Error") && l.Contains("Middle")).TakeLast(2))));
         Assert.Equal(HttpStatusCode.OK, (await deletion).StatusCode);
         Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == user.UserId)));
         Assert.Equal(0, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
@@ -362,6 +363,8 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
         var delete = admin.DeleteAsync($"/User/{student.UserId}");
         await Task.WhenAll(submit, delete);
 
+        Assert.True((int)submit.Result.StatusCode < 500, $"submit {(int)submit.Result.StatusCode}");
+        Assert.True((int)delete.Result.StatusCode < 500, $"delete {(int)delete.Result.StatusCode}");
         var stored = await api.WithDbAsync(db => db.ProblemBankSubmissions.CountAsync(b => b.StudentId == student.StudentId));
         var exists = await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == student.UserId));
         // Either the submission landed first (deletion refused, everything kept) or the deletion won

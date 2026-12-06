@@ -147,6 +147,31 @@ IF @result < 0 THROW 51000, 'Could not acquire the upload lock.', 1;");
     }
 
     /// <summary>
+    /// OD-75d: a write that may attach the caller's media, or that creates records referring to
+    /// the caller, is serialized with the deletion of the caller's account: it takes the same
+    /// per-account lock as uploads and account deletion, then confirms the account still exists
+    /// and is active. Either the write commits first (and the deletion then preserves the
+    /// result and clears ownership) or the deletion commits first (and the write is refused with
+    /// 401 SESSION_REVOKED) — never a foreign-key failure half-way. Joins the current
+    /// transaction if there is one (returns null); otherwise starts one the caller commits.
+    /// </summary>
+    public async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginOwnerWriteAsync(int userId)
+    {
+        var transaction = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
+        try
+        {
+            await LockUserUploadsAsync(userId);
+            await EnsureActiveOwnerAsync(userId);
+            return transaction;
+        }
+        catch
+        {
+            if (transaction != null) await transaction.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Called under <see cref="LockUserUploadsAsync"/>, which account deletion also takes: an
     /// account deleted or deactivated while its request was in flight cannot gain an upload.
     /// </summary>

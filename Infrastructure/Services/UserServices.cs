@@ -841,8 +841,14 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
 
         public async Task<User?> UpdateCurrentUserService(UpdateUserDTO userDTO)
         {
-            var user = await ApplyProfileUpdate(_currentUser.UserId, userDTO);
-            await SaveUserChangesAsync();
+            User user;
+            // Serialized with the deletion of this account (OD-75d): no half-applied profile write.
+            await using (var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId))
+            {
+                user = await ApplyProfileUpdate(_currentUser.UserId, userDTO);
+                await SaveUserChangesAsync();
+                if (transaction != null) await transaction.CommitAsync();
+            }
             await AfterProfileSavedAsync(user);
             return user;
         }

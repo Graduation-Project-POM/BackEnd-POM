@@ -189,6 +189,10 @@ public class ProblemService : IProblemServices
         }
 
 
+        // Serialized with the deletion of the caller's account (OD-75d): the attach and the
+        // insert either both happen before it, or the request is refused after it.
+        await using var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId);
+
         // Phase 5: only an image the caller uploaded can be attached (no URLs or paths).
         var photoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
             MIO.Core.Entities.MediaAttachKind.Problem, _currentUser.UserId);
@@ -212,6 +216,7 @@ public class ProblemService : IProblemServices
 
         _context.Problems.Add(problem);
         await _context.SaveChangesAsync();
+        if (transaction != null) await transaction.CommitAsync();
 
         return problem.ID;
     }
@@ -477,6 +482,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
         await using (var transaction = await _context.Database.BeginTransactionAsync())
         {
             await _contests.AcquireParticipationLockAsync(student.Id, exclusive: false);
+            await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // joins this transaction (OD-75d)
             await EnsureCanSubmitToContestAsync(contestId, problemId, student.Id);
 
             // One submission per student per problem per contest. Resubmitting edits it —
@@ -910,6 +916,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
         await using (var transaction = await _context.Database.BeginTransactionAsync())
         {
             await LockBankSubmissionsAsync(student.Id, problemId);
+            await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // joins this transaction (OD-75d)
 
             var limit = await _settings.GetBankSubmissionLimitAsync();
             var used = await CountBankSubmissionsAsync(student.Id, problemId);
