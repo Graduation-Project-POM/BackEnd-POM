@@ -307,6 +307,12 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Where(s => newStudentIds.Contains(s.Id))
             .Select(s => s.UserId)
             .ToListAsync();
+        // OD-42: the account lock is the one deactivation, reactivation and deletion take, so a
+        // student's status cannot change between the check below and the insert. All account
+        // locks first, then all upload locks, each in ascending id order — the same order as
+        // account deletion (account, then uploads), so the two cannot deadlock.
+        foreach (var userId in affectedUserIds.Distinct().Order())
+            await AccountTokenService.LockAccountAsync(db, userId);
         await media.LockAccountWritesAsync(affectedUserIds);
 
         // Only profiles of accounts that are students now. A profile left over from an
@@ -326,6 +332,20 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             throw new AppException(
                 "STUDENT_NOT_ACCEPTED",
                 $"Students who are awaiting approval cannot be added to a group: {string.Join(", ", notAccepted)}.",
+                StatusCodes.Status400BadRequest);
+
+        // OD-42: a deactivated account cannot join a new group until it is reactivated. Existing
+        // memberships and their history are not touched. All-or-nothing, like the rule above.
+        var studentUserIds = students.Select(s => s.UserId).ToList();
+        var inactiveUserIds = await db.Users
+            .Where(u => studentUserIds.Contains(u.Id) && !u.IsActive)
+            .Select(u => u.Id)
+            .ToListAsync();
+        var deactivated = students.Where(s => inactiveUserIds.Contains(s.UserId)).Select(s => s.Id).Order().ToList();
+        if (deactivated.Count > 0)
+            throw new AppException(
+                "STUDENT_DEACTIVATED",
+                $"Deactivated students cannot be added to a group until they are reactivated: {string.Join(", ", deactivated)}.",
                 StatusCodes.Status400BadRequest);
 
         var groupStudents = students.Select(s => new GroupStudent
