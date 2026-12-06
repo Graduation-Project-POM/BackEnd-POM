@@ -907,7 +907,10 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             ProblemId = problemId,
             StudentId = student.Id,
             SolutionText = dto.SolutionText,
-            SubmittedAt = _time.GetUtcNow().UtcDateTime
+            SubmittedAt = _time.GetUtcNow().UtcDateTime,
+            // OD-18: published by default; a draft is stored as a draft from the start, so it
+            // is never visible to others (or counted as solved) even for a moment.
+            IsPublished = dto.SaveAsDraft != true
         };
 
         // D-01/D-03: at most N rows (drafts and published) per student and problem. Count and
@@ -940,7 +943,9 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             StudentId = submission.StudentId,
             SolutionText = submission.SolutionText,
             PhotoUrl = submission.SolutionPhotoKey,
-            SubmittedAt = submission.SubmittedAt
+            SubmittedAt = submission.SubmittedAt,
+            IsPublished = submission.IsPublished,
+            IsMine = true
         };
     }
 
