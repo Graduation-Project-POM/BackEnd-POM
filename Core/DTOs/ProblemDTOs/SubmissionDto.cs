@@ -8,7 +8,7 @@ public class SubmissionDto
     public int StudentId { get; set; }
     public string StudentName { get; set; } = string.Empty;
     public string? SolutionText { get; set; }
-    public string? SolutionPhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("ContestSolution")] public string? SolutionPhotoUrl { get; set; }
     public DateTime SubmittedAt { get; set; }
 
     public int? Score { get; set; }

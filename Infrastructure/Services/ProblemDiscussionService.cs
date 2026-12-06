@@ -17,9 +17,12 @@ public class ProblemDiscussionService : IProblemDiscussionService
     private readonly TimeProvider _time;
     private readonly ProblemAccessService _access;
 
+    private readonly MIO.Infrastructure.Media.MediaService _media;
+
     public ProblemDiscussionService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider,
-                                    ProblemAccessService access)
+                                    ProblemAccessService access, MIO.Infrastructure.Media.MediaService media)
     {
+        _media = media;
         _context = context;
         _currentUser = currentUser;
         _time = timeProvider;
@@ -110,13 +113,16 @@ public class ProblemDiscussionService : IProblemDiscussionService
             parentId = parent.ParentCommentId ?? parent.Id;
         }
 
+        var photoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
+            MIO.Core.Entities.MediaAttachKind.Comment, _currentUser.UserId);
+
         var comment = new ProblemComment
         {
             ProblemId = problemId,
             UserId = _currentUser.UserId,
             ParentCommentId = parentId,
             Body = body,
-            PhotoFileKey = dto.PhotoFileKey,
+            PhotoFileKey = photoFileKey,
             CreatedAt = _time.GetUtcNow().UtcDateTime,
         };
 
@@ -148,7 +154,8 @@ public class ProblemDiscussionService : IProblemDiscussionService
             throw new AppException("A message or an image is required", StatusCodes.Status400BadRequest);
 
         comment.Body = body;
-        comment.PhotoFileKey = dto.PhotoFileKey;
+        comment.PhotoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, comment.PhotoFileKey,
+            MIO.Core.Entities.MediaAttachKind.Comment, _currentUser.UserId);
         comment.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
         await _context.SaveChangesAsync();

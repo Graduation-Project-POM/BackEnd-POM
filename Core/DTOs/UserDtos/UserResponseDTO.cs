@@ -16,7 +16,7 @@ namespace MIO.Core.DTOs.UserDtos
         public string UserName { get; set; }
         public string? PhoneNumber { get; set; }
         public Gender? Gender { get; set; }
-        public string ProfileImageUrl { get; set; }
+        [MIO.Core.Settings.MediaReference("Profile", EmptyStringWhenMissing = true)] public string ProfileImageUrl { get; set; }
         public string? Bio { get; set; }
         public bool IsActive { get; set; }
         public bool EmailVerified { get; set; }

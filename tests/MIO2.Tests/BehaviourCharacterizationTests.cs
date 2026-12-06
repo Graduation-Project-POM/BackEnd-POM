@@ -313,17 +313,24 @@ public class ProblemBankTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }
 
+    /// <summary>
+    /// Phase 5 (OD-68, OD-70) replaced the old behaviour — a public S3 object, or a public
+    /// local file, for anything with an image extension — with checked, private storage.
+    /// </summary>
     [Fact]
-    public async Task Image_upload_goes_to_the_fake_storage_and_rejects_non_image_extensions()
+    public async Task Image_upload_is_stored_privately_by_the_configured_provider_and_rejects_non_images()
     {
         var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
         var before = api.Factory.S3.Objects.Count;
 
-        using var image = new MultipartFormDataContent();
-        var png = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-        png.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        image.Add(png, "file", "picture.png");
+        using var image = TestImages.Form(TestImages.Png(), "picture.png");
         var uploaded = await student.PostAsync("/api/Problems/upload-image", image);
+
+        using var signatureOnly = new MultipartFormDataContent();
+        var header = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        header.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        signatureOnly.Add(header, "file", "picture.png");
+        var incomplete = await student.PostAsync("/api/Problems/upload-image", signatureOnly);
 
         using var notAnImage = new MultipartFormDataContent();
         var text = new ByteArrayContent("hello"u8.ToArray());
@@ -332,8 +339,9 @@ public class ProblemBankTests(ApiFixture api)
         var rejected = await student.PostAsync("/api/Problems/upload-image", notAnImage);
 
         Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
-        Assert.StartsWith(FakeS3Service.BaseUrl, (await uploaded.ReadJsonAsync()).GetProperty("url").GetString());
-        Assert.Equal(before + 1, api.Factory.S3.Objects.Count);
+        Assert.StartsWith("/media/", (await uploaded.ReadJsonAsync()).GetProperty("url").GetString());
+        Assert.Equal(before, api.Factory.S3.Objects.Count);       // the test host uses the local provider
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, incomplete.StatusCode);
     }
 }

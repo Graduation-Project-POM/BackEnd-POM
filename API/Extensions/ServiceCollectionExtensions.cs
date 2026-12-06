@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using MIO.Core.Settings;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
@@ -65,6 +65,20 @@ public static class ServiceCollectionExtensions
         
         services.AddScoped<IEmailService, EmailService>();
         services.AddScoped<IS3Service, S3Service>();
+
+        // Phase 5 media: one storage provider chosen by Media:Provider, no fallback.
+        // The options are validated at start-up (StartupConfigurationValidator).
+        services.AddSingleton(sp => MIO.Infrastructure.Media.MediaOptions.From(sp.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<MIO.Infrastructure.Media.MediaLinkSigner>();
+        services.AddScoped<MIO.Infrastructure.Media.IMediaStorage>(sp =>
+            sp.GetRequiredService<MIO.Infrastructure.Media.MediaOptions>().Provider == MIO.Core.Entities.MediaProvider.S3
+                ? new MIO.Infrastructure.Media.S3MediaStorage(sp.GetRequiredService<IS3Service>(), sp.GetRequiredService<MIO.Infrastructure.Media.MediaOptions>())
+                : ActivatorUtilities.CreateInstance<MIO.Infrastructure.Media.LocalMediaStorage>(sp));
+        services.AddScoped<MIO.Infrastructure.Media.MediaService>();
+        services.AddScoped<MIO.Infrastructure.Media.MediaReportService>();
+        services.AddScoped<MIO.API.Media.MediaLinkResultFilter>();
+        // BUG-01: the gallery service was never registered, so every gallery request failed.
+        services.AddScoped<IGalleryService, GalleryServices>();
         services.AddScoped<StudentAcceptedEmailHandler>();
         return services;
     }

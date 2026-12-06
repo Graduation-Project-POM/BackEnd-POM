@@ -28,10 +28,13 @@ public class ProblemService : IProblemServices
     private readonly ProblemAccessService _access;
     private readonly ContestAccessService _contests;
     private readonly SystemSettingsService _settings;
+    private readonly MIO.Infrastructure.Media.MediaService _media;
 
     public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider,
-                          ProblemAccessService access, ContestAccessService contests, SystemSettingsService settings)
+                          ProblemAccessService access, ContestAccessService contests, SystemSettingsService settings,
+                          MIO.Infrastructure.Media.MediaService media)
     {
+        _media = media;
         _context = context;
         _currentUser = currentUser;
         _time = timeProvider;
@@ -186,6 +189,10 @@ public class ProblemService : IProblemServices
         }
 
 
+        // Phase 5: only an image the caller uploaded can be attached (no URLs or paths).
+        var photoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
+            MIO.Core.Entities.MediaAttachKind.Problem, _currentUser.UserId);
+
         var problem = new Problem
         {
             Title = dto.Title,
@@ -194,7 +201,7 @@ public class ProblemService : IProblemServices
             Examples = SerializeExamples(dto.Examples),
             Difficulty = dto.Difficulty,
             Topic = dto.Topic,
-            PhotoFileKey = dto.PhotoFileKey,
+            PhotoFileKey = photoFileKey,
             TrainerID = trainer?.Id,
             Points = dto.Points,
             IsBankVisible = dto.IsBankVisible,
@@ -252,9 +259,10 @@ public class ProblemService : IProblemServices
                 "The points of this problem cannot be changed because a submission has already been graded.",
                 StatusCodes.Status409Conflict);
 
-        problem.PhotoFileKey = string.IsNullOrWhiteSpace(dto.PhotoFileKey)
-            ? null
-            : dto.PhotoFileKey;
+        // Unchanged references (including legacy values) are kept without a new upload;
+        // a new image must be an upload of the caller (Phase 5).
+        problem.PhotoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, problem.PhotoFileKey,
+            MIO.Core.Entities.MediaAttachKind.Problem, _currentUser.UserId);
 
         problem.Title = dto.Title;
         problem.Statement = dto.Statement ?? problem.Statement;
@@ -476,11 +484,14 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             submission = await _context.ProblemStudents
                 .FirstOrDefaultAsync(ps => ps.ContestId == contestId && ps.ProblemId == problemId && ps.StudentId == student.Id);
 
+            var photoKey = await _media.ResolveAsync(dto.PhotoFileKey, submission?.SubmittedSolutionPhotoKey,
+                MIO.Core.Entities.MediaAttachKind.ContestSolution, _currentUser.UserId);
+
             if (submission != null)
             {
                 EnsureNotGraded(submission);
                 submission.SubmittedSolutionText = dto.SolutionText;
-                submission.SubmittedSolutionPhotoKey = dto.PhotoFileKey;
+                submission.SubmittedSolutionPhotoKey = photoKey;
                 submission.SubmittedAt = _time.GetUtcNow().UtcDateTime;
             }
             else
@@ -491,7 +502,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
                     ProblemId = problemId,
                     StudentId = student.Id,
                     SubmittedSolutionText = dto.SolutionText,
-                    SubmittedSolutionPhotoKey = dto.PhotoFileKey,
+                    SubmittedSolutionPhotoKey = photoKey,
                     SubmittedAt = _time.GetUtcNow().UtcDateTime
                 };
                 _context.ProblemStudents.Add(submission);
@@ -890,7 +901,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             ProblemId = problemId,
             StudentId = student.Id,
             SolutionText = dto.SolutionText,
-            SolutionPhotoKey = dto.PhotoFileKey,
             SubmittedAt = _time.GetUtcNow().UtcDateTime
         };
 
@@ -906,6 +916,8 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             if (used >= limit)
                 throw BankSubmissionLimitReached(limit, used);
 
+            submission.SolutionPhotoKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
+                MIO.Core.Entities.MediaAttachKind.BankSolution, _currentUser.UserId);
             _context.ProblemBankSubmissions.Add(submission);
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();

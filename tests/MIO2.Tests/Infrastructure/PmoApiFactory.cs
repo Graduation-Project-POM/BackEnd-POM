@@ -25,6 +25,9 @@ public class PmoApiFactory : WebApplicationFactory<Program>
     public FakeS3Service S3 { get; } = new();
     public CapturingLoggerProvider Logs { get; } = new();
 
+    /// <summary>Private media root of this host: a fresh temporary folder, removed on dispose.</summary>
+    public string MediaRoot { get; } = Path.Combine(Path.GetTempPath(), "pmo-test-media", Guid.NewGuid().ToString("N"));
+
     /// <summary>Extra or overriding settings for a specific test host.</summary>
     protected virtual IDictionary<string, string?> Overrides => new Dictionary<string, string?>();
 
@@ -48,6 +51,7 @@ public class PmoApiFactory : WebApplicationFactory<Program>
                 ["AccountLinks:RequestsPerHour"] = "100000",
                 ["AWS:AccessKey"] = "dummy",
                 ["AWS:SecretKey"] = "dummy",
+                ["Media:LocalRoot"] = MediaRoot,
                 ["StartupTasks:SeedAdmin"] = "false",
                 ["StartupTasks:BackfillRoleProfiles"] = "false",
                 // The shared test host signs in thousands of times from one "address"; the
@@ -100,6 +104,14 @@ public class PmoApiFactory : WebApplicationFactory<Program>
             options.ValidateScopes = true;
         });
         return base.CreateHost(builder);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        // Only the folder this host created for its own test files.
+        if (disposing && MediaRoot.Contains("pmo-test-media") && Directory.Exists(MediaRoot))
+            Directory.Delete(MediaRoot, recursive: true);
     }
 
     public HttpClient CreateApiClient() =>

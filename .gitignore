@@ -28,3 +28,6 @@ appsettings.Local.json
 # User uploads (keep the folder, not its contents)
 wwwroot/uploads/*
 !wwwroot/uploads/.gitkeep
+
+# Private media of the local provider (Phase 5): never committed
+App_Data/

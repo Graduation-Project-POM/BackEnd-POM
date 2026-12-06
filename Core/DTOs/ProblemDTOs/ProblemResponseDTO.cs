@@ -11,7 +11,7 @@ public class ProblemResponseDTO
     public List<ProblemExampleDto>? Examples { get; set; }
     public Difficulty Difficulty { get; set; }
     public string Topic { get; set; }
-    public string? PhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("Problem")] public string? PhotoUrl { get; set; }
     public bool IsPublished { get; set; }
 
     public string? PublisherName { get; set; }

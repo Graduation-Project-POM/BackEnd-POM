@@ -9,10 +9,10 @@ public class ProblemCommentDto
     public int AuthorId { get; set; }
     public string AuthorName { get; set; } = string.Empty;
     public string AuthorRole { get; set; } = string.Empty;
-    public string? AuthorImageUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("Profile")] public string? AuthorImageUrl { get; set; }
 
     public string? Body { get; set; }
-    public string? PhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("Comment")] public string? PhotoUrl { get; set; }
 
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }

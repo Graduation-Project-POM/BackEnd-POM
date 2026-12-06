@@ -23,7 +23,7 @@ public class MigrationTests(ApiFixture api)
             (await db.Database.GetAppliedMigrationsAsync()).ToList(),
             (await db.Database.GetPendingMigrationsAsync()).ToList()));
 
-        Assert.Equal(55, all.Count); // 54 up to M-10, plus M-07 (Phase 5, approved)
+        Assert.Equal(57, all.Count); // 54 up to M-10, plus M-07, M-08 and M-12 (Phase 5, approved)
         Assert.Equal(all, applied);
         Assert.Empty(pending);
     }
@@ -44,24 +44,23 @@ public class DependencyInjectionTests(ApiFixture api)
             .Where(t => !t.IsAbstract && typeof(ControllerBase).IsAssignableFrom(t));
 
     [Fact]
-    public void Every_controller_except_the_known_broken_one_can_be_created()
+    public void Every_controller_can_be_created()
     {
         using var scope = api.Factory.Services.CreateScope();
-        var controllers = ControllerTypes().Where(t => t != typeof(GalleryController)).ToList();
+        var controllers = ControllerTypes().ToList();
 
         Assert.True(controllers.Count >= 8, $"Only {controllers.Count} controllers found.");
         foreach (var controller in controllers)
             Assert.NotNull(ActivatorUtilities.CreateInstance(scope.ServiceProvider, controller));
     }
 
+    /// <summary>BUG-01 (fixed in Phase 5, OD-16 repair): the gallery service is registered.</summary>
     [Fact]
-    [Trait(KnownDefect.Trait, "BUG-01")]
-    public void KnownDefect_BUG01_gallery_controller_cannot_be_created_because_its_service_is_not_registered()
+    public void BUG01_fixed_gallery_controller_and_service_can_be_created()
     {
         using var scope = api.Factory.Services.CreateScope();
-        var error = Assert.Throws<InvalidOperationException>(() =>
-            ActivatorUtilities.CreateInstance(scope.ServiceProvider, typeof(GalleryController)));
-        Assert.Contains("IGalleryService", error.Message);
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<MIO2.Core.Interfaces.IGalleryService>());
+        Assert.NotNull(ActivatorUtilities.CreateInstance(scope.ServiceProvider, typeof(GalleryController)));
     }
 }
 

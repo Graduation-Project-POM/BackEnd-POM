@@ -1,4 +1,4 @@
-using Microsoft.Extensions.FileProviders;
+﻿using Microsoft.Extensions.FileProviders;
 using MIO.API.Extensions;
 using MIO.API.Json;
 using MIO.API.Middlewares;
@@ -6,10 +6,16 @@ using MIO.Infrastructure.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Delivery links carry their signature in the query string. Request-level hosting logs
+// (which include the query) are kept at Warning and above so links never reach the logs.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+
 var webRootPath = Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
 Directory.CreateDirectory(Path.Combine(webRootPath, "uploads"));
 
-builder.Services.AddControllers()
+builder.Services.AddControllers(options =>
+        // Phase 5: stored image references leave only as short-lived links (or not at all).
+        options.Filters.AddService<MIO.API.Media.MediaLinkResultFilter>())
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new UtcDateTimeConverter());
@@ -104,6 +110,18 @@ if (knownProxies.Length > 0)
 app.UseMiddleware<ExceptionMiddleWare>();
 
 app.UseHttpsRedirection();
+
+// OD-66: files under wwwroot/uploads (written by the old public upload) are kept but no
+// longer served: they were never registered to an owner or checked.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/uploads", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    await next();
+});
 
 app.UseStaticFiles(new StaticFileOptions
 {

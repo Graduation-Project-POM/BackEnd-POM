@@ -24,9 +24,13 @@ namespace MIO.Infrastructure.Services
         public const string SignInFailedMessage =
             "Unable to sign in. Please check your credentials and ensure that your account activation is complete.";
 
+        private readonly MIO.Infrastructure.Media.MediaService _media;
+
         public UserServices(AppDbContext dbContext, ICurrentUserService currentUser, TimeProvider timeProvider,
-                            AccountLinkService links, ILogger<UserServices> logger)
+                            AccountLinkService links, ILogger<UserServices> logger,
+                            MIO.Infrastructure.Media.MediaService media)
         {
+            _media = media;
             _logger = logger;
             _links = links;
             _dbContext = dbContext;
@@ -37,6 +41,8 @@ namespace MIO.Infrastructure.Services
         public async Task<CreatedUserResult> CreateUser(CreateUserDTO userDTO)
         {
             EnsureSupportedRole(userDTO.RoleID);
+            // OD-72: an administrator cannot choose another person's profile image.
+            var profileImage = NoProfileImageForSomeoneElse(userDTO.ProfileImageUrl);
             userDTO.Email = userDTO.Email?.Trim() ?? string.Empty;
 
             var userName = await ResolveUserName(userDTO);
@@ -61,7 +67,7 @@ namespace MIO.Infrastructure.Services
                 PasswordSalt = passwordSalt,
                 PhoneNumber = phoneNumber,
                 Gender = userDTO.Gender,
-                ProfileImageUrl = userDTO.ProfileImageUrl,
+                ProfileImageUrl = profileImage,
                 IsActive = userDTO.IsActive ?? true,
                 CreatedAt = _time.GetUtcNow().UtcDateTime,
                 LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
@@ -208,6 +214,12 @@ namespace MIO.Infrastructure.Services
             if (userDTO.RoleID != Role.Student)
                 throw new AppException("INVALID_ROLE", "Only students can sign up", StatusCodes.Status400BadRequest);
 
+            // An anonymous registration has no uploads to refer to. Checked first, before
+            // anything that depends on the e-mail address, so the answer never differs
+            // between a new and an existing address (OD-59).
+            if (!string.IsNullOrWhiteSpace(userDTO.ProfileImageUrl))
+                throw MIO.Infrastructure.Media.MediaService.InvalidReference();
+
             // Public sign-up always supplies its own password; one is never generated
             // (or returned) here. Password generation exists only for admin-created accounts.
             if (string.IsNullOrWhiteSpace(userDTO.Password))
@@ -270,7 +282,7 @@ namespace MIO.Infrastructure.Services
                 PasswordSalt = passwordSalt,
                 PhoneNumber = phoneNumber,
                 Gender = userDTO.Gender,
-                ProfileImageUrl = userDTO.ProfileImageUrl,
+                ProfileImageUrl = string.Empty,
                 IsActive = true,
                 CreatedAt = _time.GetUtcNow().UtcDateTime,
                 LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
@@ -743,7 +755,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             existingUser.UserName = userDTO.UserName;
             existingUser.PhoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber, id);
             existingUser.Gender = userDTO.Gender;
-            existingUser.ProfileImageUrl = userDTO.ProfileImageUrl;
+            existingUser.ProfileImageUrl = await ResolveProfileImageAsync(id, userDTO.ProfileImageUrl, existingUser.ProfileImageUrl);
             // The admin form has no bio field; null means "keep", "" clears it.
             if (userDTO.Bio != null)
                 existingUser.Bio = userDTO.Bio;
@@ -751,6 +763,30 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
 
             return existingUser;
         }
+
+        /// <summary>
+        /// Profile image rules (OD-27, OD-72). null keeps the current image; "" clears it (the
+        /// file itself is never deleted); the current value or a link of it keeps it. Only
+        /// the account owner may set a new image, using an upload of their own with the
+        /// profile purpose. An administrator may clear another person's image but not
+        /// replace it. Nobody else reaches this (only administrators edit other accounts).
+        /// </summary>
+        private async Task<string> ResolveProfileImageAsync(int targetUserId, string? submitted, string current)
+        {
+            if (submitted == null) return current;
+            if (string.IsNullOrWhiteSpace(submitted)) return string.Empty;
+            if (MIO.Infrastructure.Media.MediaService.IsUnchanged(submitted, current)) return current;
+            if (targetUserId != _currentUser.UserId) throw NoProfileImageReplacement();
+            return await _media.ResolveAsync(submitted, current, MediaAttachKind.Profile, _currentUser.UserId) ?? string.Empty;
+        }
+
+        private static AppException NoProfileImageReplacement() => new(
+            "PROFILE_IMAGE_CHANGE_FORBIDDEN",
+            "Only the account owner can set a profile image. An administrator can only remove it.",
+            StatusCodes.Status403Forbidden);
+
+        private static string NoProfileImageForSomeoneElse(string? submitted) =>
+            string.IsNullOrWhiteSpace(submitted) ? string.Empty : throw NoProfileImageReplacement();
 
         /// <summary>
         /// OD-57, step 1 for the owner: asks for a change of their own address. The current
@@ -811,6 +847,32 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             return user;
         }
 
+        /// <summary>
+        /// BR-09 / D-06 with OD-15 unresolved — fail closed. A permanent deletion would erase,
+        /// through the database cascades on Students, the account's contest submissions with
+        /// their scores and feedback (ProblemStudents), its contest participation records
+        /// (ContestStudents) and, explicitly, its bank submissions. Until the owner sets the
+        /// "historical results" threshold, an account with any such record — under any of its
+        /// student profiles, whatever its current role — is not deleted; it can be deactivated.
+        /// The range locks keep a concurrent submission from slipping in before the commit.
+        /// </summary>
+        private async Task EnsureNoProtectedHistoryAsync(int userId)
+        {
+            var hasHistory = await _dbContext.Database.SqlQuery<int>($@"
+SELECT CASE WHEN
+    EXISTS (SELECT 1 FROM ProblemStudents ps WITH (UPDLOCK, HOLDLOCK)
+            WHERE ps.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
+ OR EXISTS (SELECT 1 FROM ContestStudents cs WITH (UPDLOCK, HOLDLOCK)
+            WHERE cs.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
+ OR EXISTS (SELECT 1 FROM ProblemBankSubmissions b WITH (UPDLOCK, HOLDLOCK)
+            WHERE b.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
+THEN 1 ELSE 0 END AS [Value]").SingleAsync();
+            if (hasHistory == 1)
+                throw new AppException("ACCOUNT_HAS_HISTORY",
+                    "This account has contest or problem-bank history and cannot be permanently deleted. Deactivate it instead.",
+                    StatusCodes.Status409Conflict);
+        }
+
         public async Task<User?> DeleteUserService(int id)
         {
             var existingUser = await _dbContext.Users.FindAsync(id);
@@ -821,13 +883,18 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             if (id == _currentUser.UserId)
                 throw new AppException("CANNOT_DELETE_SELF", "You can't delete your own account", StatusCodes.Status400BadRequest);
 
-            // Users, Trainers, Students, comments and gallery rows use NO ACTION
+            // Users, Trainers, Students, comments, gallery rows and uploads use NO ACTION
             // foreign keys, so dependents must be cleared first, all-or-nothing.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
             await AccountTokenService.LockAccountAsync(_dbContext, id);
+            // Same lock as upload creation for this account: an upload either finishes before
+            // the deletion (and is then disowned below) or starts after it and is refused.
+            await _media.LockUserUploadsAsync(id);
 
             if (existingUser.RoleID == Role.Admin)
                 await EnsureAnotherEffectiveAdminRemainsAsync(id);
+
+            await EnsureNoProtectedHistoryAsync(id);
 
             // Trainer: keep the problems/groups/contests they created, just unowned.
             var trainerIds = _dbContext.Trainers.Where(t => t.UserId == id).Select(t => (int?)t.Id);
@@ -851,7 +918,15 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             await _dbContext.ProblemComments.Where(c => commentIds.Contains(c.ParentCommentId)).ExecuteDeleteAsync();
             await _dbContext.ProblemComments.Where(c => c.UserId == id).ExecuteDeleteAsync();
 
-            await _dbContext.Gallery.Where(g => g.UploadedByID == id).ExecuteDeleteAsync();
+            // OD-77: gallery records survive their administrator's account. Only the live
+            // relationship is cleared; AddedByUserId, publication state and audit stay.
+            await _dbContext.Gallery.Where(g => g.UploadedByID == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(g => g.UploadedByID, (int?)null));
+
+            // OD-75: upload records and files are kept; current ownership is cleared (never
+            // transferred). UploadedByUserId keeps who uploaded them, for audit only.
+            await _dbContext.Uploads.Where(u => u.OwnerUserId == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.OwnerUserId, (int?)null));
 
             // Link tokens have no cascade on purpose; they are removed here, explicitly.
             await _dbContext.UserTokens.Where(t => t.UserId == id).ExecuteDeleteAsync();

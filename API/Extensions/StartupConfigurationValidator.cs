@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using MIO.Core.Settings;
 using MIO.Infrastructure;
 
@@ -48,6 +48,15 @@ public static class StartupConfigurationValidator
         }
 
         errors.AddRange(MIO.Infrastructure.Services.AccountLinkSettings.Problems(configuration, environment));
+
+        // Phase 5 media settings (OD-68, OD-70, OD-71). With Provider=S3 the AWS settings must
+        // be real and the owner must have confirmed the private prefix policy.
+        var aws = configuration.GetSection("AWS").Get<S3Settings>() ?? new S3Settings();
+        var awsConfigured = !string.IsNullOrWhiteSpace(aws.AccessKey) && !string.IsNullOrWhiteSpace(aws.SecretKey) &&
+                            !string.IsNullOrWhiteSpace(aws.BucketName) && !string.IsNullOrWhiteSpace(aws.Region) &&
+                            !aws.AccessKey.StartsWith("dummy", StringComparison.OrdinalIgnoreCase) &&
+                            !aws.SecretKey.StartsWith("dummy", StringComparison.OrdinalIgnoreCase);
+        errors.AddRange(MIO.Infrastructure.Media.MediaOptions.From(configuration).Validate(awsConfigured));
 
         if (errors.Count > 0)
             throw new InvalidOperationException(

@@ -10,7 +10,7 @@ public class BankSubmissionResponseDto
     public string StudentName { get; set; } = string.Empty;
     public string? StudentEmail { get; set; }
     public string? SolutionText { get; set; }
-    public string? PhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("BankSolution")] public string? PhotoUrl { get; set; }
     public DateTime SubmittedAt { get; set; }
     public bool IsMine { get; set; }
 

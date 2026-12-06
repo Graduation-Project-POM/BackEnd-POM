@@ -82,33 +82,64 @@ public sealed class CapturingLoggerProvider : Microsoft.Extensions.Logging.ILogg
     }
 }
 
-/// <summary>In-memory stand-in for S3. No AWS call is ever made.</summary>
+/// <summary>In-memory stand-in for private S3 storage. No AWS call is ever made.</summary>
 public sealed class FakeS3Service : IS3Service
 {
     public const string BaseUrl = "https://fake-s3.test/";
 
-    public ConcurrentDictionary<string, string> Objects { get; } = new();
+    public ConcurrentDictionary<string, (byte[] Content, string ContentType)> Objects { get; } = new();
+
+    /// <summary>When true every operation fails like an unavailable provider.</summary>
+    public bool Fail { get; set; }
 
     public bool IsConfigured => true;
 
-    public string GenerateSignedUrl(string fileKey) => BaseUrl + fileKey + "?signed=1";
-
-    public (string fileKey, string preSignedUrl) CreateUploadURL(
-        string fileName, string contentType, MediaCategory category, long size)
+    private void Check()
     {
-        var key = $"fake/{Guid.NewGuid():N}{Path.GetExtension(fileName)}";
-        return (key, BaseUrl + key + "?upload=1");
+        if (Fail) throw new MediaStorageException(new InvalidOperationException("fake provider failure with internal detail"));
     }
 
-    public Task<bool> IsMediaExists(string key) => Task.FromResult(Objects.ContainsKey(key));
-
-    public string GetPublicUrl(string key) => BaseUrl + key;
-
-    public Task<bool> DeleteMediaAsync(string key) => Task.FromResult(Objects.TryRemove(key, out _));
-
-    public Task<string> UploadPublicAsync(Stream content, string key, string contentType)
+    public Task PutPrivateObjectAsync(string key, Stream content, string contentType)
     {
-        Objects[key] = contentType;
-        return Task.FromResult(GetPublicUrl(key));
+        Check();
+        using var buffer = new MemoryStream();
+        content.CopyTo(buffer);
+        Objects[key] = (buffer.ToArray(), contentType);
+        return Task.CompletedTask;
+    }
+
+    public string CreateSignedReadUrl(string key, string contentType, TimeSpan lifetime)
+    {
+        Check();
+        return $"{BaseUrl}{key}?X-Fake-Expires={(int)lifetime.TotalSeconds}&X-Fake-Signature=read";
+    }
+
+    /// <summary>Every key an upload link was issued for, with its lifetime.</summary>
+    public ConcurrentQueue<(string Key, TimeSpan Lifetime)> UploadLinks { get; } = new();
+
+    public string CreateSignedUploadUrl(string key, string contentType, TimeSpan lifetime)
+    {
+        Check();
+        UploadLinks.Enqueue((key, lifetime));
+        return $"{BaseUrl}{key}?X-Fake-Expires={(int)lifetime.TotalSeconds}&X-Fake-Signature=put";
+    }
+
+    public Task<S3ObjectInfo?> GetObjectInfoAsync(string key)
+    {
+        Check();
+        return Task.FromResult(Objects.TryGetValue(key, out var o) ? new S3ObjectInfo(o.Content.LongLength, o.ContentType) : null);
+    }
+
+    /// <summary>Called right after an object was read: lets a test replace the object between
+    /// the backend's read and anything the backend does next (time-of-check/time-of-use).</summary>
+    public Action<string>? AfterRead { get; set; }
+
+    public Task<byte[]> ReadObjectPrefixAsync(string key, int count)
+    {
+        Check();
+        if (!Objects.TryGetValue(key, out var o)) throw new MediaStorageException();
+        var bytes = o.Content.Take(count).ToArray();
+        AfterRead?.Invoke(key);
+        return Task.FromResult(bytes);
     }
 }

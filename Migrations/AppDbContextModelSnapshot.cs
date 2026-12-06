@@ -100,6 +100,76 @@ namespace MIO.Migrations
                     b.ToTable("GroupContests");
                 });
 
+            modelBuilder.Entity("MIO.Core.Entities.MediaUpload", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AttachedKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("FirstAttachedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("OwnerUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("UploadedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StorageKey")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerUserId", "CreatedAt");
+
+                    b.HasIndex("UploadedByUserId", "CreatedAt");
+
+                    b.ToTable("Uploads", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Uploads_AttachedKind", "[AttachedKind] IS NULL OR [AttachedKind] IN ('Problem', 'ContestSolution', 'BankSolution', 'Comment', 'Profile', 'Gallery')");
+
+                            t.HasCheckConstraint("CK_Uploads_Owner", "[OwnerUserId] IS NULL OR [OwnerUserId] = [UploadedByUserId]");
+
+                            t.HasCheckConstraint("CK_Uploads_Provider", "[Provider] IN ('Local', 'S3')");
+
+                            t.HasCheckConstraint("CK_Uploads_Purpose", "[Purpose] IN ('Content', 'ProfileImage', 'Gallery')");
+
+                            t.HasCheckConstraint("CK_Uploads_SizeBytes", "[SizeBytes] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("MIO.Core.Entities.Student", b =>
                 {
                     b.Property<int>("Id")
@@ -493,6 +563,9 @@ namespace MIO.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("int");
+
                     b.Property<int>("Category")
                         .HasColumnType("int");
 
@@ -507,6 +580,15 @@ namespace MIO.Migrations
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
+
+                    b.Property<bool>("IsPublished")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("PublishedByUserId")
+                        .HasColumnType("int");
 
                     b.Property<int>("RefID")
                         .HasColumnType("int");
@@ -527,14 +609,27 @@ namespace MIO.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(1)");
 
-                    b.Property<int>("UploadedByID")
+                    b.Property<int?>("UploadedByID")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Id")
+                        .HasDatabaseName("IX_Gallery_Published")
+                        .HasFilter("[IsPublished] = 1 AND [IsDeleted] = 0");
+
                     b.HasIndex("UploadedByID");
 
-                    b.ToTable("Gallery");
+                    b.ToTable("Gallery", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Gallery_PublicationAudit", "([PublishedAt] IS NULL AND [PublishedByUserId] IS NULL) OR ([PublishedAt] IS NOT NULL AND [PublishedByUserId] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_Gallery_PublishedHasAudit", "[IsPublished] = 0 OR [PublishedAt] IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_Gallery_PublishedNotRemoved", "[IsPublished] = 0 OR [IsDeleted] = 0");
+
+                            t.HasCheckConstraint("CK_Gallery_Uploader", "[UploadedByID] IS NULL OR [UploadedByID] = [AddedByUserId]");
+                        });
                 });
 
             modelBuilder.Entity("MIO2.Core.Entities.GroupStudent", b =>
@@ -824,6 +919,14 @@ namespace MIO.Migrations
                     b.Navigation("Group");
                 });
 
+            modelBuilder.Entity("MIO.Core.Entities.MediaUpload", b =>
+                {
+                    b.HasOne("MIO.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("MIO.Core.Entities.Student", b =>
                 {
                     b.HasOne("MIO.Core.Entities.User", "User")
@@ -902,8 +1005,7 @@ namespace MIO.Migrations
                     b.HasOne("MIO.Core.Entities.User", "User")
                         .WithMany()
                         .HasForeignKey("UploadedByID")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("User");
                 });
