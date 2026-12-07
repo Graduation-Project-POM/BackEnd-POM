@@ -25,12 +25,14 @@ namespace MIO.Infrastructure.Services
             "Unable to sign in. Please check your credentials and ensure that your account activation is complete.";
 
         private readonly MIO.Infrastructure.Media.MediaService _media;
+        private readonly StudentStatistics _stats;
 
         public UserServices(AppDbContext dbContext, ICurrentUserService currentUser, TimeProvider timeProvider,
                             AccountLinkService links, ILogger<UserServices> logger,
-                            MIO.Infrastructure.Media.MediaService media)
+                            MIO.Infrastructure.Media.MediaService media, StudentStatistics stats)
         {
             _media = media;
+            _stats = stats;
             _logger = logger;
             _links = links;
             _dbContext = dbContext;
@@ -422,6 +424,7 @@ namespace MIO.Infrastructure.Services
                 };
 
             if (user.Student != null)
+            {
                 userResponse.BasicStudent = new BasicStudentDTO
                 {
                     Id = user.Student.Id,
@@ -429,12 +432,37 @@ namespace MIO.Infrastructure.Services
                     GradeLevel = user.Student.GradeLevel,
                     JoinYear = user.Student.JoinYear,
                     NationalId = user.Student.NationalId,
-                    ProblemSolved = user.Student.ProblemSolved,
                     SchoolName = user.Student.SchoolName,
-                    Score = user.Student.Score
+                    TotalSolved = user.Student.ProblemSolved,
+                    TotalPoints = user.Student.TotalPoints,
                 };
+                await FillStudentStatisticsAsync([userResponse.BasicStudent]);
+            }
 
             return userResponse;
+        }
+
+        /// <summary>
+        /// Completes the statistics of student blocks from the one definition in
+        /// <see cref="StudentStatistics"/>: expects TotalSolved and TotalPoints taken from the
+        /// stored counters, adds the Bank/Contest breakdown, the aliases and the rank (0 when
+        /// outside the ranking pool). A constant number of queries for any number of blocks.
+        /// These responses go to an administrator or to the account itself only.
+        /// </summary>
+        private async Task FillStudentStatisticsAsync(IReadOnlyCollection<BasicStudentDTO> blocks)
+        {
+            var ids = blocks.Select(b => b.Id).ToList();
+            var breakdown = await _stats.BreakdownAsync(ids);
+            var ranks = await _stats.RanksAsync(ids);
+            foreach (var block in blocks)
+            {
+                var b = breakdown[block.Id];
+                block.BankSolved = b.BankSolved;
+                block.ContestSolved = b.ContestSolved;
+                block.ProblemSolved = block.TotalSolved;
+                block.Score = block.TotalPoints;
+                block.Rank = ranks.GetValueOrDefault(block.Id) ?? 0;
+            }
         }
 
         // Student sign-up requests with their approval state, newest first. Each row
@@ -490,8 +518,7 @@ namespace MIO.Infrastructure.Services
 
         public async Task<IEnumerable<UserResponseDTO>> GetUsersService()
         {
-
-            return await _dbContext.Users
+            var users = await _dbContext.Users
                 .OrderByDescending(user => user.CreatedAt)
                 .ThenByDescending(user => user.Id)
                 .Select(user => new UserResponseDTO
@@ -527,13 +554,16 @@ namespace MIO.Infrastructure.Services
                             GradeLevel = user.Student.GradeLevel,
                             JoinYear = user.Student.JoinYear,
                             NationalId = user.Student.NationalId,
-                            ProblemSolved = user.Student.ProblemSolved,
                             SchoolName = user.Student.SchoolName,
-                            Score = user.Student.Score
+                            TotalSolved = user.Student.ProblemSolved,
+                            TotalPoints = user.Student.TotalPoints
                         }
                         : null
                 })
                 .ToListAsync();
+
+            await FillStudentStatisticsAsync(users.Where(u => u.BasicStudent != null).Select(u => u.BasicStudent!).ToList());
+            return users;
         }
 
         public async Task<User?> UpdateUserService(int id, AdminUpdateUserDTO userDTO)

@@ -24,10 +24,13 @@ namespace MIO.Infrastructure.Services
         
         private readonly StudentAcceptedEmailHandler _acceptedEmail;
         private readonly ILogger<StudentServices> _logger;
+        private readonly StudentStatistics _stats;
 
         public StudentServices(AppDbContext dbContext, ICurrentUserService currentUser, IUserService userService,
-                               StudentAcceptedEmailHandler acceptedEmail, ILogger<StudentServices> logger)
+                               StudentAcceptedEmailHandler acceptedEmail, ILogger<StudentServices> logger,
+                               StudentStatistics stats)
         {
+            _stats = stats;
             _logger = logger;
             _dbContext = dbContext;
             _currentUser= currentUser;
@@ -98,6 +101,11 @@ namespace MIO.Infrastructure.Services
         private static StudentResponseDTO Scoped(HashSet<int>? withDetail, StudentResponseDTO dto)
         {
             if (withDetail == null || withDetail.Contains(dto.Id)) return dto;
+            // Every statistic and every alias of one (OD-44: no result leaks through a
+            // compatibility field).
+            dto.BankSolved = null;
+            dto.ContestSolved = null;
+            dto.TotalSolved = null;
             dto.ProblemSolved = null;
             dto.Score = null;
             dto.TotalPoints = null;
@@ -105,6 +113,61 @@ namespace MIO.Infrastructure.Services
             dto.JoinYear = null;
             return dto;
         }
+
+        /// <summary>
+        /// Fills the statistics of every student response from the one definition in
+        /// <see cref="StudentStatistics"/> (Phase 6): stored Total Unique and TotalPoints, the
+        /// live Bank/Contest breakdown and the global rank, then applies the caller's scope.
+        /// A constant number of queries for any number of students; nothing is computed for
+        /// students whose results the caller may not see.
+        /// </summary>
+        private async Task<List<StudentResponseDTO>> WithStatisticsAsync(
+            IReadOnlyList<(Student Student, StudentResponseDTO Dto)> rows, HashSet<int>? withDetail)
+        {
+            var visibleIds = rows.Select(r => r.Student.Id)
+                .Where(id => withDetail == null || withDetail.Contains(id))
+                .ToList();
+            var breakdown = await _stats.BreakdownAsync(visibleIds);
+            var ranks = await _stats.RanksAsync(visibleIds);
+
+            foreach (var (student, dto) in rows)
+            {
+                if (!breakdown.TryGetValue(student.Id, out var b)) continue;
+                dto.BankSolved = b.BankSolved;
+                dto.ContestSolved = b.ContestSolved;
+                dto.TotalSolved = student.ProblemSolved;
+                dto.ProblemSolved = student.ProblemSolved;
+                dto.TotalPoints = student.TotalPoints;
+                dto.Score = student.TotalPoints;
+                dto.Rank = ranks.GetValueOrDefault(student.Id);
+            }
+
+            return rows.Select(r => Scoped(withDetail, r.Dto)).ToList();
+        }
+
+        /// <summary>The non-statistical part of a student response.</summary>
+        private static StudentResponseDTO Describe(Student student, bool seesPersonalData) => new()
+        {
+            Id = student.Id,
+            GradeLevel = student.GradeLevel,
+            City = student.City,
+            SchoolName = student.SchoolName,
+            NationalId = seesPersonalData ? student.NationalId : null,
+            JoinYear = student.JoinYear,
+            IsAccepted = student.IsAccepted,
+            BasicUser = student.User == null ? null! : new BasicUserDTO
+            {
+                Id = student.UserId,
+                FirstName = student.User.FirstName,
+                LastName = student.User.LastName,
+                Email = seesPersonalData ? student.User.Email : null,
+                UserName = student.User.UserName,
+                PhoneNumber = seesPersonalData ? student.User.PhoneNumber : null
+            }
+        };
+
+        private Task<List<StudentResponseDTO>> DescribeAllAsync(IEnumerable<Student> students, bool seesPersonalData, HashSet<int>? withDetail) =>
+            WithStatisticsAsync(students.Select(s => (s, Describe(s, seesPersonalData))).ToList(), withDetail);
 
         // Lists of students contain profiles of accounts that are students now (a profile
         // left from an earlier role is kept in the database but is not a student).
@@ -136,36 +199,8 @@ namespace MIO.Infrastructure.Services
             var seesPersonalData = student.UserId == _currentUser.UserId ||
                                    _currentUser.Role == "Admin";
 
-            return Scoped(withDetail, new StudentResponseDTO
-            {
-                Id = student.Id,
-                GradeLevel = student.GradeLevel,
-                City = student.City,
-                SchoolName = student.SchoolName,
-                NationalId = seesPersonalData ? student.NationalId : null,
-                ProblemSolved = student.ProblemSolved,
-                Score = student.Score,
-                TotalPoints = student.TotalPoints,                  
-                Rank = await ComputeRankAsync(student.TotalPoints), 
-                JoinYear = student.JoinYear,
-                IsAccepted = student.IsAccepted,
-                BasicUser = new BasicUserDTO
-                {
-                    Id = student.UserId,
-                    FirstName = student.User.FirstName,
-                    LastName = student.User.LastName,
-                    Email = seesPersonalData ? student.User.Email : null,
-                    UserName = student.User.UserName,
-                    PhoneNumber = seesPersonalData ? student.User.PhoneNumber : null
-                }
-            });
+            return (await DescribeAllAsync([student], seesPersonalData, withDetail))[0];
         }
-
-        // Req 7: 1-based rank by TotalPoints (ties share the next-lower rank's
-        // neighbours; standard "1 + number of students strictly ahead"). Computed
-        // on read so it is always current without a maintenance job.
-        private async Task<int> ComputeRankAsync(int totalPoints)
-            => await _dbContext.Students.CountAsync(s => s.User.RoleID == Role.Student && s.TotalPoints > totalPoints) + 1;
 
         public async Task<IEnumerable<StudentResponseDTO>> GetStudentsService()
         {
@@ -173,28 +208,7 @@ namespace MIO.Infrastructure.Services
                 .Include(s => s.User)
                 .ToListAsync();
 
-            
-            return records.Select(student => new StudentResponseDTO
-            {   
-                Id = student.Id,
-                GradeLevel = student.GradeLevel,
-                City = student.City,
-                SchoolName = student.SchoolName,
-                NationalId = HiddenFromCaller ? null : student.NationalId,
-                ProblemSolved = student.ProblemSolved,
-                Score = student.Score,
-                JoinYear = student.JoinYear,
-                IsAccepted = student.IsAccepted,
-                BasicUser = new BasicUserDTO
-                {
-                    Id = student.UserId,
-                    FirstName = student.User.FirstName,
-                    LastName = student.User.LastName,
-                    Email = HiddenFromCaller ? null : student.User.Email,
-                    UserName = student.User.UserName,
-                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
-                }
-            });
+            return await DescribeAllAsync(records, !HiddenFromCaller, await StudentsWithDetailForCallerAsync());
         }
 
         public async Task<MultipleStudentsResponseDTO> GetMultipleStudentsService(IEnumerable<int> ids)
@@ -212,27 +226,7 @@ namespace MIO.Infrastructure.Services
 
             return new MultipleStudentsResponseDTO
             {
-                Students = students.Select(student => Scoped(withDetail, new StudentResponseDTO
-                {
-                    Id = student.Id,
-                    GradeLevel = student.GradeLevel,
-                    City = student.City,
-                    SchoolName = student.SchoolName,
-                    NationalId = HiddenFromCaller ? null : student.NationalId,
-                    ProblemSolved = student.ProblemSolved,
-                    Score = student.Score,
-                    JoinYear = student.JoinYear,
-                    IsAccepted = student.IsAccepted,
-                    BasicUser = new BasicUserDTO
-                    {
-                        Id = student.UserId,
-                        FirstName = student.User.FirstName,
-                        LastName = student.User.LastName,
-                        Email = HiddenFromCaller ? null : student.User.Email,
-                        UserName = student.User.UserName,
-                        PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
-                    }
-                })).ToList(),
+                Students = await DescribeAllAsync(students, !HiddenFromCaller, withDetail),
                 MissingIds = missingIds
             };
         }
@@ -282,35 +276,10 @@ namespace MIO.Infrastructure.Services
             return student;
         }
 
-        private static StudentResponseDTO MapToResponse(Student student) => new StudentResponseDTO
-        {
-            Id = student.Id,
-            GradeLevel = student.GradeLevel,
-            City = student.City,
-            SchoolName = student.SchoolName,
-            NationalId = student.NationalId,
-            ProblemSolved = student.ProblemSolved,
-            Score = student.Score,
-            TotalPoints = student.TotalPoints,   // Req 6 (Rank set by the caller)
-            JoinYear = student.JoinYear,
-            IsAccepted = student.IsAccepted,
-            BasicUser = student.User == null ? null! : new BasicUserDTO
-            {
-                Id = student.UserId,
-                FirstName = student.User.FirstName,
-                LastName = student.User.LastName,
-                Email = student.User.Email,
-                UserName = student.User.UserName,
-                PhoneNumber = student.User.PhoneNumber
-            }
-        };
-
         public async Task<StudentResponseDTO?> GetMyStudentService()
         {
             var student = await GetOrCreateCurrentStudent();
-            var dto = MapToResponse(student);
-            dto.Rank = await ComputeRankAsync(student.TotalPoints);  // Req 7
-            return dto;
+            return (await DescribeAllAsync([student], seesPersonalData: true, withDetail: null))[0];
         }
 
         public async Task<Student?> UpdateMyStudentService(UpdateStudentDTO studentDTO)
@@ -352,28 +321,7 @@ namespace MIO.Infrastructure.Services
                 .ToListAsync();
             var withDetail = await StudentsWithDetailForCallerAsync();
 
-            return records.Select(student => Scoped(withDetail, new StudentResponseDTO
-            {
-                Id = student.Id,
-                GradeLevel = student.GradeLevel,
-                City = student.City,
-                SchoolName = student.SchoolName,
-                NationalId = HiddenFromCaller ? null : student.NationalId,
-                ProblemSolved = student.ProblemSolved,
-                Score = student.Score,
-                JoinYear = student.JoinYear,
-                IsAccepted = student.IsAccepted,
-                BasicUser = new BasicUserDTO
-                {
-                    Id = student.UserId,
-                    FirstName = student.User.FirstName,
-                    LastName = student.User.LastName,
-                    Email = HiddenFromCaller ? null : student.User.Email,
-                    UserName = student.User.UserName,
-                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
-                }
-            })).ToList();
-
+            return await DescribeAllAsync(records, !HiddenFromCaller, withDetail);
         }
 
         public async Task<IEnumerable<StudentResponseDTO>> GetStudentsByCityService(string city)
@@ -384,28 +332,7 @@ namespace MIO.Infrastructure.Services
                 .ToListAsync();
            var withDetail = await StudentsWithDetailForCallerAsync();
 
-
-            return records.Select(student => Scoped(withDetail, new StudentResponseDTO
-            {
-                Id = student.Id,
-                GradeLevel = student.GradeLevel,
-                City = student.City,
-                SchoolName = student.SchoolName,
-                NationalId = HiddenFromCaller ? null : student.NationalId,
-                ProblemSolved = student.ProblemSolved,
-                Score = student.Score,
-                JoinYear = student.JoinYear,
-                IsAccepted = student.IsAccepted,
-                BasicUser = new BasicUserDTO
-                {
-                    Id = student.UserId,
-                    FirstName = student.User.FirstName,
-                    LastName = student.User.LastName,
-                    Email = HiddenFromCaller ? null : student.User.Email,
-                    UserName = student.User.UserName,
-                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
-                }
-            })).ToList();
+            return await DescribeAllAsync(records, !HiddenFromCaller, withDetail);
         }
 
         public async Task<StudentResponseDTO?> AcceptStudentService(int studentId)
@@ -451,27 +378,7 @@ namespace MIO.Infrastructure.Services
             }
 
 
-            return  new StudentResponseDTO
-            {
-                Id = student.Id,
-                GradeLevel = student.GradeLevel,
-                City = student.City,
-                SchoolName = student.SchoolName,
-                NationalId = HiddenFromCaller ? null : student.NationalId,
-                ProblemSolved = student.ProblemSolved,
-                Score = student.Score,
-                JoinYear = student.JoinYear,
-                IsAccepted = student.IsAccepted,
-                BasicUser = new BasicUserDTO
-                {
-                    Id = student.UserId,
-                    FirstName = student.User.FirstName,
-                    LastName = student.User.LastName,
-                    Email = HiddenFromCaller ? null : student.User.Email,
-                    UserName = student.User.UserName,
-                    PhoneNumber = HiddenFromCaller ? null : student.User.PhoneNumber
-                }
-            };
+            return (await DescribeAllAsync([student], !HiddenFromCaller, await StudentsWithDetailForCallerAsync()))[0];
         }
     }
 }
