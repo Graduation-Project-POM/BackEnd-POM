@@ -21,7 +21,7 @@ public class ProblemStudent
     public string? SubmittedSolutionText { get; set; }
     public string? SubmittedSolutionPhotoKey { get; set; }
 
-    public DateTime SubmittedAt { get; set; } = DateTime.UtcNow;
+    public DateTime SubmittedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
 
     public int? Score { get; set; }
     public string? Feedback { get; set; }

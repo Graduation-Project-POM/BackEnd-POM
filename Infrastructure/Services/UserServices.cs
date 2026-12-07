@@ -58,32 +58,66 @@ namespace MIO.Infrastructure.Services
 
             Security.CreatePasswordHash(password, out byte[] passwordHash, out byte[] passwordSalt);
 
-            var user = new User
+            // BUG-09 R1: the account and its role profile are created in one transaction, so a
+            // failure never leaves an account without its profile. The checks above cannot stop
+            // two simultaneous requests; the unique indexes do, and the rejection is reported as
+            // the matching conflict (EMAIL_EXISTS, PHONE_EXISTS, USERNAME_EXISTS). A generated
+            // username that another request took a moment ago is generated again under the same
+            // rule (next free suffix), a bounded number of times. Other failures are not conflicts.
+            var userNameGenerated = string.IsNullOrWhiteSpace(userDTO.UserName);
+            User user;
+            for (var attempt = 1; ; attempt++)
             {
-                FirstName = userDTO.FirstName,
-                MiddleName = userDTO.MiddleName,
-                LastName = userDTO.LastName,
-                Email = userDTO.Email,
-                UserName = userName,
-                PasswordHash = passwordHash,
-                PasswordSalt = passwordSalt,
-                PhoneNumber = phoneNumber,
-                Gender = userDTO.Gender,
-                ProfileImageUrl = profileImage,
-                IsActive = userDTO.IsActive ?? true,
-                CreatedAt = _time.GetUtcNow().UtcDateTime,
-                LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
-                RoleID = userDTO.RoleID,
-                // Created by an administrator, but that proves nothing about the e-mail
-                // address: the account cannot be used until its owner confirms it.
-                EmailVerifiedAt = null,
-                EmailVerificationExempt = false,
-                MustChangePassword = passwordSupplied
-            };
+                user = new User
+                {
+                    FirstName = userDTO.FirstName,
+                    MiddleName = userDTO.MiddleName,
+                    LastName = userDTO.LastName,
+                    Email = userDTO.Email,
+                    UserName = userName,
+                    PasswordHash = passwordHash,
+                    PasswordSalt = passwordSalt,
+                    PhoneNumber = phoneNumber,
+                    Gender = userDTO.Gender,
+                    ProfileImageUrl = profileImage,
+                    IsActive = userDTO.IsActive ?? true,
+                    CreatedAt = _time.GetUtcNow().UtcDateTime,
+                    LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
+                    RoleID = userDTO.RoleID,
+                    // Created by an administrator, but that proves nothing about the e-mail
+                    // address: the account cannot be used until its owner confirms it.
+                    EmailVerifiedAt = null,
+                    EmailVerificationExempt = false,
+                    MustChangePassword = passwordSupplied
+                };
 
-            _dbContext.Users.Add(user);
-            await SaveUserChangesAsync();
-            await EnsureRoleProfile(user);
+                await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+                try
+                {
+                    _dbContext.Users.Add(user);
+                    await _dbContext.SaveChangesAsync();
+                    await EnsureRoleProfile(user);
+                    await transaction.CommitAsync();
+                    break;
+                }
+                catch (DbUpdateException ex) when (UniqueViolations.Any(ex))
+                {
+                    await transaction.RollbackAsync();
+                    _dbContext.ChangeTracker.Clear();
+                    if (PhoneNumbers.IsDuplicatePhone(ex))
+                        throw PhoneNumberInUse();
+                    if (UniqueViolations.Is(ex, UniqueViolations.UserEmail))
+                        throw EmailInUse();
+                    if (UniqueViolations.Is(ex, UniqueViolations.UserName) && userNameGenerated && attempt < MaxGeneratedUserNameAttempts)
+                    {
+                        userName = await ResolveUserName(userDTO);   // also reports an address taken meanwhile
+                        continue;
+                    }
+                    if (UniqueViolations.Is(ex, UniqueViolations.UserName))
+                        throw UserNameInUse();
+                    throw;
+                }
+            }
 
             if (passwordSupplied)
                 await _links.SendVerificationAsync(user);
@@ -107,6 +141,16 @@ namespace MIO.Infrastructure.Services
         private static AppException PhoneNumberInUse() =>
             new("PHONE_EXISTS", "This phone number is already registered to another account", StatusCodes.Status409Conflict);
 
+        private static AppException EmailInUse() =>
+            new("EMAIL_EXISTS", "Email is already in use", StatusCodes.Status409Conflict);
+
+        private static AppException UserNameInUse() =>
+            new("USERNAME_EXISTS", "Username already exists", StatusCodes.Status409Conflict);
+
+        // BUG-09 R1: how often a generated username is generated again after another request
+        // took it at the same moment (each attempt sees the other request's committed name).
+        private const int MaxGeneratedUserNameAttempts = 5;
+
         // SaveChanges for writes that set a phone number. The pre-check above
         // can't stop two simultaneous requests for the same number; the unique
         // index does, and this turns that rejection into the same friendly error.
@@ -127,13 +171,13 @@ namespace MIO.Infrastructure.Services
         private async Task<string> ResolveUserName(CreateUserDTO userDTO)
         {
             if (await _dbContext.Users.AnyAsync(u => u.Email == userDTO.Email))
-                throw new AppException("EMAIL_EXISTS", "Email is already in use", StatusCodes.Status409Conflict);
+                throw EmailInUse();
 
             if (!string.IsNullOrWhiteSpace(userDTO.UserName))
             {
                 var requested = userDTO.UserName.Trim();
                 if (await _dbContext.Users.AnyAsync(u => u.UserName == requested))
-                    throw new AppException("USERNAME_EXISTS", "Username already exists", StatusCodes.Status409Conflict);
+                    throw UserNameInUse();
                 return requested;
             }
 
@@ -192,7 +236,8 @@ namespace MIO.Infrastructure.Services
                     City = "",
                     SchoolName = "",
                     NationalId = "",
-                    IsAccepted = accepted
+                    IsAccepted = accepted,
+                    JoinYear = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime)   // UTC date (BUG-20)
                 });
                 await _dbContext.SaveChangesAsync();
             }
@@ -272,41 +317,65 @@ namespace MIO.Infrastructure.Services
                 return new CreatedUserResult { User = null, ActivationLinkSent = false };
             }
             var phoneNumber = normalizedPhone;
+            var userNameGenerated = string.IsNullOrWhiteSpace(userDTO.UserName);
 
-            var user = new User
+            User user;
+            for (var attempt = 1; ; attempt++)
             {
-                FirstName = userDTO.FirstName,
-                MiddleName = userDTO.MiddleName,
-                LastName = userDTO.LastName,
-                Email = userDTO.Email,
-                UserName = userName,
-                PasswordHash = passwordHash,
-                PasswordSalt = passwordSalt,
-                PhoneNumber = phoneNumber,
-                Gender = userDTO.Gender,
-                ProfileImageUrl = string.Empty,
-                IsActive = true,
-                CreatedAt = _time.GetUtcNow().UtcDateTime,
-                LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
-                RoleID = userDTO.RoleID
-            };
+                user = new User
+                {
+                    FirstName = userDTO.FirstName,
+                    MiddleName = userDTO.MiddleName,
+                    LastName = userDTO.LastName,
+                    Email = userDTO.Email,
+                    UserName = userName,
+                    PasswordHash = passwordHash,
+                    PasswordSalt = passwordSalt,
+                    PhoneNumber = phoneNumber,
+                    Gender = userDTO.Gender,
+                    ProfileImageUrl = string.Empty,
+                    IsActive = true,
+                    CreatedAt = _time.GetUtcNow().UtcDateTime,
+                    LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
+                    RoleID = userDTO.RoleID
+                };
 
-            _dbContext.Users.Add(user);
-            try
-            {
-                await _dbContext.SaveChangesAsync();
+                // BUG-09 R1: the account and its (pending) profile are created together or not at all.
+                await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+                try
+                {
+                    _dbContext.Users.Add(user);
+                    await _dbContext.SaveChangesAsync();
+                    // Public registration → first the address has to be confirmed, then an admin
+                    // approves on the Approvals page.
+                    await EnsureRoleProfile(user, accepted: false);
+                    await transaction.CommitAsync();
+                    break;
+                }
+                catch (DbUpdateException ex) when (UniqueViolations.Any(ex))
+                {
+                    // Two requests for the same address, phone number or name at the same moment:
+                    // the unique indexes let exactly one through. The other one gets the generic
+                    // answer as well — except a generated username that another request took a
+                    // moment ago, which is generated again (bounded). Only uniqueness conflicts are
+                    // treated this way; any other failure is not hidden behind the generic answer.
+                    await transaction.RollbackAsync();
+                    _dbContext.ChangeTracker.Clear();
+                    if (UniqueViolations.Is(ex, UniqueViolations.UserName) && userNameGenerated && attempt < MaxGeneratedUserNameAttempts)
+                    {
+                        try
+                        {
+                            userName = await ResolveUserName(userDTO);
+                        }
+                        catch (AppException again) when (again.ErrorCode == "EMAIL_EXISTS")
+                        {
+                            return new CreatedUserResult { User = null, ActivationLinkSent = false };
+                        }
+                        continue;
+                    }
+                    return new CreatedUserResult { User = null, ActivationLinkSent = false };
+                }
             }
-            catch (DbUpdateException)
-            {
-                // Two requests for the same address, phone number or name at the same moment:
-                // the unique indexes let exactly one through. The other one gets the generic
-                // answer as well.
-                _dbContext.Entry(user).State = EntityState.Detached;
-                return new CreatedUserResult { User = null, ActivationLinkSent = false };
-            }
-            // Public registration → first the address has to be confirmed, then an admin
-            // approves on the Approvals page.
-            await EnsureRoleProfile(user, accepted: false);
             await _links.SendVerificationAsync(user);
             return new CreatedUserResult { User = user, ActivationLinkSent = false };
         }

@@ -95,6 +95,8 @@ public class GroupController : ControllerBase
     // GET /group/5/students — members of the group may view its roster.
     [HttpGet("{id}/students")]
     [Authorize(Policy = "GroupMemberOrAdminOrTrainer")]
+    // 7-D13: the content depends on the caller's role (real names vs usernames); never cached.
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<IEnumerable<GroupStudentDto>>> GetStudents(int id)
     {
         var students = await _groupService.GetStudentsAsync(id);

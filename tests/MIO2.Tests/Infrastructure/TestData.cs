@@ -70,7 +70,7 @@ public sealed class TestData(PmoApiFactory factory)
                 var student = new Student
                 {
                     UserId = user.Id, GradeLevel = "10", City = "Testville", SchoolName = "Synthetic School",
-                    NationalId = "900000001", IsAccepted = accepted,
+                    NationalId = "900000001", IsAccepted = accepted, JoinYear = DateOnly.FromDateTime(now),
                 };
                 db.Students.Add(student);
                 await db.SaveChangesAsync();
@@ -90,11 +90,12 @@ public sealed class TestData(PmoApiFactory factory)
 
     public Task<int> CreateGroupAsync(TestUser? trainer, params TestUser[] students) => Db(async db =>
     {
-        var group = new Group { Name = Unique("group"), TrainerId = trainer?.TrainerId };
+        var today = DateOnly.FromDateTime(factory.Clock.UtcNow);   // entities have no date initializers (BUG-20)
+        var group = new Group { Name = Unique("group"), TrainerId = trainer?.TrainerId, StartDate = today };
         db.Groups.Add(group);
         await db.SaveChangesAsync();
         foreach (var student in students)
-            db.GroupStudents.Add(new GroupStudent { GroupId = group.Id, StudentId = student.StudentId!.Value });
+            db.GroupStudents.Add(new GroupStudent { GroupId = group.Id, StudentId = student.StudentId!.Value, JoinDate = today });
         await db.SaveChangesAsync();
         return group.Id;
     });
@@ -118,6 +119,7 @@ public sealed class TestData(PmoApiFactory factory)
                 IsDeleted = deleted,
                 DeletedAt = deleted ? factory.Clock.UtcNow : null,
                 CreatedAt = factory.Clock.UtcNow,
+                UpdatedAt = factory.Clock.UtcNow,
             };
             db.Problems.Add(problem);
             await db.SaveChangesAsync();
@@ -145,7 +147,7 @@ public sealed class TestData(PmoApiFactory factory)
             };
             contest.Problems.Add(problem!);
             db.Contests.Add(contest);
-            db.GroupContests.Add(new GroupContest { GroupId = groupId, Contest = contest });
+            db.GroupContests.Add(new GroupContest { GroupId = groupId, Contest = contest, AddDate = DateOnly.FromDateTime(now) });
             await db.SaveChangesAsync();
             return contest.Id;
         });

@@ -7,7 +7,7 @@ public class Group
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public DateOnly StartDate { get; set; } = DateOnly.FromDateTime(DateTime.Now);
+    public DateOnly StartDate { get; set; }   // set from TimeProvider (UTC date) by the service that creates it (BUG-20)
 
     public int? TrainerId { get; set; }
 

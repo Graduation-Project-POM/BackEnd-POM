@@ -17,6 +17,7 @@ namespace MIO2.Infrastructure.Services
         private readonly S3Settings _settings;
         private readonly ILogger<S3Service> _logger;
         private readonly Lazy<IAmazonS3> _s3;
+        private readonly TimeProvider _time;
 
         public bool IsConfigured =>
             !string.IsNullOrWhiteSpace(_settings.AccessKey) &&
@@ -26,8 +27,9 @@ namespace MIO2.Infrastructure.Services
             !_settings.AccessKey.StartsWith("dummy", StringComparison.OrdinalIgnoreCase) &&
             !_settings.SecretKey.StartsWith("dummy", StringComparison.OrdinalIgnoreCase);
 
-        public S3Service(IOptions<S3Settings> options, ILogger<S3Service> logger)
+        public S3Service(IOptions<S3Settings> options, ILogger<S3Service> logger, TimeProvider time)
         {
+            _time = time;
             _settings = options.Value;
             _logger = logger;
             // Created on first use only, so a host without AWS settings never builds a client.
@@ -73,7 +75,7 @@ namespace MIO2.Infrastructure.Services
                 Key = key,
                 Verb = HttpVerb.GET,
                 Protocol = Protocol.HTTPS,
-                Expires = DateTime.UtcNow.Add(lifetime),
+                Expires = ExpiresAt(_time, lifetime),
             };
             request.ResponseHeaderOverrides.ContentType = contentType;
             request.ResponseHeaderOverrides.ContentDisposition = "inline";
@@ -90,10 +92,13 @@ namespace MIO2.Infrastructure.Services
                 Key = key,
                 Verb = HttpVerb.PUT,
                 Protocol = Protocol.HTTPS,
-                Expires = DateTime.UtcNow.Add(lifetime),
+                Expires = ExpiresAt(_time, lifetime),
                 ContentType = contentType,
             });
         }
+
+        // BUG-20: link expiry is measured on the application clock (TimeProvider), in UTC.
+        public static DateTime ExpiresAt(TimeProvider time, TimeSpan lifetime) => time.GetUtcNow().UtcDateTime.Add(lifetime);
 
         private string Sign(GetPreSignedUrlRequest request)
         {

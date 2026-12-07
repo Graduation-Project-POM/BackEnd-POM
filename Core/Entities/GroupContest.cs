@@ -12,5 +12,5 @@ public class GroupContest
     public int ContestId { get; set; }
     public Contest Contest { get; set; }
 
-    public DateOnly AddDate { get; set; } = DateOnly.FromDateTime(DateTime.Now);
+    public DateOnly AddDate { get; set; }   // set from TimeProvider (UTC date) by the service that creates it (BUG-20)
 }

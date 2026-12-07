@@ -28,9 +28,9 @@ public class Problem
     [MaxLength(500)]
     public string? PhotoFileKey { get; set; }
     [Required]
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
     [Required]
-    public DateTime? UpdatedAt { get; set; }= DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
 
     public bool IsPublished { get; set; }
 

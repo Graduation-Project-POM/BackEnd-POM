@@ -52,6 +52,11 @@ public class ContestService:IContestService
         if (createContestDTO.GroupId <= 0)
             throw new AppException("GROUP_REQUIRED", "A contest must be assigned to a group.", StatusCodes.Status400BadRequest);
 
+        // BUG-09 R3: the group is read and the contest linked under the group lock, so a
+        // simultaneous archival of the group cannot leave an archived group with a new contest.
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+        await _stats.LockGroupsAsync([createContestDTO.GroupId]);
+
         var group = await _dbContext.Groups
             .FirstOrDefaultAsync(g => g.Id == createContestDTO.GroupId);
         if (group == null)
@@ -88,8 +93,9 @@ public class ContestService:IContestService
         // Create the contest and link it to the group in one transaction so the
         // contest always appears inside its assigned group.
         _dbContext.Contests.Add(contest);
-        _dbContext.GroupContests.Add(new GroupContest { Group = group, Contest = contest });
+        _dbContext.GroupContests.Add(new GroupContest { Group = group, Contest = contest, AddDate = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime) });
         await _dbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
         return contest;
 
     }
@@ -482,6 +488,13 @@ public class ContestService:IContestService
         if (trainerId == null && !isAdmin)
             throw new AppException("You must be a Trainer to update a contest", StatusCodes.Status403Forbidden);
 
+        // BUG-09 R4: the whole edit is one transaction under the contest lock (exclusive), the
+        // same lock cancellation, linking to a group and every submission take. The contest, its
+        // state, problems and group are read under the lock, so a simultaneous edit, move or
+        // cancellation cannot interleave, and a failure at any point leaves nothing changed.
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+        await _stats.LockContestAsync(contestId, exclusive: true);
+
         var contest = await _dbContext.Contests
             .Include(c => c.Problems)
             .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
@@ -515,20 +528,25 @@ public class ContestService:IContestService
                 "A contest is cancelled with the cancel action, not by editing its status.",
                 StatusCodes.Status400BadRequest);
 
+        // 7-D5 (BUG-18): an omitted or null title keeps the current one; an empty or
+        // whitespace-only title is refused instead of being silently ignored.
+        if (dto.Title != null && string.IsNullOrWhiteSpace(dto.Title))
+            throw new AppException(
+                "TITLE_REQUIRED",
+                "A contest title cannot be empty.",
+                StatusCodes.Status400BadRequest);
+
         if (state == ContestStatus.Running)
         {
             await ApplyRunningContestChangesAsync(contest, dto);
             await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
             return await BuildContestDtoAsync(contest);
         }
 
         // ── Upcoming: everything may still change ─────────────────────────────
 
-        if (!string.IsNullOrWhiteSpace(dto.Title))
-            contest.Title = dto.Title;
-
-        if (!string.IsNullOrWhiteSpace(dto.Description))
-            contest.Description = dto.Description;
+        ApplyTitleAndDescription(contest, dto);
 
         if (dto.Difficulty.HasValue)
             contest.Difficulty = dto.Difficulty.Value;
@@ -563,8 +581,18 @@ public class ContestService:IContestService
 
             if (links.Count != 1 || links[0].GroupId != newGroup.Id)
             {
+                // BUG-09 R3/R4: a move takes the locks of the old and the new group (ascending, after
+                // the contest lock) and checks the target's archived state again under them, so it
+                // is serialized with that group's archival and with other links to it.
+                await _stats.LockGroupsAsync(links.Select(l => l.GroupId).Append(newGroup.Id));
+                if (await _dbContext.Groups.AnyAsync(g => g.Id == newGroup.Id && g.IsArchived))
+                    throw new AppException("GROUP_ARCHIVED", "This group is archived and can no longer be changed.", StatusCodes.Status409Conflict);
+            }
+
+            if (links.Count != 1 || links[0].GroupId != newGroup.Id)
+            {
                 _dbContext.GroupContests.RemoveRange(links);
-                _dbContext.GroupContests.Add(new GroupContest { GroupId = newGroup.Id, ContestId = contest.Id });
+                _dbContext.GroupContests.Add(new GroupContest { GroupId = newGroup.Id, ContestId = contest.Id, AddDate = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime) });
             }
         }
 
@@ -598,7 +626,21 @@ public class ContestService:IContestService
         // still hold their title, blocking a new problem with the same name.
         await DeleteOrphanedContestProblemsAsync(removedProblemIds);
 
+        await transaction.CommitAsync();
         return await BuildContestDtoAsync(contest);
+    }
+
+    /// <summary>
+    /// 7-D5 (BUG-18): title — omitted/null keeps it (an empty one was refused above);
+    /// description — omitted/null keeps it, an explicit empty (or whitespace-only) value clears it.
+    /// </summary>
+    private static void ApplyTitleAndDescription(Contest contest, UpdateContestDTO dto)
+    {
+        if (dto.Title != null)
+            contest.Title = dto.Title;
+
+        if (dto.Description != null)
+            contest.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description;
     }
 
     /// <summary>
@@ -643,11 +685,7 @@ public class ContestService:IContestService
                 $"Not allowed now: {string.Join(", ", locked)}.",
                 StatusCodes.Status409Conflict);
 
-        if (!string.IsNullOrWhiteSpace(dto.Title))
-            contest.Title = dto.Title;
-
-        if (!string.IsNullOrWhiteSpace(dto.Description))
-            contest.Description = dto.Description;
+        ApplyTitleAndDescription(contest, dto);
 
         if (dto.EndAt.HasValue)
             contest.EndAt = dto.EndAt.Value;
@@ -772,6 +810,11 @@ public class ContestService:IContestService
         if (trainerId == null && !isAdmin)
             throw new AppException("You must be a Trainer to delete a contest", StatusCodes.Status403Forbidden);
 
+        // BUG-09 R4: archival is serialized with edits, moves, cancellation and linking to a
+        // group (contest lock, exclusive); the contest is read under the lock.
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+        await _stats.LockContestAsync(contestId, exclusive: true);
+
         var contest = await _dbContext.Contests
             .FirstOrDefaultAsync(c => c.Id == contestId && !c.IsDeleted);
 
@@ -795,6 +838,7 @@ public class ContestService:IContestService
         contest.IsDeleted = true;
         contest.DeletedAt = _time.GetUtcNow().UtcDateTime;
         await _dbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     /// <summary>

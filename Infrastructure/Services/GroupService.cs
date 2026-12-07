@@ -90,7 +90,9 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         {
             Name = dto.Name,
             Description = dto.Description,
-            TrainerId = trainerId
+            TrainerId = trainerId,
+            // BUG-20: dates are UTC dates taken from the injected clock.
+            StartDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)
         };
 
         db.Groups.Add(group);
@@ -208,6 +210,14 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         if (group.IsArchived)
             return true;
 
+        // BUG-09 R3: archiving is serialized with adding contests and members to this group
+        // (the group lock); its state and open contests are read again under the lock.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await stats.LockGroupsAsync([id]);
+        await db.Entry(group).ReloadAsync();
+        if (group.IsArchived)
+            return true;
+
         var now = time.GetUtcNow().UtcDateTime;
         var open = await db.Contests
             .Where(c => !c.IsDeleted && c.Status != MIO.Core.Enums.ContestStatus.Cancelled && c.EndAt > now &&
@@ -230,6 +240,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         group.IsArchived = true;
         group.ArchivedAt = now;
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return true;
     }
 
@@ -259,11 +270,19 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         var members = await db.GroupStudents
             .Where(gs => gs.GroupId == groupId)
-            .Select(gs => new { gs.StudentId, gs.Student.User.UserName, gs.JoinDate })
+            .Select(gs => new { gs.StudentId, gs.Student.User.UserName, gs.Student.User.FirstName, gs.Student.User.LastName, gs.JoinDate })
             .ToListAsync();
 
+        // 7-D13 (BUG-12): FullName is the real name only for an administrator and for the trainer
+        // of this group (EnsureCanViewGroupAsync admitted no other trainer). A student member sees
+        // classmates by username, as before: real names of peers are never shown to students.
+        var realNames = currentUser.Role is "Admin" or "Trainer";
         return members
-            .Select(m => new GroupStudentDto(m.StudentId, m.UserName, m.JoinDate, solved.GetValueOrDefault(m.StudentId)))
+            .Select(m => new GroupStudentDto(
+                m.StudentId,
+                realNames ? (m.FirstName + " " + m.LastName).Trim() : m.UserName,
+                m.JoinDate,
+                solved.GetValueOrDefault(m.StudentId)))
             .ToList();
     }
 
@@ -306,6 +325,22 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             await AccountTokenService.LockAccountAsync(db, userId);
         await media.LockAccountWritesAsync(affectedUserIds);
 
+        // BUG-09 R2: one writer per group (after the account and upload locks, as in the global
+        // order). The group's archived state and its current members are read again under the
+        // lock, so a simultaneous request for the same student reports it as already in the
+        // group instead of failing on the unique index, and nobody joins a group being archived.
+        await stats.LockGroupsAsync([groupId]);
+        await EnsureGroupIsActiveAsync(groupId);
+        var joinedMeanwhile = await db.GroupStudents
+            .Where(gs => gs.GroupId == groupId && newStudentIds.Contains(gs.StudentId))
+            .Select(gs => gs.StudentId)
+            .ToListAsync();
+        if (joinedMeanwhile.Count > 0)
+        {
+            alreadyInGroup = alreadyInGroup.Union(joinedMeanwhile).ToList();
+            newStudentIds = newStudentIds.Except(joinedMeanwhile).ToList();
+        }
+
         // Only profiles of accounts that are students now. A profile left over from an
         // earlier role (the account is a trainer or admin today) is not a student.
         var students = await db.Students
@@ -339,10 +374,12 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 $"Deactivated students cannot be added to a group until they are reactivated: {string.Join(", ", deactivated)}.",
                 StatusCodes.Status400BadRequest);
 
+        var joinDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);   // UTC date (BUG-20)
         var groupStudents = students.Select(s => new GroupStudent
         {
             GroupId = groupId,
-            StudentId = s.Id
+            StudentId = s.Id,
+            JoinDate = joinDate
         });
 
         db.GroupStudents.AddRange(groupStudents);
@@ -413,6 +450,15 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             throw new AppException($"Group with ID {groupId} not found", StatusCodes.Status404NotFound);
 
         await EnsureCanManageGroupAsync(groupId);
+
+        // BUG-09 R3: one transaction under the contest lock (exclusive) and then the group lock
+        // (global order: contest lifecycle → group). Everything below is read under both locks,
+        // so two requests can neither link the same contest twice nor put it into two groups,
+        // and a cancellation, a move or the group's archival cannot slip in between.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await stats.LockContestAsync(contestId, exclusive: true);
+        await stats.LockGroupsAsync([groupId]);
+
         await EnsureGroupIsActiveAsync(groupId);
 
         bool contestExists = await db.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted);
@@ -431,8 +477,9 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         if (inAnotherGroup)
             throw new AppException($"Contest {contestId} already belongs to another group", StatusCodes.Status409Conflict);
 
-        db.GroupContests.Add(new GroupContest { GroupId = groupId, ContestId = contestId });
+        db.GroupContests.Add(new GroupContest { GroupId = groupId, ContestId = contestId, AddDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime) });
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return true;
     }
 

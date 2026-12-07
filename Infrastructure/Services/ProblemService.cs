@@ -52,10 +52,19 @@ public class ProblemService : IProblemServices
         catch { return null; }
     }
 
+    // 7-D4 (BUG-10): the examples are stored as one JSON text; its serialized length is capped.
+    public const int MaxSerializedExamplesLength = 20_000;
+
     private static string? SerializeExamples(List<ProblemExampleDto>? examples)
     {
         if (examples == null || examples.Count == 0) return null;
-        return JsonSerializer.Serialize(examples);
+        var json = JsonSerializer.Serialize(examples);
+        if (json.Length > MaxSerializedExamplesLength)
+            throw new AppException(
+                "EXAMPLES_TOO_LONG",
+                $"The examples are too long (at most {MaxSerializedExamplesLength} characters in total).",
+                StatusCodes.Status400BadRequest);
+        return json;
     }
 
     public async Task<IEnumerable<ProblemResponseDTO>> GetAll()
@@ -170,6 +179,8 @@ public class ProblemService : IProblemServices
 
     public async Task<int> Create(CreateProblemDto dto)
     {
+       // 7-D4: validated before anything is read or written.
+       var examplesJson = SerializeExamples(dto.Examples);
        var userID=_currentUser.UserId;
        var isAdmin = _currentUser.Role == "Admin";
        var trainer=await _context.Trainers.FirstOrDefaultAsync(t => t.UserId == userID);
@@ -199,12 +210,13 @@ public class ProblemService : IProblemServices
         var photoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
             MIO.Core.Entities.MediaAttachKind.Problem, _currentUser.UserId);
 
+        var now = _time.GetUtcNow().UtcDateTime;
         var problem = new Problem
         {
             Title = dto.Title,
             Statement = dto.Statement ?? "",
             Constraints = dto.Constraints,
-            Examples = SerializeExamples(dto.Examples),
+            Examples = examplesJson,
             Difficulty = dto.Difficulty,
             Topic = dto.Topic,
             PhotoFileKey = photoFileKey,
@@ -213,7 +225,8 @@ public class ProblemService : IProblemServices
             IsBankVisible = dto.IsBankVisible,
             IsPublished = dto.IsPublished!.Value,
             IsBankProblem = dto.IsBankProblem,
-            CreatedAt = _time.GetUtcNow().UtcDateTime
+            CreatedAt = now,
+            UpdatedAt = now   // as before BUG-20: a new problem starts with UpdatedAt = CreatedAt
         };
 
         _context.Problems.Add(problem);
@@ -225,6 +238,8 @@ public class ProblemService : IProblemServices
 
     public async Task<bool> Update(int id, UpdateProblemDto dto)
     {
+        // 7-D4: validated before anything is read or written.
+        var examplesJson = SerializeExamples(dto.Examples);
         var problem = await _context.Problems.FindAsync(id);
 
         if (problem == null || problem.IsDeleted)
@@ -274,7 +289,7 @@ public class ProblemService : IProblemServices
         problem.Title = dto.Title;
         problem.Statement = dto.Statement ?? problem.Statement;
         problem.Constraints = dto.Constraints;
-        problem.Examples = SerializeExamples(dto.Examples);
+        problem.Examples = examplesJson;
         problem.Difficulty = dto.Difficulty;
         problem.Topic = dto.Topic;
         problem.Points = dto.Points;
@@ -328,6 +343,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             .Where(p => p.ID == rootId || p.OriginProblemId == rootId)
             .MaxAsync(p => p.VersionNumber);
 
+        var versionNow = _time.GetUtcNow().UtcDateTime;
         var version = new Problem
         {
             Title = source.Title,
@@ -345,7 +361,8 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             IsPublished = false,
             OriginProblemId = rootId,
             VersionNumber = latest + 1,
-            CreatedAt = _time.GetUtcNow().UtcDateTime
+            CreatedAt = versionNow,
+            UpdatedAt = versionNow   // as before BUG-20
         };
 
         _context.Problems.Add(version);

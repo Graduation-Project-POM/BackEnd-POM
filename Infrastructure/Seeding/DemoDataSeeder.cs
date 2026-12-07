@@ -43,7 +43,7 @@ public static class DemoDataSeeder
         var stats = new Dictionary<string, int>();
         void Added(string what) => stats[what] = stats.GetValueOrDefault(what) + 1;
 
-        var now = DateTime.UtcNow;
+        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;   // BUG-20
         var today = DateTime.SpecifyKind(now.Date, DateTimeKind.Utc);
 
         // ── Users ──

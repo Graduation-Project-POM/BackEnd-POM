@@ -220,17 +220,32 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
     //
     // Global order (see STATISTICS_AND_COUNTERS_DESIGN.md):
     //   account → contest participation → bank submissions → uploads (+ user row)
-    //   → contest lifecycle → student statistics (ascending id) → problem statistics (ascending id).
+    //   → contest lifecycle → group (ascending id) → student statistics (ascending id)
+    //   → problem statistics (ascending id).
     // Every lock is owned by the current transaction and released when it ends. All
     // application locks of an operation are taken before its first business write.
 
     /// <summary>
     /// Serializes a contest's cancellation (exclusive) against submitting, withdrawing and
     /// grading in it (shared), so a submission either commits before the cancellation or
-    /// sees the contest cancelled.
+    /// sees the contest cancelled. Phase 7 (BUG-09 R3/R4): editing a contest and linking it to
+    /// a group take it exclusively too, so the contest's state and group are read and changed
+    /// by one writer at a time.
     /// </summary>
     public Task LockContestAsync(int contestId, bool exclusive) =>
         AcquireAsync($"pmo:contest-lifecycle:{contestId}", exclusive ? "Exclusive" : "Shared");
+
+    /// <summary>
+    /// Phase 7 (BUG-09 R2/R3): serializes changes to a group's members, its contests and its
+    /// archived state, so membership and contest links are checked and written by one writer
+    /// at a time (no duplicate link, no contest in two groups, nothing added to a group that is
+    /// being archived). Several groups are locked in ascending id order.
+    /// </summary>
+    public async Task LockGroupsAsync(IEnumerable<int> groupIds)
+    {
+        foreach (var id in groupIds.Distinct().Order())
+            await AcquireAsync($"pmo:group:{id}", "Exclusive");
+    }
 
     /// <summary>Takes the statistics locks of the given students, then problems, in ascending id order.</summary>
     public async Task LockAsync(IEnumerable<int> studentIds, IEnumerable<int> problemIds)
