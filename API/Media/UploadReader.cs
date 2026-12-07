@@ -17,10 +17,16 @@ public static class UploadReader
     public static AppException TooLarge() =>
         new("FILE_TOO_LARGE", "The file is too large.", StatusCodes.Status413PayloadTooLarge);
 
-    public static async Task<UploadedFile> ReadSingleFileAsync(HttpRequest request, long maxBytes)
+    /// <summary>P5-Fix: a declared body length over the limit is refused before anything else is done.</summary>
+    public static void RejectDeclaredOversize(HttpRequest request, long maxBytes)
     {
         if (request.ContentLength is long declared && declared > maxBytes + MultipartOverhead)
             throw TooLarge();
+    }
+
+    public static async Task<UploadedFile> ReadSingleFileAsync(HttpRequest request, long maxBytes)
+    {
+        RejectDeclaredOversize(request, maxBytes);
         if (!request.HasFormContentType ||
             !(request.ContentType ?? string.Empty).StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
             throw new AppException("FILE_REQUIRED", "Send the image as multipart/form-data in a field named \"file\".", StatusCodes.Status400BadRequest);

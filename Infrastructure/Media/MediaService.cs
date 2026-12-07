@@ -76,9 +76,13 @@ public sealed partial class MediaService(
         content = Sanitize(content, info);
         var upload = NewUpload(userId, purpose, info.ContentType, info.Extension, content.LongLength, verified: true);
 
-        // Stored-file quota: count and insert under one lock per user, so simultaneous
-        // uploads cannot pass it. The file is written before the row; a failed write
-        // leaves no row, and a failed insert leaves only an unreferenced private file.
+        // Authoritative checks (the earlier ones in BeginUploadAsync were preliminary): count and
+        // insert under one lock per user, so simultaneous uploads cannot pass the quota; the
+        // account row stays update-locked until commit, so a deactivation or deletion either
+        // waits for this upload or is seen by it. Parsing and sanitizing happened before any lock.
+        // The file is written while the locks are held on purpose: writing it earlier would let
+        // refused requests (over quota, deactivated, deleted) leave files behind. A failed write
+        // leaves no row, and a failed insert leaves only an unreferenced private file (report-only).
         await using var transaction = await db.Database.BeginTransactionAsync();
         await LockUserUploadsAsync(userId);
         await EnsureActiveOwnerAsync(userId);
@@ -216,8 +220,33 @@ IF @result < 0 THROW 51000, 'Could not acquire the upload lock.', 1;");
     /// </summary>
     public async Task EnsureActiveOwnerAsync(int userId)
     {
+        // P5-Fix: the account row is read with an update lock held until the transaction ends,
+        // so a deactivation (which updates this row under the account lock) waits until this
+        // write has committed, and a write that starts after the deactivation sees it. Update
+        // locks, not shared ones: a later update of the same row by this transaction (profile
+        // edit) cannot deadlock with a waiting deactivation.
+        var active = await db.Database.SqlQuery<int>(
+            $"SELECT 1 AS Value FROM Users WITH (UPDLOCK, HOLDLOCK, ROWLOCK) WHERE Id = {userId} AND IsActive = 1")
+            .ToListAsync();
+        if (active.Count == 0)
+            throw new AppException("SESSION_REVOKED", "Your session is no longer valid.", StatusCodes.Status401Unauthorized);
+    }
+
+    /// <summary>
+    /// P5-Fix: the cheap refusals of an upload, before its body is read. Authentication,
+    /// role and the active-session check have already run (middleware); the declared length was
+    /// checked by <c>UploadReader.RejectDeclaredOversize</c>. Then: the attempt limiter (OD-68),
+    /// the account is still active, and a preliminary stored-file quota check without a lock.
+    /// The quota and the account are checked again, authoritatively and under the locks, right
+    /// before the file is stored (<see cref="UploadImageAsync"/>): this check only avoids reading,
+    /// inspecting and sanitizing a file that would certainly be refused.
+    /// </summary>
+    public async Task BeginUploadAsync(int userId)
+    {
+        CountAttempt(userId);
         if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.IsActive))
             throw new AppException("SESSION_REVOKED", "Your session is no longer valid.", StatusCodes.Status401Unauthorized);
+        await EnsureStoredQuotaAsync(userId);
     }
 
     /// <summary>

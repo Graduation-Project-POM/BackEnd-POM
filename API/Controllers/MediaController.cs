@@ -44,7 +44,8 @@ public class MediaController(
     [NonAction]
     public async Task<ActionResult> UploadAsync(string purpose)
     {
-        media.CountAttempt(currentUser.UserId);
+        UploadReader.RejectDeclaredOversize(Request, media.Options.MaxImageBytes);
+        await media.BeginUploadAsync(currentUser.UserId);
         var file = await UploadReader.ReadSingleFileAsync(Request, media.Options.MaxImageBytes);
         var result = await media.UploadImageAsync(file.Content, file.FileName, file.ContentType, purpose, currentUser.UserId);
         Response.Headers.CacheControl = "no-store, private";

@@ -32,7 +32,8 @@ namespace MIO2.API.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult> UploadImage()
         {
-            media.CountAttempt(currentUser.UserId);
+            UploadReader.RejectDeclaredOversize(Request, media.Options.MaxImageBytes);
+            await media.BeginUploadAsync(currentUser.UserId);
             var file = await UploadReader.ReadSingleFileAsync(Request, media.Options.MaxImageBytes);
             return Ok(await gallery.UploadImageAsync(file.Content, file.FileName, file.ContentType));
         }

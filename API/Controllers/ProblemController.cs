@@ -32,7 +32,8 @@ public class ProblemsController : ControllerBase
     [Authorize(Roles = "Admin,Trainer,Student")]
     public async Task<ActionResult> UploadImage()
     {
-        _media.CountAttempt(_currentUser.UserId);
+        MIO.API.Media.UploadReader.RejectDeclaredOversize(Request, _media.Options.MaxImageBytes);
+        await _media.BeginUploadAsync(_currentUser.UserId);
         var file = await MIO.API.Media.UploadReader.ReadSingleFileAsync(Request, _media.Options.MaxImageBytes);
         var result = await _media.UploadImageAsync(file.Content, file.FileName, file.ContentType,
             MIO.Core.Entities.MediaPurpose.Content, _currentUser.UserId);
