@@ -4,6 +4,15 @@ using MIO.API.Json;
 using MIO.API.Middlewares;
 using MIO.Infrastructure.Services;
 
+// Internal maintenance (P6-D11): `dotnet run -- reconcile-counters ...` compares (and, only
+// when explicitly asked on a disposable database, repairs) the stored counters, then exits.
+// It runs before the web host exists: no startup task, seeding, HTTP endpoint or e-mail.
+if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.CounterReconciliation.Command)
+{
+    Environment.ExitCode = await MIO.Infrastructure.Maintenance.CounterReconciliation.RunAsync(args[1..], Console.Out);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Delivery links carry their signature in the query string. Request-level hosting logs
