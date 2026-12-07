@@ -1,0 +1,28 @@
+{
+  "comment": "Deterministic test partitions. Each entry is a test class name under the MIO2.Tests namespace. P3c is the complement of all other partitions. A class listed here that does not exist in the inventory makes the inventory check fail. Partitions run one at a time.",
+  "order": ["1", "2", "3a", "3b", "3c"],
+  "partitions": {
+    "1": [
+      "Phase6ConcurrencyTests",
+      "Phase6LockTimeoutTests"
+    ],
+    "2": [
+      "MediaUploadTests", "LocalStorageFailureTests", "MediaQuotaTests", "MediaConfigurationTests", "MediaDeliveryTests",
+      "MediaReferenceTests", "ProfileImageTests", "GalleryTests", "S3ProviderTests", "MediaReportTests",
+      "MediaUploadsMigrationTests", "MediaAccessFollowsRecordTests", "ImageResourceLimitTests", "GalleryVisibilityTests",
+      "ImageSanitizerTests", "ImagePrivacyUploadTests",
+      "CorrectiveJpegAndOrientationTests", "CorrectiveUploadOrderTests",
+      "UploadOwnershipTests", "GalleryPublicationTests", "GalleryAdministratorDeletionTests", "DirectUploadReplacementTests",
+      "ImageValidationScopeTests", "GalleryPublicationMigrationTests",
+      "DirectUploadFailClosedTests", "DirectUploadLocalProviderTests"
+    ],
+    "3a": [
+      "RegistrationEnumerationTests", "RegistrationHardeningTests", "RegistrationRateLimitTests", "LoginAndRegistrationLimitTests",
+      "RateLimitTests", "LastAdministratorTests", "SignInTimingTests", "SignInTimingDistributionTests", "SignInProbeTests",
+      "AccountLinkLimitAndConfigurationTests", "OwnerNoticeLimitTests"
+    ],
+    "3b": [
+      "Phase6StatisticsTests", "Phase6OracleTests", "Phase6FailureInjectionTests", "Phase6ReconciliationCliTests"
+    ]
+  }
+}
