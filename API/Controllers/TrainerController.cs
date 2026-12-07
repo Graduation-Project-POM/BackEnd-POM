@@ -15,22 +15,6 @@ namespace MIO.API.Controllers
 
     public class TrainerController(ITrainerService trainerService) : ControllerBase
     {
-        [HttpPost]
-        [Route("")]
-        [Authorize(Roles ="Admin")]
-        public async Task<ActionResult> createTrainer(CreateTrainerDTO trainerDTO)
-        {
-          
-             var trainer= await trainerService.CreateTrainer(trainerDTO);
-
-            return new OkObjectResult(new
-            {
-                message = "User Created successfully",
-                userId = trainer.Id
-            });
-
-        }
-
         [HttpGet]
         [Route("")]
         [Authorize(Roles ="Admin")]

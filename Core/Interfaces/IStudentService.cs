@@ -9,7 +9,6 @@ namespace MIO.Core.Interfaces
 {
     public interface IStudentService
     {
-        Task<Student?> CreateStudent(CreateStudentDTO studentDTO);
         Task<StudentResponseDTO?> GetStudentByIDService(int studentId);
         Task<IEnumerable<StudentResponseDTO>> GetStudentsService();
         Task<MultipleStudentsResponseDTO> GetMultipleStudentsService(IEnumerable<int> ids);

@@ -38,46 +38,6 @@ namespace MIO.Infrastructure.Services
             _acceptedEmail = acceptedEmail;
         }
 
-        public async Task<Student?> CreateStudent(CreateStudentDTO studentDTO)
-        {
-            var user=await _dbContext.Users.FirstOrDefaultAsync(u=>u.Id==studentDTO.UserId);
-            
-            if (!await _dbContext.Users.AnyAsync(u => u.Id == studentDTO.UserId))
-            {
-                throw new AppException(
-                    "There is no user with the ID you've entered, please create a new user or use another user ID",
-                    StatusCodes.Status404NotFound);
-            }
-
-           
-            if (await _dbContext.Students.AnyAsync(s => s.UserId == studentDTO.UserId))
-            {
-                throw new AppException(
-                    "This user is already a student, choose another user ID",
-                    StatusCodes.Status409Conflict);
-            }
-
-            if (user.RoleID != Role.Student)
-            {
-                throw new AppException("this user is not a student!"
-                    ,StatusCodes.Status409Conflict);
-            }
-           
-
-            var student = new Student
-            {
-                GradeLevel = studentDTO.GradeLevel,
-                City = studentDTO.City,
-                SchoolName = studentDTO.SchoolName,
-                NationalId = studentDTO.NationalId, 
-                UserId = studentDTO.UserId
-            };
-
-            _dbContext.Students.Add(student);
-            await _dbContext.SaveChangesAsync();
-            return student;
-        }
-
         // OD-12: a trainer receives a student's name, school data, account status and
         // results, never the national id, e-mail address or phone number — on every
         // endpoint of this service, lists included.

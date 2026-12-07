@@ -13,45 +13,6 @@ namespace MIO.Infrastructure.Services
     public class TrainerServices(AppDbContext _dbContext,ICurrentUserService _currentUser, IUserService _userService) : ITrainerService
     {
 
-        public async Task<Trainer?> CreateTrainer(CreateTrainerDTO trainerDTO)
-        {
-        var user=await _dbContext.Users.FirstOrDefaultAsync(u=>u.Id==trainerDTO.userId);
-            
-            if(user is null)
-            {
-                throw new AppException("there is no user with the id you've enterd, please create a new user or use another user id"
-                    ,StatusCodes.Status404NotFound);
-            }
-            
-            if (await _dbContext.Trainers.AnyAsync(t => t.UserId == trainerDTO.userId))
-            {
-                throw new AppException("this user is already a trainer, choose another user id"
-                    ,StatusCodes.Status409Conflict);
-            }
-
-                if (user.RoleID != Role.Trainer)
-                {
-                    throw new AppException("this user is not a trainer!"
-                        ,StatusCodes.Status409Conflict);
-                }
-            
-          
-            
-
-            var trainer = new Trainer 
-            { 
-            Specialization=trainerDTO.Specialization,
-            UserId=trainerDTO.userId,
-            
-            };
-
-            _dbContext.Trainers.Add(trainer);
-
-            await _dbContext.SaveChangesAsync();
-
-            return trainer;
-        }
-
         public async Task<TrainerResponseDTO?> GetTrainerByIDService(int TrainerId)
         {
                 var trainer = await _dbContext.Trainers
