@@ -78,7 +78,10 @@ public class MediaUploadTests(ApiFixture api)
         Assert.Equal(bytes.Length, row.SizeBytes);
         Assert.Null(row.AttachedKind);
         Assert.NotNull(row.VerifiedAt);
-        Assert.DoesNotContain(name, row.StorageKey);                     // never derived from the client name
+        // Never derived from the client name: the key is server-generated (folder/yyyy/MM/<32 hex><ext>).
+        // (A plain substring check was flaky: a random name ending in "a" contains "a.webp".)
+        Assert.Matches(@"^[A-Za-z0-9_-]+/\d{4}/\d{2}/[0-9a-f]{32}\.(png|jpg|gif|webp)$", row.StorageKey);
+        Assert.DoesNotContain("/" + name, row.StorageKey);
         var path = Path.Combine(api.Factory.MediaRoot, row.StorageKey.Replace('/', Path.DirectorySeparatorChar));
         Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
         Assert.DoesNotContain("wwwroot", path, StringComparison.OrdinalIgnoreCase);
