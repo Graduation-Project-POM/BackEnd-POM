@@ -30,6 +30,8 @@ public class Phase7ContractTests(ApiFixture api)
         "arabic" => new string('ع', length),
         // Surrogate pairs: each emoji counts as two units, for the cap as for the column.
         "emoji" => string.Concat(Enumerable.Repeat("😀", length / 2)) + (length % 2 == 1 ? "x" : ""),
+        // Mathematical alphanumerics (outside the BMP) mixed with BMP math operators.
+        "math" => string.Concat(Enumerable.Repeat("𝑥∑", length / 3)) + new string('+', length % 3),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -140,7 +142,7 @@ public class Phase7ContractTests(ApiFixture api)
     [MemberData(nameof(CappedFields))]
     public async Task Text_up_to_the_cap_is_stored_unchanged_and_one_more_unit_is_refused_before_any_write(string field, int max)
     {
-        foreach (var (length, kind) in new[] { (max - 1, "latin"), (max, "latin"), (max, "arabic"), (max, "emoji") })
+        foreach (var (length, kind) in new[] { (max - 1, "latin"), (max, "latin"), (max, "arabic"), (max, "emoji"), (max, "math") })
         {
             var target = await TargetAsync(field);
             var value = Text(length, kind);
@@ -149,7 +151,7 @@ public class Phase7ContractTests(ApiFixture api)
             Assert.Equal(value, await target.Read());          // no truncation, no change of the text
         }
 
-        foreach (var kind in new[] { "latin", "arabic", "emoji" })
+        foreach (var kind in new[] { "latin", "arabic", "emoji", "math" })
         {
             var target = await TargetAsync(field);
             var before = await target.Read();
@@ -245,6 +247,65 @@ public class Phase7ContractTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/User/register", Body(Text(100, "latin"), regOk, TestSecrets.UserPassword))).StatusCode);
         Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.UserName == regOk)));
         Assert.Equal(1, await api.WithDbAsync(db => db.Students.CountAsync(s => s.User.UserName == regOk)));
+    }
+
+    [Fact]
+    public async Task Creation_paths_apply_the_same_caps_before_any_write()
+    {
+        var trainerUser = await Data.CreateUserAsync(Role.Trainer);
+        var trainer = await Data.ClientForAsync(trainerUser);
+        var admin = await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin));
+
+        object Problem(string statement, string? constraints) => new
+        {
+            title = "Create cap", topic = "Testing", difficulty = (int)Difficulty.Medium, points = 100, isPublished = true, statement, constraints,
+        };
+        var problems = await api.WithDbAsync(db => db.Problems.CountAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await trainer.PostAsJsonAsync("/api/Problems", Problem(Text(20_001, "arabic"), null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await trainer.PostAsJsonAsync("/api/Problems", Problem("s", Text(5_001, "math")))).StatusCode);
+        Assert.Equal(problems, await api.WithDbAsync(db => db.Problems.CountAsync()));
+        var created = await trainer.PostAsJsonAsync("/api/Problems", Problem(Text(20_000, "arabic"), Text(5_000, "math")));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.ReadJsonAsync()).GetProperty("problemId").GetInt32();
+        Assert.Equal(Text(20_000, "arabic"), await api.WithDbAsync(db => db.Problems.Where(p => p.ID == id).Select(p => p.Statement).SingleAsync()));
+
+        var groups = await api.WithDbAsync(db => db.Groups.CountAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/Group", new { name = Text(151, "latin"), trainerId = trainerUser.TrainerId })).StatusCode);
+        Assert.Equal(groups, await api.WithDbAsync(db => db.Groups.CountAsync()));
+
+        var group = await Data.CreateGroupAsync(trainerUser);
+        var problem = await Data.CreateProblemAsync(trainerUser);
+        var now = F.Clock.UtcNow;
+        var contests = await api.WithDbAsync(db => db.Contests.CountAsync());
+        var tooLong = await trainer.PostAsJsonAsync("/Contest", new
+        {
+            title = Text(201, "emoji"), startAt = now.AddDays(1), endAt = now.AddDays(2), groupId = group, problemIds = new[] { problem },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Equal(contests, await api.WithDbAsync(db => db.Contests.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Ended_and_cancelled_contests_keep_their_existing_refusal_for_any_title()
+    {
+        var trainerUser = await Data.CreateUserAsync(Role.Trainer);
+        var trainer = await Data.ClientForAsync(trainerUser);
+        var ended = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(-2), TimeSpan.FromDays(-1), ContestStatus.Running);
+        var cancelled = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(1), TimeSpan.FromDays(2));
+        Assert.Equal(HttpStatusCode.OK, (await trainer.PostAsync($"/Contest/{cancelled.ContestId}/cancel", null)).StatusCode);
+
+        foreach (var contest in new[] { ended, cancelled })
+        {
+            var title = await api.WithDbAsync(db => db.Contests.Where(c => c.Id == contest.ContestId).Select(c => c.Title).SingleAsync());
+            foreach (var value in new[] { null, "", "   ", "Valid" })
+            {
+                var response = await trainer.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { title = value, description = "x" });
+                Assert.False(response.IsSuccessStatusCode, $"{contest.ContestId} '{value}'");
+                Assert.True((int)response.StatusCode < 500);
+                Assert.NotEqual("TITLE_REQUIRED", await response.ErrorCodeAsync());   // the state decides first
+                Assert.Equal(title, await api.WithDbAsync(db => db.Contests.Where(c => c.Id == contest.ContestId).Select(c => c.Title).SingleAsync()));
+            }
+        }
     }
 
     // ── BUG-12: roster names (7-D13) ───────────────────────────────────────────────────

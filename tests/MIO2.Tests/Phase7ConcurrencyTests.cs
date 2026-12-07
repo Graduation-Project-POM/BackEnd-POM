@@ -194,6 +194,40 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         Assert.Equal(Repetitions, added + refused);
     }
 
+    [Fact]
+    public async Task R2b_overlapping_bulk_additions_add_everyone_once_and_a_refused_request_adds_nobody()
+    {
+        var admin = await AdminAsync();
+        var trainer = await Data.CreateUserAsync(Role.Trainer);
+        for (var i = 0; i < Repetitions; i++)
+        {
+            var group = await Data.CreateGroupAsync(trainer);
+            var a = await Data.CreateUserAsync(Role.Student);
+            var b = await Data.CreateUserAsync(Role.Student);
+            var c = await Data.CreateUserAsync(Role.Student);
+            var r = await RaceAsync(
+                () => admin.PostAsJsonAsync($"/Group/{group}/students", new { studentIds = new[] { a.StudentId, b.StudentId } }),
+                () => admin.PostAsJsonAsync($"/Group/{group}/students", new { studentIds = new[] { b.StudentId, c.StudentId } }));
+            foreach (var x in r) await AssertAllowedAsync(x, "bulk add", HttpStatusCode.OK);
+            var members = await P6.Db(F, db => db.GroupStudents.Where(gs => gs.GroupId == group).Select(gs => gs.StudentId).ToListAsync());
+            Assert.Equal(new[] { a.StudentId!.Value, b.StudentId!.Value, c.StudentId!.Value }.Order(), members.Order());
+
+            // All-or-nothing: a request that names a student awaiting approval adds nobody, even a
+            // student another request is adding at the same moment.
+            var d = await Data.CreateUserAsync(Role.Student);
+            var pending = await Data.CreateUserAsync(Role.Student, accepted: false);
+            var r2 = await RaceAsync(
+                () => admin.PostAsJsonAsync($"/Group/{group}/students", new { studentIds = new[] { d.StudentId, pending.StudentId } }),
+                () => admin.PostAsJsonAsync($"/Group/{group}/students", new { studentIds = new[] { d.StudentId } }));
+            await AssertAllowedAsync(r2[0], "mixed add", HttpStatusCode.BadRequest);
+            Assert.Equal("STUDENT_NOT_ACCEPTED", await r2[0].ErrorCodeAsync());
+            await AssertAllowedAsync(r2[1], "add", HttpStatusCode.OK);
+            Assert.Equal(1, await P6.Db(F, db => db.GroupStudents.CountAsync(gs => gs.GroupId == group && gs.StudentId == d.StudentId)));
+            Assert.Equal(0, await P6.Db(F, db => db.GroupStudents.CountAsync(gs => gs.GroupId == group && gs.StudentId == pending.StudentId)));
+            await AssertConsistentAsync($"R2b #{i}");
+        }
+    }
+
     // ── R3: linking a contest to a group ──────────────────────────────────────────────
 
     private async Task<int> UnlinkedUpcomingContestAsync(TestUser trainer)
