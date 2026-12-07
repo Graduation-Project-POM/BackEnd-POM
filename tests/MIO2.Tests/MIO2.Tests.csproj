@@ -19,4 +19,9 @@
     <ProjectReference Include="..\..\MIO2.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- P5-Fix: synthetic image fixtures (see Fixtures/Images/README.md) -->
+    <None Include="Fixtures\Images\*.jpg;Fixtures\Images\*.png;Fixtures\Images\*.webp" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -92,8 +92,33 @@ public static class MetadataImages
     public static readonly byte[] JfifPlain = Segment(0xE0, [.. "JFIF\0"u8, 1, 2, 0, 0, 1, 0, 1, 0, 0]);
     public static readonly byte[] JfifWithThumbnail = Segment(0xE0, [.. "JFIF\0"u8, 1, 2, 0, 0, 1, 0, 1, 7, 1, .. "THUMBNAIL-PIXELS-XYZW"u8]);
     public static readonly byte[] Jfxx = Segment(0xE0, [.. "JFXX\0"u8, 0x13, .. SecretBytes]);
-    public static readonly byte[] Xmp = Segment(0xE1, [.. "http://ns.adobe.com/xap/1.0/\0"u8, .. Encoding.ASCII.GetBytes("<x:xmpmeta tiff:Orientation='6'>" + Secret + "</x:xmpmeta>")]);
-    public static readonly byte[] ExtendedXmp = Segment(0xE1, [.. "http://ns.adobe.com/xmp/extension/\0"u8, .. SecretBytes]);
+    /// <summary>
+    /// P5-Fix: a well-formed XMP packet (XMP is parsed now, so the fixtures must be real XML; the
+    /// earlier fixtures were raw bytes). It carries the secret as a creator and, optionally,
+    /// tiff:Orientation as an attribute.
+    /// </summary>
+    public static byte[] XmpPacket(int? orientation = null) => Encoding.UTF8.GetBytes(
+        "<?xpacket begin=\"﻿\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">" +
+        "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\"" +
+        " xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"" +
+        (orientation is int o ? $" tiff:Orientation=\"{o}\"" : "") +
+        $" tiff:Make=\"Camera {Secret}\"><dc:creator><rdf:Seq><rdf:li>{Secret}</rdf:li></rdf:Seq></dc:creator>" +
+        "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
+
+    public static byte[] XmpSegment(int? orientation) => Segment(0xE1, [.. "http://ns.adobe.com/xap/1.0/\0"u8, .. XmpPacket(orientation)]);
+
+    /// <summary>One extended-XMP segment carrying a whole packet (GUID, full length, offset 0).</summary>
+    public static byte[] ExtendedXmpSegment(byte[] packet, string guid = "0123456789ABCDEF0123456789ABCDEF", uint? fullLength = null, uint offset = 0, int? take = null)
+    {
+        var header = new byte[8];
+        BinaryPrimitives.WriteUInt32BigEndian(header, fullLength ?? (uint)packet.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), offset);
+        var chunk = packet.Skip((int)offset).Take(take ?? packet.Length).ToArray();
+        return Segment(0xE1, [.. "http://ns.adobe.com/xmp/extension/\0"u8, .. Encoding.ASCII.GetBytes(guid), .. header, .. chunk]);
+    }
+
+    public static readonly byte[] Xmp = XmpSegment(6);
+    public static readonly byte[] ExtendedXmp = ExtendedXmpSegment(XmpPacket());
     public static readonly byte[] Iptc = Segment(0xED, [.. "Photoshop 3.0\0"u8, .. "8BIM"u8, 0x04, 0x04, .. SecretBytes]);
     public static readonly byte[] Comment = Segment(0xFE, SecretBytes);
     public static readonly byte[] Mpf = Segment(0xE2, [.. "MPF\0"u8, .. SecretBytes]);
@@ -184,7 +209,9 @@ public static class MetadataImages
         [0x21, 0xFF, 0x0B, .. Encoding.ASCII.GetBytes(id), 0x03, 0x01, (byte)count, (byte)(count >> 8),
          .. (withBuffering ? new byte[] { 0x05, 0x02, 0x10, 0x00, 0x00, 0x00 } : []), 0x00];
     public static byte[] GifComment() => [0x21, 0xFE, (byte)SecretBytes.Length, .. SecretBytes, 0x00];
-    public static byte[] GifXmp() => [0x21, 0xFF, 0x0B, .. "XMP DataXMP"u8, (byte)SecretBytes.Length, .. SecretBytes, 0x00];
+    /// <summary>GIF XMP as written by XMP tools: raw packet, 257-byte magic trailer, terminator.</summary>
+    public static byte[] GifXmp(int? orientation = null) =>
+        [0x21, 0xFF, 0x0B, .. "XMP DataXMP"u8, .. XmpPacket(orientation), 0x01, .. Enumerable.Range(0, 256).Select(i => (byte)(255 - i)), 0x00];
     public static byte[] GifIcc() => [0x21, 0xFF, 0x0B, .. "ICCRGBG1012"u8, 0x05, .. "ICC-K"u8, 0x00];
     public static byte[] GifPlainText() => [0x21, 0x01, 0x0C, 0, 0, 0, 0, 2, 0, 2, 0, 1, 1, 0, 1, (byte)SecretBytes.Length, .. SecretBytes, 0x00];
 
@@ -346,12 +373,13 @@ public class ImageSanitizerTests
     }
 
     [Fact]
-    public void Jpeg_without_exif_keeps_no_orientation_and_xmp_orientation_is_not_carried_over()
+    public void Jpeg_without_exif_takes_its_orientation_from_xmp_as_an_orientation_only_block()
     {
-        // Browsers apply EXIF orientation only; XMP tiff:Orientation is ignored by them, so dropping it changes nothing visible.
+        // P5-Fix (changed expectation): XMP-only orientation was dropped in Phase 5; it is now
+        // carried over (Metadata Working Group rule), as the minimal block and nothing else.
         var clean = Sanitize(MetadataImages.Jpeg(MetadataImages.JfifPlain, MetadataImages.Xmp));
-        Assert.Equal(1, MetadataImages.JpegOrientation(clean));
-        Assert.Equal(MetadataImages.Jpeg(MetadataImages.JfifPlain), clean);
+        Assert.Equal(6, MetadataImages.JpegOrientation(clean));
+        Assert.Equal(MetadataImages.Jpeg(MetadataImages.JfifPlain, MetadataImages.ExifSegment(ImageSanitizer.OrientationOnlyTiff(6))), clean);
         NoSecrets(clean);
     }
 
@@ -396,7 +424,7 @@ public class ImageSanitizerTests
             .Concat(MetadataImages.PngChunk("tEXt", [.. "Author\0"u8, .. MetadataImages.SecretBytes]))
             .Concat(MetadataImages.PngIccp).Concat(MetadataImages.PngGama)
             .Concat(MetadataImages.PngChunk("zTXt", [.. "Comment\0"u8, 0, .. MetadataImages.Zlib(MetadataImages.SecretBytes)]))
-            .Concat(MetadataImages.PngChunk("iTXt", [.. "XML:com.adobe.xmp\0"u8, 0, 0, 0, 0, .. MetadataImages.SecretBytes]))
+            .Concat(MetadataImages.PngChunk("iTXt", [.. "XML:com.adobe.xmp\0"u8, 0, 0, 0, 0, .. MetadataImages.XmpPacket()]))
             .Concat(MetadataImages.PngChunk("tIME", [0x07, 0xEA, 12, 6, 10, 0, 0]))
             .Concat(exif)
             .Concat(MetadataImages.PngChunk("prVt", MetadataImages.SecretBytes))
@@ -486,7 +514,7 @@ public class ImageSanitizerTests
             MetadataImages.Vp8X(0x20 | 0x08 | 0x04 | 0x10),                                       // ICC, EXIF, XMP, alpha
             iccp, MetadataImages.Vp8L(),
             MetadataImages.WebpChunk("EXIF", [.. "Exif\0\0"u8, .. MetadataImages.Tiff(8)]),       // non-standard prefix accepted
-            MetadataImages.WebpChunk("XMP ", [.. MetadataImages.SecretBytes, (byte)'!']),
+            MetadataImages.WebpChunk("XMP ", [.. MetadataImages.XmpPacket(), .. (MetadataImages.XmpPacket().Length % 2 == 0 ? " "u8.ToArray() : Array.Empty<byte>())]),   // odd size: padded
             MetadataImages.WebpChunk("UNKN", MetadataImages.SecretBytes));
 
         var clean = Sanitize(image);
@@ -514,7 +542,7 @@ public class ImageSanitizerTests
             MetadataImages.AnimationFrame(250, MetadataImages.WebpChunk("ALPH", [0, 1, 2]), MetadataImages.Vp8L()),
             MetadataImages.AnimationFrame(75, MetadataImages.Vp8L()),
             MetadataImages.WebpChunk("EXIF", MetadataImages.Tiff(1)),
-            MetadataImages.WebpChunk("XMP ", MetadataImages.SecretBytes));
+            MetadataImages.WebpChunk("XMP ", MetadataImages.XmpPacket()));
 
         Assert.Equal(original, Sanitize(withMetadata));
     }
@@ -524,7 +552,7 @@ public class ImageSanitizerTests
     {
         Refused(MetadataImages.Riff(MetadataImages.Vp8L(), MetadataImages.WebpChunk("EXIF", MetadataImages.Tiff(6))));
         Assert.Equal(MetadataImages.Riff(MetadataImages.Vp8L()),
-            Sanitize(MetadataImages.Riff(MetadataImages.Vp8L(), MetadataImages.WebpChunk("EXIF", MetadataImages.Tiff(null)), MetadataImages.WebpChunk("XMP ", MetadataImages.SecretBytes))));
+            Sanitize(MetadataImages.Riff(MetadataImages.Vp8L(), MetadataImages.WebpChunk("EXIF", MetadataImages.Tiff(null)), MetadataImages.WebpChunk("XMP ", MetadataImages.XmpPacket()))));
     }
 
     // ── Resource use ────────────────────────────────────────────────────────
