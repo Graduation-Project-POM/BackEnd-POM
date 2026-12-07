@@ -29,12 +29,14 @@ public class ProblemService : IProblemServices
     private readonly ContestAccessService _contests;
     private readonly SystemSettingsService _settings;
     private readonly MIO.Infrastructure.Media.MediaService _media;
+    private readonly StudentStatistics _stats;
 
     public ProblemService(AppDbContext context, ICurrentUserService currentUser, TimeProvider timeProvider,
                           ProblemAccessService access, ContestAccessService contests, SystemSettingsService settings,
-                          MIO.Infrastructure.Media.MediaService media)
+                          MIO.Infrastructure.Media.MediaService media, StudentStatistics stats)
     {
         _media = media;
+        _stats = stats;
         _context = context;
         _currentUser = currentUser;
         _time = timeProvider;
@@ -279,9 +281,7 @@ public class ProblemService : IProblemServices
         problem.IsPublished = dto.IsPublished!.Value;
         problem.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
-        await _context.SaveChangesAsync();
-
-        await _context.RecomputeProblemSolvedAsync(problem.ID);
+        // Editing a problem never changes who solved it, so no counter is touched (Phase 6).
         await _context.SaveChangesAsync();
         return true;
     }
@@ -399,6 +399,12 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
                 "This problem is part of a running contest and can't be deleted until the contest ends. You can still edit it.",
                 StatusCodes.Status409Conflict);
 
+        // Decided under the problem's statistics lock, which every submission to it also
+        // takes: a submission either commits first (and the problem is then kept) or finds
+        // the problem gone.
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await _stats.LockAsync([], [id]);
+
         // A problem with any submission (contest or Problem Bank, graded or not) is
         // soft-deleted: hidden from every problem list and closed to new submissions,
         // while its submissions, grades, contest links and counters stay untouched.
@@ -416,26 +422,16 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             problem.IsDeleted = true;
             problem.DeletedAt = _time.GetUtcNow().UtcDateTime;
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
             return true;
         }
 
-        // No submissions: nothing to preserve, so the row is removed.
-        var affectedStudentIds = await _context.ProblemBankSubmissions
-            .Where(s => s.ProblemId == id).Select(s => s.StudentId)
-            .Union(_context.ProblemStudents.Where(s => s.ProblemId == id).Select(s => s.StudentId))
-            .ToListAsync();
-        var affectedContestIds = await _context.Contests
-            .Where(c => c.Problems.Any(p => p.ID == id))
-            .Select(c => c.Id)
-            .ToListAsync();
-
+        // No submissions: nothing to preserve, so the row is removed. Without submissions no
+        // student or contest result can depend on it, so no counter changes (BUG-21: the
+        // former "affected students" recomputation here could never find anyone).
         _context.Problems.Remove(problem);
         await _context.SaveChangesAsync();
-
-        foreach (var studentId in affectedStudentIds.Distinct())
-            await _context.RecomputeStudentSolvedAsync(studentId);
-        await _context.RecomputeContestSolvedAsync(affectedContestIds);
-        await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         return true;
     }
@@ -478,11 +474,16 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
 
         // Eligibility is checked and the submission written under the participation lock,
         // so removing the student from the group cannot slip in between the check and
-        // the write (see ContestAccessService.AcquireParticipationLockAsync).
+        // the write (see ContestAccessService.AcquireParticipationLockAsync). The contest
+        // lock (shared) orders it against a cancellation: either the submission commits
+        // first and the cancellation then removes its contribution, or it sees the contest
+        // cancelled and stores nothing. The counters change in the same transaction.
         await using (var transaction = await _context.Database.BeginTransactionAsync())
         {
             await _contests.AcquireParticipationLockAsync(student.Id, exclusive: false);
             await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // joins this transaction (OD-75d)
+            await _stats.LockContestAsync(contestId, exclusive: false);
+            await _stats.LockAsync([student.Id], [problemId]);
             await EnsureCanSubmitToContestAsync(contestId, problemId, student.Id);
 
             // One submission per student per problem per contest. Resubmitting edits it —
@@ -514,11 +515,9 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
                 _context.ProblemStudents.Add(submission);
             }
             await _context.SaveChangesAsync();
+            await _stats.RecomputeAsync([student.Id], [problemId]);
             await transaction.CommitAsync();
         }
-
-        await RecomputeAggregatesAsync(problemId, student.Id, contestId);
-        await _context.SaveChangesAsync();
 
         return new SubmitSolutionResponseDto
         {
@@ -635,21 +634,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
                 StatusCodes.Status404NotFound);
 
         await EnsureCanGradeContestAsync(submission.ContestId, contest.TrainerId);
-
-        // A cancelled contest is never graded; its existing grades stay as they are.
-        if (ContestLifecycle.IsCancelled(contest.Status))
-            throw new AppException(
-                "CONTEST_CANCELLED",
-                "This contest was cancelled; its submissions cannot be graded.",
-                StatusCodes.Status409Conflict);
-
-        // End is exclusive for submitting, so grading opens exactly when submitting closes.
-        var now = _time.GetUtcNow().UtcDateTime;
-        if (!ContestLifecycle.HasEnded(contest.EndAt, now))
-            throw new AppException(
-                "CONTEST_NOT_ENDED",
-                "You can grade submissions only after the contest has ended.",
-                StatusCodes.Status403Forbidden);
+        EnsureGradableNow(contest.Status, contest.EndAt);
 
         // A score is always required to grade; feedback alone can't be saved.
         if (dto.Grade == null)
@@ -666,15 +651,58 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
                 $"Grade must be between 0 and {problem.Points} for this problem.",
                 StatusCodes.Status400BadRequest);
 
-        submission.Score = dto.Grade.Value;
-        submission.Feedback = dto.Feedback;
-        submission.GradedAt = _time.GetUtcNow().UtcDateTime;
-        await _context.SaveChangesAsync();
+        // The grade and the student's points are written together, under the contest lock
+        // (shared: a cancellation waits, or has already happened and is seen below) and the
+        // student's statistics lock (two graders of the same student apply one after the other).
+        await using (var transaction = await _context.Database.BeginTransactionAsync())
+        {
+            await _stats.LockContestAsync(submission.ContestId, exclusive: false);
+            await _stats.LockAsync([submission.StudentId], []);
 
-        await RecomputeAggregatesAsync(problem.ID, submission.StudentId, submission.ContestId);
-        await _context.SaveChangesAsync();
+            // Re-read under the locks: the submission may have been withdrawn, and the contest
+            // cancelled or archived, since the checks above.
+            await _context.Entry(submission).ReloadAsync();
+            if (_context.Entry(submission).State == EntityState.Detached)
+                throw new AppException($"Submission with ID {submissionId} not found", StatusCodes.Status404NotFound);
+            var current = await _context.Contests
+                .Where(c => c.Id == submission.ContestId && !c.IsDeleted)
+                .Select(c => new { c.EndAt, c.Status })
+                .FirstOrDefaultAsync()
+                ?? throw new AppException(
+                    "CONTEST_NOT_FOUND",
+                    "The contest this submission belongs to no longer exists or was archived.",
+                    StatusCodes.Status404NotFound);
+            EnsureGradableNow(current.Status, current.EndAt);
+
+            submission.Score = dto.Grade.Value;
+            submission.Feedback = dto.Feedback;
+            submission.GradedAt = _time.GetUtcNow().UtcDateTime;
+            await _context.SaveChangesAsync();
+
+            // A grade changes points only; who solved the problem stays the same.
+            await _stats.RecomputeStudentsAsync([submission.StudentId]);
+            await transaction.CommitAsync();
+        }
 
         return HideContactFromTrainers([MapSubmission(submission, problem.Points)])[0];
+    }
+
+    /// <summary>A cancelled contest is never graded; grading opens when the contest ends.</summary>
+    private void EnsureGradableNow(ContestStatus storedStatus, DateTime endAt)
+    {
+        // Its existing grades stay as they are.
+        if (ContestLifecycle.IsCancelled(storedStatus))
+            throw new AppException(
+                "CONTEST_CANCELLED",
+                "This contest was cancelled; its submissions cannot be graded.",
+                StatusCodes.Status409Conflict);
+
+        // End is exclusive for submitting, so grading opens exactly when submitting closes.
+        if (!ContestLifecycle.HasEnded(endAt, _time.GetUtcNow().UtcDateTime))
+            throw new AppException(
+                "CONTEST_NOT_ENDED",
+                "You can grade submissions only after the contest has ended.",
+                StatusCodes.Status403Forbidden);
     }
 
     public async Task<IEnumerable<SubmissionResponseDto>> GetMySubmissions()
@@ -814,49 +842,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             "Only an admin, the contest's creator or the trainer of its group can grade its submissions.",
             StatusCodes.Status403Forbidden);
 
-    // Recomputes every counter affected by a student's submission to a problem
-    // changing (submitted, deleted, or graded). "Solved" counts submitted
-    // solutions — see SolvedCounters. contestId is the contest of the changed
-    // contest submission (null for Problem Bank changes, which never affect
-    // contest scores).
-    private async Task RecomputeAggregatesAsync(int problemId, int studentId, int? contestId = null)
-    {
-        await _context.RecomputeProblemSolvedAsync(problemId);
-
-        var student = await _context.Students.FindAsync(studentId);
-        if (student != null)
-        {
-            // Every graded contest submission counts once, in the contest it was made
-            // in. The same problem answered in two contests is two separate results.
-            student.TotalPoints = await _context.ProblemStudents
-                .Where(ps => ps.StudentId == studentId && ps.Score != null)
-                .SumAsync(ps => (int?)ps.Score) ?? 0;
-
-            await _context.RecomputeStudentSolvedAsync(studentId);
-        }
-
-        if (contestId == null) return;
-
-        // Per-contest leaderboard row: only this contest's submissions count.
-        var cs = await _context.ContestStudents
-            .FirstOrDefaultAsync(x => x.ContestId == contestId && x.StudentId == studentId);
-        if (cs == null) return;
-
-        var contestProblemIds = await _context.Contests
-            .Where(c => c.Id == contestId)
-            .SelectMany(c => c.Problems.Select(p => p.ID))
-            .ToListAsync();
-
-        cs.Score = await _context.ProblemStudents
-            .Where(ps => ps.ContestId == contestId &&
-                         ps.StudentId == studentId &&
-                         contestProblemIds.Contains(ps.ProblemId) &&
-                         ps.Score != null)
-            .SumAsync(ps => (int?)ps.Score) ?? 0;
-
-        cs.ProblemSolved = await _context.CountContestProblemsSubmittedAsync(studentId, contestId.Value, contestProblemIds);
-    }
-
     private static SubmissionResponseDto MapSubmission(ProblemStudent ps, int problemPoints) => new()
     {
         Id = ps.Id,
@@ -920,6 +905,11 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
         {
             await LockBankSubmissionsAsync(student.Id, problemId);
             await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // joins this transaction (OD-75d)
+            await _stats.LockAsync([student.Id], [problemId]);
+
+            // Re-checked under the problem's statistics lock, which deletion also takes.
+            if (!await _context.Problems.AnyAsync(p => p.ID == problemId && !p.IsDeleted))
+                throw ProblemAccessService.NotFound(problemId);
 
             var limit = await _settings.GetBankSubmissionLimitAsync();
             var used = await CountBankSubmissionsAsync(student.Id, problemId);
@@ -930,11 +920,11 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
                 MIO.Core.Entities.MediaAttachKind.BankSolution, _currentUser.UserId);
             _context.ProblemBankSubmissions.Add(submission);
             await _context.SaveChangesAsync();
+            // A draft changes no statistic (D-04); a published solution may.
+            if (submission.IsPublished)
+                await _stats.RecomputeAsync([student.Id], [problemId]);
             await transaction.CommitAsync();
         }
-
-        await RecomputeAggregatesAsync(problemId, student.Id);
-        await _context.SaveChangesAsync();
 
         return new BankSubmissionResponseDto
         {
@@ -1026,7 +1016,11 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
 
         var restricted = await _access.BankRestrictedProblemIdsAsync();
 
-        var bankRows = await _context.ProblemBankSubmissions
+        // P6-D09: the same qualifying sources as the solved statistics — published bank
+        // solutions and submissions of contests that are not cancelled. Drafts and
+        // cancelled-contest work stay in the student's personal history (My Solutions,
+        // My Submissions); they only do not make a problem "solved".
+        var bankRows = await StudentStatistics.QualifyingBank(_context)
             .Where(s => s.StudentId == student.Id && !restricted.Contains(s.ProblemId))
             .GroupBy(s => s.ProblemId)
             .Select(g => new
@@ -1036,7 +1030,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             })
             .ToListAsync();
 
-        var contestRows = await _context.ProblemStudents
+        var contestRows = await StudentStatistics.QualifyingContest(_context)
             .Where(s => s.StudentId == student.Id)
             .GroupBy(s => s.ProblemId)
             .Select(g => new
@@ -1467,16 +1461,22 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
 
         // OD-21: deleting frees one slot. Same lock as creation, so a deletion and a creation
         // for the same student and problem are applied one after the other.
+        // The counters change in the same transaction, under the statistics locks.
         await using (var transaction = await _context.Database.BeginTransactionAsync())
         {
             await LockBankSubmissionsAsync(submission.StudentId, submission.ProblemId);
+            await _stats.LockAsync([submission.StudentId], [submission.ProblemId]);
+            await _context.Entry(submission).ReloadAsync();
+            if (_context.Entry(submission).State == EntityState.Detached)
+                throw new AppException($"Submission {submissionId} not found", StatusCodes.Status404NotFound);
+
+            var wasPublished = submission.IsPublished;
             _context.ProblemBankSubmissions.Remove(submission);
             await _context.SaveChangesAsync();
+            if (wasPublished)
+                await _stats.RecomputeAsync([submission.StudentId], [submission.ProblemId]);
             await transaction.CommitAsync();
         }
-
-        await RecomputeAggregatesAsync(submission.ProblemId, submission.StudentId);
-        await _context.SaveChangesAsync();
     }
 
     /// <summary>
@@ -1535,12 +1535,22 @@ IF @result < 0 THROW 51000, 'Could not acquire the bank submission lock.', 1;");
             throw new AppException("You can only change your own submissions", StatusCodes.Status403Forbidden);
         await _access.EnsureBankNotRestrictedAsync(submission.ProblemId);
 
+        // A draft does not count as solved, so publishing or hiding changes the counters:
+        // both happen in one transaction, under the same locks as creating and deleting.
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await LockBankSubmissionsAsync(submission.StudentId, submission.ProblemId);
+        await _stats.LockAsync([submission.StudentId], [submission.ProblemId]);
+        await _context.Entry(submission).ReloadAsync();
+        if (_context.Entry(submission).State == EntityState.Detached)
+            throw new AppException($"Submission {submissionId} not found", StatusCodes.Status404NotFound);
+
+        if (submission.IsPublished == isPublished)
+            return;
+
         submission.IsPublished = isPublished;
         await _context.SaveChangesAsync();
-
-        // A draft does not count as solved, so publishing or hiding changes the counters.
-        await RecomputeAggregatesAsync(submission.ProblemId, submission.StudentId);
-        await _context.SaveChangesAsync();
+        await _stats.RecomputeAsync([submission.StudentId], [submission.ProblemId]);
+        await transaction.CommitAsync();
     }
 
     public async Task DeleteContestSubmission(int submissionId)
@@ -1556,15 +1566,25 @@ IF @result < 0 THROW 51000, 'Could not acquire the bank submission lock.', 1;");
         // Deleting and resubmitting would be a way around the "no edits after grading" rule.
         EnsureNotGraded(submission);
 
+        // Same locks as submitting, so a withdrawal is ordered against a cancellation, a
+        // grading and other changes of the same counters, and applied with them at once.
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await _contests.AcquireParticipationLockAsync(myStudentId, exclusive: false);
+        await _stats.LockContestAsync(submission.ContestId, exclusive: false);
+        await _stats.LockAsync([submission.StudentId], [submission.ProblemId]);
+        await _context.Entry(submission).ReloadAsync();
+        if (_context.Entry(submission).State == EntityState.Detached)
+            throw new AppException($"Submission {submissionId} not found", StatusCodes.Status404NotFound);
+        EnsureNotGraded(submission);
+
         // Same window as submitting: a contest submission can only be withdrawn while
         // the contest is running (and not cancelled), not after it has ended.
         await EnsureCanSubmitToContestAsync(submission.ContestId, submission.ProblemId, myStudentId);
 
         _context.ProblemStudents.Remove(submission);
         await _context.SaveChangesAsync();
-
-        await RecomputeAggregatesAsync(submission.ProblemId, submission.StudentId, submission.ContestId);
-        await _context.SaveChangesAsync();
+        await _stats.RecomputeAsync([submission.StudentId], [submission.ProblemId]);
+        await transaction.CommitAsync();
     }
 
     public async Task SetContestSubmissionVisibility(int submissionId, bool isPublished)

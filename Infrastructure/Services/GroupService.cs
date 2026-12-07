@@ -10,7 +10,7 @@ using MIO2.Core.Interfaces;
 namespace MIO.Infrastructure.Services;
 
 public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time, ContestAccessService contestAccess,
-    MIO.Infrastructure.Media.MediaService media) : IGroupService
+    MIO.Infrastructure.Media.MediaService media, StudentStatistics stats) : IGroupService
 {
     // OD-48: students never receive their trainer's e-mail address.
     private bool ShowTrainerEmail => currentUser.Role != "Student";
@@ -252,28 +252,19 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         await EnsureCanViewGroupAsync(groupId);
 
-        // This group's contests — a member's "solved" count is the number of their
-        // submissions made in these contests (to problems still in the contest).
-        // Archived contests are included: archiving never erases a member's work.
-        var groupContestIds = await db.GroupContests
-            .Where(gc => gc.GroupId == groupId)
-            .Select(gc => gc.ContestId)
+        // P6-D08: a member's group-scoped solved count — distinct problems they submitted to
+        // in the contests currently assigned to this group, cancelled contests excluded and
+        // archived ones included. Never the member's global statistics.
+        var solved = await stats.GroupSolvedAsync(groupId);
+
+        var members = await db.GroupStudents
+            .Where(gs => gs.GroupId == groupId)
+            .Select(gs => new { gs.StudentId, gs.Student.User.UserName, gs.JoinDate })
             .ToListAsync();
 
-        return await db.GroupStudents
-            .Where(gs => gs.GroupId == groupId)
-            .Select(gs => new GroupStudentDto(
-                gs.StudentId,
-                gs.Student.User.UserName,
-                gs.JoinDate,
-                // Real count: problems in this group's contests the student
-                // has submitted a solution for.
-                db.ProblemStudents.Count(ps =>
-                    ps.StudentId == gs.StudentId &&
-                    groupContestIds.Contains(ps.ContestId) &&
-                    ps.Contest.Problems.Any(p => p.ID == ps.ProblemId))
-            ))
-            .ToListAsync();
+        return members
+            .Select(m => new GroupStudentDto(m.StudentId, m.UserName, m.JoinDate, solved.GetValueOrDefault(m.StudentId)))
+            .ToList();
     }
 
     public async Task<AddStudentsToGroupResponseDto> AddStudentsAsync(int groupId, AddStudentsToGroupDto dto)

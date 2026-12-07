@@ -9,8 +9,9 @@ public record GroupStudentDto(
     string FullName,
     [Required]
     DateOnly JoinDate,
-    // Number of problems in this group's contests the student has solved
-    // (submitted a solution for). Real, derived from ProblemStudents.
+    // Group-scoped (P6-D08): distinct problems the student submitted to in this group's
+    // contests that are not cancelled (archived ones included). Bank work and contests of
+    // other groups are not counted; this is never the student's global total.
     [Required]
     int ProblemSolved
 );

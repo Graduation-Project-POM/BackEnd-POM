@@ -20,10 +20,12 @@ public class ContestService:IContestService
 
     private readonly TimeProvider _time;
     private readonly ContestAccessService _access;
+    private readonly StudentStatistics _stats;
 
     public ContestService(AppDbContext dbContext,ICurrentUserService currentUserService, TimeProvider timeProvider,
-                          ContestAccessService access)
+                          ContestAccessService access, StudentStatistics stats)
     {
+        _stats = stats;
         _dbContext=dbContext;
         _currentUser=currentUserService;
         _time = timeProvider;
@@ -193,33 +195,76 @@ public class ContestService:IContestService
     }
 
 
+    /// <summary>
+    /// P6-D07: one row per actual participant (a student with a submission in the contest)
+    /// and per legacy enrollment row. ProblemSolved and Score are always computed from the
+    /// contest's own submissions — the legacy ContestStudents counters are kept in the
+    /// database but are never returned as results. A legacy row without a submission is
+    /// listed with zero values and IsParticipant = false; it makes nobody a participant.
+    /// The values are the contest's own historical results, so a cancelled contest still
+    /// shows them here (they do not count in any global statistic).
+    /// </summary>
     public async Task<ContestsStudentsResponseDTO> GetContestsStudents(int contestId)
     {
-        var contest = await _dbContext.Contests
-            .Where(c => c.Id == contestId && !c.IsDeleted)
-            .Select(c => new ContestsStudentsResponseDTO
-                {
-                    ContestStudents = c.ContestStudents.Select(cs => new ContestStudentDto
-                    {
-                        Id = cs.Id,
-                        StudentId = cs.StudentId,
-                        StudentName = cs.Student.User.FirstName + " " + cs.Student.User.LastName,
-                        ContestId = cs.ContestId,
-                        ProblemSolved = cs.ProblemSolved,
-                        Score = cs.Score,
-                        TimeToFinishTheContest = cs.TimeToFinishTheContest
-                    }).ToList()
-                        })
-            .FirstOrDefaultAsync();
-        
-        if (contest == null)
+        if (!await _dbContext.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted))
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
+
+        var results = await ContestResultsAsync(contestId);
+
+        var legacy = await _dbContext.ContestStudents
+            .Where(cs => cs.ContestId == contestId)
+            .Select(cs => new { cs.Id, cs.StudentId, cs.TimeToFinishTheContest })
+            .ToListAsync();
+        var legacyByStudent = legacy.GroupBy(l => l.StudentId).ToDictionary(g => g.Key, g => g.First());
+
+        var studentIds = results.Keys.Union(legacyByStudent.Keys).ToList();
+        var names = await _dbContext.Students
+            .Where(s => studentIds.Contains(s.Id))
+            .Select(s => new { s.Id, Name = s.User.FirstName + " " + s.User.LastName })
+            .ToDictionaryAsync(s => s.Id, s => s.Name);
 
         return new ContestsStudentsResponseDTO
         {
-            ContestStudents=contest.ContestStudents
+            ContestStudents = studentIds
+                .Select(id =>
+                {
+                    legacyByStudent.TryGetValue(id, out var row);
+                    var participated = results.TryGetValue(id, out var r);
+                    return new ContestStudentDto
+                    {
+                        Id = row?.Id ?? 0,
+                        StudentId = id,
+                        StudentName = names.GetValueOrDefault(id, string.Empty),
+                        ContestId = contestId,
+                        ProblemSolved = participated ? r.Solved : 0,
+                        Score = participated ? r.Points : 0,
+                        TimeToFinishTheContest = row?.TimeToFinishTheContest ?? 0,
+                        IsParticipant = participated,
+                    };
+                })
+                .OrderByDescending(x => x.IsParticipant)
+                .ThenBy(x => x.StudentId)
+                .ToList()
         };
     }
+
+    /// <summary>
+    /// Each participant's result in one contest, from its own submissions: distinct problems
+    /// submitted and the sum of their grades. Every submission of the contest counts, also to
+    /// a problem removed from the contest later (P6-D10). One grouped query.
+    /// </summary>
+    private async Task<Dictionary<int, (int Solved, int Points)>> ContestResultsAsync(int contestId) =>
+        (await _dbContext.ProblemStudents
+            .Where(ps => ps.ContestId == contestId)
+            .GroupBy(ps => ps.StudentId)
+            .Select(g => new
+            {
+                StudentId = g.Key,
+                Solved = g.Select(ps => ps.ProblemId).Distinct().Count(),
+                Points = g.Sum(ps => ps.Score) ?? 0
+            })
+            .ToListAsync())
+        .ToDictionary(x => x.StudentId, x => (x.Solved, x.Points));
     
     
     public async Task<List<ProblemResponseDTO>> GetContestProblems(int contestId)
@@ -342,10 +387,11 @@ public class ContestService:IContestService
     {
         var contest = await _dbContext.Contests
             .Where(c => c.Id == contestId && !c.IsDeleted)
-            .Select(c => new { c.TrainerId })
+            .Select(c => new { c.TrainerId, c.Status, c.StartAt, c.CancelledAt })
             .FirstOrDefaultAsync();
         if (contest == null)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
+        var cancelled = ContestLifecycle.IsCancelled(contest.Status);
 
         // Who may look at the leaderboard is a question of its own: a student who is
         // eligible for the contest right now, or staff who manage it. Having taken part
@@ -365,42 +411,36 @@ public class ContestService:IContestService
             throw new AppException("You are not authorized to view this leaderboard", StatusCodes.Status403Forbidden);
         }
 
-        var problemIds = await _dbContext.Contests
-            .Where(c => c.Id == contestId)
-            .SelectMany(c => c.Problems.Select(p => p.ID))
-            .ToListAsync();
+        // P6-D13: a contest cancelled after its start keeps its leaderboard as a read-only
+        // historical result for the same viewers. One cancelled before it started (or at an
+        // unknown time) shows students nothing, like its statements.
+        if (_access.IsStudent && cancelled &&
+            !ContestLifecycle.WasCancelledAfterStart(contest.Status, contest.StartAt, contest.CancelledAt))
+            return new List<ContestLeaderboardEntryDTO>();
 
         // The leaderboard lists the contest's participants: every student who submitted
         // at least one solution in it, once each. Members who never submitted are not
         // listed; a participant who was later removed from the group or deactivated is.
-        var participantIds = await _access.ParticipantIds(contestId).ToListAsync();
-
-        if (participantIds.Count == 0)
+        // Scores come from the contest's own submissions (all of them, P6-D10) — never from
+        // the legacy ContestStudents counters, and never filtered by the global ranking pool.
+        var results = await ContestResultsAsync(contestId);
+        if (results.Count == 0)
             return new List<ContestLeaderboardEntryDTO>();
 
-        // Compute each participant's score live from ProblemStudents so the
-        // leaderboard reflects the latest grades without depending on
-        // ContestStudents.Score being kept in sync.
-        var participants = await _dbContext.Students
-            .Where(s => participantIds.Contains(s.Id))
-            .Select(s => new
-            {
-                StudentId = s.Id,
-                FirstName = s.User.FirstName,
-                LastName = s.User.LastName,
-                Score = _dbContext.ProblemStudents
-                    .Where(ps => ps.ContestId == contestId &&
-                                 ps.StudentId == s.Id &&
-                                 problemIds.Contains(ps.ProblemId) &&
-                                 ps.Score != null)
-                    .Sum(ps => (int?)ps.Score) ?? 0
-            })
-            .ToListAsync();
+        var participantIds = results.Keys.ToList();
+        var participants = (await _dbContext.Students
+                .Where(s => participantIds.Contains(s.Id))
+                .Select(s => new { StudentId = s.Id, s.User.FirstName, s.User.LastName })
+                .ToListAsync())
+            .Select(s => new { s.StudentId, s.FirstName, s.LastName, Score = results[s.StudentId].Points })
+            .ToList();
 
+        // Ties share a rank; names (then id) only fix the order in which tied rows are shown.
         var rows = participants
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.FirstName)
             .ThenBy(x => x.LastName)
+            .ThenBy(x => x.StudentId)
             .ToList();
 
         var leaderboard = new List<ContestLeaderboardEntryDTO>(rows.Count);
@@ -422,7 +462,8 @@ public class ContestService:IContestService
                 Rank = rank,
                 StudentId = r.StudentId,
                 StudentName = $"{r.FirstName} {r.LastName}".Trim(),
-                Score = r.Score
+                Score = r.Score,
+                ContestCancelled = cancelled
             });
         }
 
@@ -547,14 +588,10 @@ public class ContestService:IContestService
             contest.Problems = problems.Concat(keptDeleted).ToList();
         }
 
+        // A change to the problem list moves no statistic (P6-D10): submissions belong to
+        // their contest, and a problem removed later keeps counting. (The former per-row
+        // recomputation of the legacy ContestStudents counters is gone; see PERF-03.)
         await _dbContext.SaveChangesAsync();
-
-        // The contest's problem set changed, so each participant's solved count may too.
-        if (dto.ProblemIds != null)
-        {
-            await _dbContext.RecomputeContestSolvedAsync([contest.Id]);
-            await _dbContext.SaveChangesAsync();
-        }
 
         // Problems created inside a contest (not bank problems) only exist for
         // that contest. Once unlinked they are unreachable from the UI but would
@@ -643,8 +680,46 @@ public class ContestService:IContestService
         if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
             throw new AppException("You are not authorized to cancel this contest", StatusCodes.Status403Forbidden);
 
-        var now = _time.GetUtcNow().UtcDateTime;
-        var state = ContestLifecycle.GetStatus(contest, now);
+        EnsureCancellable(contest);
+
+        // P6-D03/D04 and §24: the cancellation and the removal of the contest's contribution
+        // to every statistic happen in one transaction. The contest lock (exclusive) waits for
+        // submissions, withdrawals and gradings in progress in this contest and keeps new ones
+        // out until the cancellation is committed, after which they see it cancelled.
+        await using (var transaction = await _dbContext.Database.BeginTransactionAsync())
+        {
+            await _stats.LockContestAsync(contestId, exclusive: true);
+
+            // Re-read under the lock: a concurrent cancellation, archival or end may have won.
+            await _dbContext.Entry(contest).ReloadAsync();
+            if (_dbContext.Entry(contest).State == EntityState.Detached || contest.IsDeleted)
+                throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
+            EnsureCancellable(contest);
+
+            // Everyone and everything the contest's submissions count for — taken from the
+            // submissions themselves, not from the current problem list (a submission may be
+            // to a problem removed from the contest later). Stable under the contest lock.
+            var studentIds = await _dbContext.ProblemStudents
+                .Where(ps => ps.ContestId == contestId).Select(ps => ps.StudentId).Distinct().ToListAsync();
+            var problemIds = await _dbContext.ProblemStudents
+                .Where(ps => ps.ContestId == contestId).Select(ps => ps.ProblemId).Distinct().ToListAsync();
+            await _stats.LockAsync(studentIds, problemIds);
+
+            contest.Status = ContestStatus.Cancelled;
+            contest.CancelledAt = _time.GetUtcNow().UtcDateTime;
+            await _dbContext.SaveChangesAsync();
+
+            // Submissions, grades and feedback stay untouched; only the counters change.
+            await _stats.RecomputeAsync(studentIds, problemIds);
+            await transaction.CommitAsync();
+        }
+
+        return await BuildContestDtoAsync(contest);
+    }
+
+    private void EnsureCancellable(Contest contest)
+    {
+        var state = ContestLifecycle.GetStatus(contest, _time.GetUtcNow().UtcDateTime);
 
         if (state == ContestStatus.Cancelled)
             throw ContestCancelled();
@@ -654,12 +729,6 @@ public class ContestService:IContestService
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be cancelled.",
                 StatusCodes.Status403Forbidden);
-
-        contest.Status = ContestStatus.Cancelled;
-        contest.CancelledAt = now;
-        await _dbContext.SaveChangesAsync();
-
-        return await BuildContestDtoAsync(contest);
     }
 
     private static AppException ContestCancelled() =>
@@ -749,18 +818,9 @@ public class ContestService:IContestService
 
         if (orphans.Count == 0) return;
 
-        var orphanIds = orphans.Select(p => p.ID).ToList();
-        var affectedStudentIds = await _dbContext.ProblemBankSubmissions
-            .Where(s => orphanIds.Contains(s.ProblemId)).Select(s => s.StudentId)
-            .Union(_dbContext.ProblemStudents.Where(s => orphanIds.Contains(s.ProblemId)).Select(s => s.StudentId))
-            .ToListAsync();
-
+        // Only problems without any submission are removed, so no counter can change
+        // (BUG-21: the former recomputation of "affected students" here never found anyone).
         _dbContext.Problems.RemoveRange(orphans);
-        await _dbContext.SaveChangesAsync();
-
-        // Their submissions are gone, so those students' solved counts drop.
-        foreach (var studentId in affectedStudentIds.Distinct())
-            await _dbContext.RecomputeStudentSolvedAsync(studentId);
         await _dbContext.SaveChangesAsync();
     }
 

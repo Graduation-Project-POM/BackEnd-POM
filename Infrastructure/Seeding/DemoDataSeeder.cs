@@ -313,33 +313,26 @@ public static class DemoDataSeeder
             commentIds[c.Key] = existing.Id;
         }
 
-        foreach (var problem in problems.Values)
-            await db.RecomputeProblemSolvedAsync(problem.ID);
-
-        foreach (var sid in studentIds.Values)
-        {
-            var student = await db.Students.FindAsync(sid);
-            student!.TotalPoints = await db.ProblemStudents
-                .Where(ps => ps.StudentId == sid && ps.Score != null)
-                .SumAsync(ps => (int?)ps.Score) ?? 0;
-            await db.RecomputeStudentSolvedAsync(sid);
-        }
-
+        // Synthetic legacy enrollment fixtures (ContestStudents): they make nobody a participant
+        // and their counters are not results (P6-D07); they are filled only so the demo data
+        // looks like data created by the old enrollment flow.
         foreach (var (_, contest) in contests)
         {
-            var problemIds = await db.Contests.Where(c => c.Id == contest.Id)
-                .SelectMany(c => c.Problems.Select(p => p.ID)).ToListAsync();
             var rows = await db.ContestStudents.Where(cs => cs.ContestId == contest.Id).ToListAsync();
             foreach (var cs in rows)
             {
-                var subs = db.ProblemStudents.Where(ps => ps.ContestId == contest.Id && ps.StudentId == cs.StudentId && problemIds.Contains(ps.ProblemId));
-                cs.Score = await subs.Where(ps => ps.Score != null).SumAsync(ps => (int?)ps.Score) ?? 0;
-                cs.ProblemSolved = await db.CountContestProblemsSubmittedAsync(cs.StudentId, contest.Id, problemIds);
+                var subs = db.ProblemStudents.Where(ps => ps.ContestId == contest.Id && ps.StudentId == cs.StudentId);
+                cs.Score = await subs.SumAsync(ps => ps.Score) ?? 0;
+                cs.ProblemSolved = await subs.Select(ps => ps.ProblemId).Distinct().CountAsync();
                 var last = await subs.MaxAsync(ps => (DateTime?)ps.SubmittedAt);
                 cs.TimeToFinishTheContest = last == null ? 0 : Math.Round((last.Value - contest.StartAt).TotalMinutes, 1);
             }
         }
         await db.SaveChangesAsync();
+
+        // The stored counters, from the one definition used by the application.
+        await new MIO.Infrastructure.Services.StudentStatistics(db)
+            .RecomputeAsync(studentIds.Values.ToList(), problems.Values.Select(p => p.ID).ToList());
         await tx.CommitAsync();
 
         if (stats.Count == 0)
