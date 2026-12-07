@@ -113,7 +113,7 @@ public class Phase7ContractTests(ApiFixture api)
                 var client = await Data.ClientForAsync(user);
                 return new Target(
                     v => client.PutAsJsonAsync("/User/me", new { firstName = v, lastName = "Synthetic", email = user.Email, userName = user.UserName, profileImageUrl = "" }),
-                    () => api.WithDbAsync(db => db.Users.Where(u => u.Id == user.UserId).Select(u => u.FirstName).SingleAsync()));
+                    () => api.WithDbAsync(db => db.Users.Where(u => u.Id == user.UserId).Select(u => (string?)u.FirstName).SingleAsync()));
             }
             case "student.city":
             {
@@ -121,7 +121,7 @@ public class Phase7ContractTests(ApiFixture api)
                 var client = await Data.ClientForAsync(user);
                 return new Target(
                     v => client.PutAsJsonAsync("/Student/me", new { gradeLevel = "10", city = v, schoolName = "Synthetic School", nationalId = "900000001" }),
-                    () => api.WithDbAsync(db => db.Students.Where(s => s.Id == user.StudentId).Select(s => s.City).SingleAsync()));
+                    () => api.WithDbAsync(db => db.Students.Where(s => s.Id == user.StudentId).Select(s => (string?)s.City).SingleAsync()));
             }
             default: throw new ArgumentOutOfRangeException(nameof(field));
         }
@@ -226,7 +226,7 @@ public class Phase7ContractTests(ApiFixture api)
 
         var ok = "p7len" + Guid.NewGuid().ToString("N")[..10];
         Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/User", Body(Text(100, "arabic"), ok, null))).StatusCode);
-        Assert.Equal(Text(100, "arabic"), await api.WithDbAsync(db => db.Users.Where(u => u.UserName == ok).Select(u => u.FirstName).SingleAsync()));
+        Assert.Equal(Text(100, "arabic"), await api.WithDbAsync(db => db.Users.Where(u => u.UserName == ok).Select(u => (string?)u.FirstName).SingleAsync()));
 
         var tooLong = "p7len" + Guid.NewGuid().ToString("N")[..10];
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/User", Body(Text(101, "latin"), tooLong, null))).StatusCode);
