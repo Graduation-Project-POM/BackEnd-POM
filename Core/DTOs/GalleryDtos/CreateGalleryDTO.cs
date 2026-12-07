@@ -7,6 +7,7 @@ namespace MIO2.Core.DTOs.GalleryDtos
     {
         /// <summary>The fileKey returned by /Gallery/upload or /Gallery/upload-url.</summary>
         [Required]
+        [MaxLength(500)]
         public string? FileKey { get; set; }
 
         [MaxLength(200)]

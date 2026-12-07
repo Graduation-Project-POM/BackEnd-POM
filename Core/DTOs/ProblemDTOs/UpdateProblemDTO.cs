@@ -7,8 +7,10 @@ public class UpdateProblemDto
     [Required, MaxLength(255)]
     public string Title { get; set; }
 
+    [MaxLength(20_000)]
     public string? Statement { get; set; }
 
+    [MaxLength(5_000)]
     public string? Constraints { get; set; }
 
     public List<ProblemExampleDto>? Examples { get; set; }

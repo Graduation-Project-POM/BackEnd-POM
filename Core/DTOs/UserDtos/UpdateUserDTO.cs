@@ -7,24 +7,32 @@ namespace MIO.Core.DTOs.UserDtos
     {
             [Required]
             [MinLength(2)]
+            [MaxLength(100)]
             public required string FirstName { get; set; }
 
+            [MaxLength(100)]
             public string? MiddleName { get; set; }
             [Required]
             [MinLength(2)]
+            [MaxLength(100)]
              public required string LastName { get; set; }
             [Required]
             [EmailAddress]
+            [MaxLength(256)]
             public string Email { get; set; }
             [Required]
             [MinLength(4)]  
+            [MaxLength(64)]
             public required string UserName { get; set; }
             [Phone]
+            [MaxLength(32)]
             public string? PhoneNumber { get; set; }
             public Gender? Gender { get; set; }
 
+            [MaxLength(500)]
             public string ProfileImageUrl { get; set; }
 
+            [MaxLength(1000)]
             public string? Bio { get; set; }
 
             public DateTime LastUpdatedAt { get; set; }

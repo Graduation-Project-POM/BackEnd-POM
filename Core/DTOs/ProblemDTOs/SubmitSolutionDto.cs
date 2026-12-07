@@ -1,8 +1,12 @@
-﻿namespace MIO.Core.DTOs.ProblemDTOs;
+﻿using System.ComponentModel.DataAnnotations;
+
+namespace MIO.Core.DTOs.ProblemDTOs;
 
 public class SubmitSolutionDto
 {
+    [MaxLength(20_000)]
     public string? SolutionText { get; set; }
+    [MaxLength(500)]
     public string? PhotoFileKey { get; set; }
 
     // Required for contest submissions (POST /{id}/submit): the contest the student
