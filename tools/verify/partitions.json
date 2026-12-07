@@ -4,7 +4,8 @@
   "partitions": {
     "1": [
       "Phase6ConcurrencyTests",
-      "Phase6LockTimeoutTests"
+      "Phase6LockTimeoutTests",
+      "Phase7ConcurrencyTests"
     ],
     "2": [
       "MediaUploadTests", "LocalStorageFailureTests", "MediaQuotaTests", "MediaConfigurationTests", "MediaDeliveryTests",
@@ -22,7 +23,7 @@
       "AccountLinkLimitAndConfigurationTests", "OwnerNoticeLimitTests"
     ],
     "3b": [
-      "Phase6StatisticsTests", "Phase6OracleTests", "Phase6FailureInjectionTests", "Phase6ReconciliationCliTests"
+      "Phase6StatisticsTests", "Phase6OracleTests", "Phase6FailureInjectionTests", "Phase6ReconciliationCliTests", "Phase7FailureInjectionTests"
     ]
   }
 }
