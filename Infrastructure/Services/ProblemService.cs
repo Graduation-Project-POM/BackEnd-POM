@@ -86,7 +86,22 @@ public class ProblemService : IProblemServices
             query = query.Where(p => p.IsPublished || (myTrainerId != null && p.TrainerID == myTrainerId));
         }
 
-        var rows = await query.Select(p => new
+        // PERF-02 (7-D8): the counts come from three grouped derived tables joined once, instead of
+        // three correlated subqueries per row. Same predicates as before: every bank submission
+        // (published or not), every contest submission and every comment of the problem.
+        var bankCounts = _context.ProblemBankSubmissions.GroupBy(s => s.ProblemId).Select(g => new { ProblemId = g.Key, N = g.Count() });
+        var contestCounts = _context.ProblemStudents.GroupBy(s => s.ProblemId).Select(g => new { ProblemId = g.Key, N = g.Count() });
+        var commentCounts = _context.ProblemComments.GroupBy(c => c.ProblemId).Select(g => new { ProblemId = g.Key, N = g.Count() });
+
+        var rows = await (
+            from p in query
+            join b in bankCounts on p.ID equals b.ProblemId into bj
+            from b in bj.DefaultIfEmpty()
+            join s in contestCounts on p.ID equals s.ProblemId into sj
+            from s in sj.DefaultIfEmpty()
+            join c in commentCounts on p.ID equals c.ProblemId into cj
+            from c in cj.DefaultIfEmpty()
+            select new
         {
             p.ID,
             p.Title,
@@ -103,9 +118,8 @@ public class ProblemService : IProblemServices
             CanModify = isAdmin || (myTrainerId != null && p.TrainerID == myTrainerId),
             Points = p.Points,
             SolvedCount = p.SolvedCount,
-            SubmissionCount = _context.ProblemBankSubmissions.Count(s => s.ProblemId == p.ID)
-                            + _context.ProblemStudents.Count(s => s.ProblemId == p.ID),
-            CommentCount = _context.ProblemComments.Count(c => c.ProblemId == p.ID)
+            SubmissionCount = ((int?)b.N ?? 0) + ((int?)s.N ?? 0),   // no group row = 0
+            CommentCount = (int?)c.N ?? 0
         }).ToListAsync();
 
         var protectedIds = await _access.ProtectedAmongAsync(rows.Select(r => r.ID).ToList());
