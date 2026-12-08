@@ -55,6 +55,10 @@ builder.Services.AddSwaggerDocumentation();
 
 builder.Services.AddApiRateLimiter();
 
+// The frontend runs on another origin; without this it cannot read how long to
+// wait after a 429 (rate limit) or 503 SERVER_BUSY answer.
+const string RetryAfterHeader = "Retry-After";
+
 builder.Services.AddCors(options =>
 {
     var corsOrigins = builder.Configuration
@@ -67,7 +71,8 @@ builder.Services.AddCors(options =>
             policy
                 .WithOrigins(corsOrigins)
                 .AllowAnyHeader()
-                .AllowAnyMethod();
+                .AllowAnyMethod()
+                .WithExposedHeaders(RetryAfterHeader);
         }
         else
         {
@@ -76,7 +81,8 @@ builder.Services.AddCors(options =>
                     Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
                     (uri.Host == "localhost" || uri.Host == "127.0.0.1"))
                 .AllowAnyHeader()
-                .AllowAnyMethod();
+                .AllowAnyMethod()
+                .WithExposedHeaders(RetryAfterHeader);
         }
     });
 });

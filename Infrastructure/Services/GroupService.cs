@@ -435,7 +435,9 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 gc.AddDate,
                 gc.Contest.StartAt,
                 gc.Contest.EndAt,
-                0
+                0,
+                gc.Contest.Status,
+                gc.Contest.CancelledAt
             ))
             .ToListAsync();
 
@@ -538,7 +540,9 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 gc.AddDate,
                 gc.Contest.StartAt,
                 gc.Contest.EndAt,
-                0
+                0,
+                gc.Contest.Status,
+                gc.Contest.CancelledAt
             ))
             .Distinct()
             .ToListAsync();
@@ -549,8 +553,13 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     private async Task<List<GroupContestDto>> WithParticipantCounts(List<GroupContestDto> contests)
     {
         var counts = await db.CountByContestAsync(contests.Select(c => c.ContestId).Distinct().ToList());
+        var now = time.GetUtcNow().UtcDateTime;
         return contests
-            .Select(c => c with { ParticipantCount = counts.GetValueOrDefault(c.ContestId) })
+            .Select(c => c with
+            {
+                ParticipantCount = counts.GetValueOrDefault(c.ContestId),
+                Status = ContestLifecycle.GetStatus(c.Status, c.StartAt, c.EndAt, now),
+            })
             .ToList();
     }
 

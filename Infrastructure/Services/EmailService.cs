@@ -39,6 +39,15 @@ namespace MIO.Infrastructure.Services
                     HtmlBody = body
                 }.ToMessageBody();
 
+                if (!string.IsNullOrWhiteSpace(_settings.PickupDirectory))
+                {
+                    Directory.CreateDirectory(_settings.PickupDirectory);
+                    var path = Path.Combine(_settings.PickupDirectory,
+                        $"{DateTime.UtcNow:yyyyMMddTHHmmssfff}-{Guid.NewGuid():N}.eml");
+                    await message.WriteToAsync(path);
+                    return true;
+                }
+
                 using var smtp = new SmtpClient();
                 
                 await smtp.ConnectAsync(
