@@ -11,18 +11,17 @@ namespace MIO.Infrastructure.Services
         public static void CreatePasswordHash(string password, out byte[] hash, out byte[] salt)
         {
             
-            salt = RandomNumberGenerator.GetBytes(16);
+            var newSalt = RandomNumberGenerator.GetBytes(16);
 
-            
-            var argon2 = new Argon2id(Encoding.UTF8.GetBytes(password))
+            // Bounded by PasswordHashGate on every path (PERF-04).
+            hash = PasswordHashGate.Hash(() => new Argon2id(Encoding.UTF8.GetBytes(password))
             {
-                Salt = salt,
+                Salt = newSalt,
                 DegreeOfParallelism = 4, // CPU threads
                 MemorySize = 65536,      // 64 MB
                 Iterations = 4           // time cost
-            };
-
-            hash = argon2.GetBytes(32); // 256-bit hash
+            }.GetBytes(32)); // 256-bit hash
+            salt = newSalt;
         }
 
         // Random password for accounts created without one. Cryptographically
@@ -59,15 +58,14 @@ namespace MIO.Infrastructure.Services
 
         public static bool VerifyPasswordHash(string password, byte[] storedHash, byte[] storedSalt)
         {
-            var argon2 = new Argon2id(Encoding.UTF8.GetBytes(password))
+            // Bounded by PasswordHashGate on every path (PERF-04).
+            var computedHash = PasswordHashGate.Hash(() => new Argon2id(Encoding.UTF8.GetBytes(password))
             {
                 Salt = storedSalt,
                 DegreeOfParallelism = 4,
                 MemorySize = 65536,
                 Iterations = 4
-            };
-
-            var computedHash = argon2.GetBytes(32);
+            }.GetBytes(32));
 
             return CryptographicOperations.FixedTimeEquals(computedHash, storedHash);
         }

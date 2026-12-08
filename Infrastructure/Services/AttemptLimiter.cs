@@ -209,18 +209,59 @@ public sealed class AccountThrottle(AttemptLimiter limiter, IConfiguration confi
 /// </summary>
 public static class PasswordHashGate
 {
-    private static readonly SemaphoreSlim Slots = new(Math.Max(2, Environment.ProcessorCount));
+    /// <summary>The most password hashes that may run at the same time.</summary>
+    public static int Limit { get; } = Math.Max(2, Environment.ProcessorCount);
 
+    private static readonly SemaphoreSlim Slots = new(Limit);
+    private static readonly AsyncLocal<bool> HoldingSlot = new();
+    private static int _active;
+    private static int _peak;
+
+    /// <summary>Highest number of hashes observed running at the same time (diagnostics and tests).</summary>
+    public static int PeakConcurrentHashes => Volatile.Read(ref _peak);
+
+    /// <summary>Waits (asynchronously) for a slot, then runs the work on the thread pool.</summary>
     public static async Task<T> RunAsync<T>(Func<T> work)
     {
         await Slots.WaitAsync();
         try
         {
-            return await Task.Run(work);
+            return await Task.Run(() =>
+            {
+                HoldingSlot.Value = true;
+                return work();
+            });
         }
         finally
         {
             Slots.Release();
+        }
+    }
+
+    /// <summary>
+    /// Every Argon2 computation goes through here (see <see cref="Security"/>). Work started by
+    /// <see cref="RunAsync{T}"/> already holds a slot; any other caller waits for one, so the bound
+    /// holds for every path, including ones added later (PERF-04).
+    /// </summary>
+    internal static T Hash<T>(Func<T> compute)
+    {
+        var acquired = false;
+        if (!HoldingSlot.Value)
+        {
+            Slots.Wait();
+            acquired = true;
+        }
+        var now = Interlocked.Increment(ref _active);
+        int peak;
+        while (now > (peak = Volatile.Read(ref _peak)) && Interlocked.CompareExchange(ref _peak, now, peak) != peak) { }
+        try
+        {
+            return compute();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _active);
+            if (acquired) Slots.Release();
         }
     }
 }

@@ -30,7 +30,8 @@ namespace MIO.Core.DTOs.UserDtos
             public Gender? Gender { get; set; }
 
             [MaxLength(500)]
-            public string ProfileImageUrl { get; set; } = string.Empty;
+            // Default null (not ""), so an omitted value still fails the implicit [Required] check with 400, as before 7B.
+            public string ProfileImageUrl { get; set; } = null!;
             // Optional: a secure random password is generated when null or "".
             // RegularExpression skips empty values, so "" isn't rejected; any
             // password that is supplied still needs at least 8 characters.

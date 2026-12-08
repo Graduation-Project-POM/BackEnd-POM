@@ -56,7 +56,11 @@ public static class DemoDataSeeder
             var existing = await db.Users.FirstOrDefaultAsync(u => u.Email == su.Email || u.UserName == su.UserName);
             if (existing != null) return existing;
 
-            Security.CreatePasswordHash(DemoSeedContent.DemoPassword, out var hash, out var salt);
+            var (hash, salt) = await PasswordHashGate.RunAsync(() =>
+            {
+                Security.CreatePasswordHash(DemoSeedContent.DemoPassword, out var h, out var s);
+                return (h, s);
+            });
             var created = now.AddDays(-su.CreatedDaysAgo);
             var user = new User
             {

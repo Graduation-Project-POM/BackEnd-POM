@@ -56,7 +56,11 @@ namespace MIO.Infrastructure.Services
             var passwordSupplied = !string.IsNullOrEmpty(userDTO.Password);
             var password = passwordSupplied ? userDTO.Password! : Security.GenerateRandomPassword() + Guid.NewGuid().ToString("N");
 
-            Security.CreatePasswordHash(password, out byte[] passwordHash, out byte[] passwordSalt);
+            var (passwordHash, passwordSalt) = await PasswordHashGate.RunAsync(() =>
+            {
+                Security.CreatePasswordHash(password, out byte[] h, out byte[] s);
+                return (h, s);
+            });
 
             // BUG-09 R1: the account and its role profile are created in one transaction, so a
             // failure never leaves an account without its profile. The checks above cannot stop
@@ -388,7 +392,7 @@ namespace MIO.Infrastructure.Services
 
             // An unknown name costs the same password hash as a known one, so the time
             // the answer takes does not reveal which names exist.
-            var (hash, salt) = user != null ? (user.PasswordHash, user.PasswordSalt) : DecoyPassword.Value;
+            var (hash, salt) = user != null ? (user.PasswordHash, user.PasswordSalt) : await DecoyPassword.Value;
             var passwordMatches = await PasswordHashGate.RunAsync(() => Security.VerifyPasswordHash(request.Password, hash, salt));
 
             // OD-63: an account that has never confirmed its e-mail address answers exactly
@@ -411,11 +415,13 @@ namespace MIO.Infrastructure.Services
         }
 
         // A real hash of a random password nobody knows; used only to spend the same time.
-        private static readonly Lazy<(byte[] Hash, byte[] Salt)> DecoyPassword = new(() =>
-        {
-            Security.CreatePasswordHash(Security.GenerateRandomPassword(), out var hash, out var salt);
-            return (hash, salt);
-        });
+        // Computed once, inside the hashing gate (PERF-04).
+        private static readonly Lazy<Task<(byte[] Hash, byte[] Salt)>> DecoyPassword = new(() =>
+            PasswordHashGate.RunAsync(() =>
+            {
+                Security.CreatePasswordHash(Security.GenerateRandomPassword(), out var hash, out var salt);
+                return (hash, salt);
+            }));
 
         /// <summary>
         /// The signed-in user changes their own password. The current password must be
@@ -669,7 +675,11 @@ namespace MIO.Infrastructure.Services
             var passwordChanged = !string.IsNullOrEmpty(userDTO.NewPassword);
             if (passwordChanged)
             {
-                Security.CreatePasswordHash(userDTO.NewPassword!, out byte[] passwordHash, out byte[] passwordSalt);
+                var (passwordHash, passwordSalt) = await PasswordHashGate.RunAsync(() =>
+                {
+                    Security.CreatePasswordHash(userDTO.NewPassword!, out byte[] h, out byte[] s);
+                    return (h, s);
+                });
                 existingUser.PasswordHash = passwordHash;
                 existingUser.PasswordSalt = passwordSalt;
                 // The administrator knows this password, so its owner has to replace it.
