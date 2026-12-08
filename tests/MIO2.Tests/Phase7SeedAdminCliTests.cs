@@ -92,6 +92,20 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     }
 
     [Fact]
+    public async Task Byte_order_mark_from_a_PowerShell_pipe_is_not_part_of_the_password()
+    {
+        await RemoveAdminAsync();
+
+        // `$pw | dotnet MIO2.dll seed-admin ... --password-stdin` in Windows PowerShell 5.1
+        // sends EF BB BF before the text; the reader then sees U+FEFF as the first character.
+        var run = await RunAsync(Args("--password-stdin"), stdin: "﻿" + Password + "\r\n");
+        Assert.Equal(AdminBootstrap.ExitOk, run.Code);
+        Assert.Contains("CREATED", run.Output);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, Password)).StatusCode);
+    }
+
+    [Fact]
     public async Task Password_from_the_environment_creates_the_administrator_with_the_given_email()
     {
         await RemoveAdminAsync();
