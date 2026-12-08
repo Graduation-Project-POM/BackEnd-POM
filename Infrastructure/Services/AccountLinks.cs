@@ -401,6 +401,11 @@ public sealed class AccountLinkService(
         if (user.EmailVerifiedAt != null || user.EmailVerificationExempt)
             throw new AppException("ALREADY_ACTIVATED", "This account is already activated.", StatusCodes.Status409Conflict);
 
+        // Deactivated accounts get nothing (as with resend and recovery). Only administrators
+        // reach this, so saying why is no enumeration risk; reactivate the account first.
+        if (!user.IsActive)
+            throw new AppException(AccountAccess.Inactive, "This account is deactivated. Reactivate it before sending an activation link.", StatusCodes.Status409Conflict);
+
         throttle.EnsureLinkRequestAllowed("activation", "user-id:" + userId, settings.RequestsPerHour);
         await SendActivationAsync(user);
     }
