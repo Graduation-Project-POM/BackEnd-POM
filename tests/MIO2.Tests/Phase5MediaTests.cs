@@ -1001,7 +1001,7 @@ public class S3ProviderTests
             var video = await admin.PostAsJsonAsync("/Gallery/upload-url", new { fileName = "x", contentType = "video/mp4", size = 100, category = (int)MediaCategory.GalleryVideo });
             Assert.Equal(HttpStatusCode.Conflict, video.StatusCode);
             Assert.Equal("GALLERY_VIDEO_UPLOAD_DISABLED", await video.ErrorCodeAsync());
-            Assert.Empty(factory.S3.Objects.Keys.Where(k => !k.StartsWith("private/media/")));
+            Assert.DoesNotContain(factory.S3.Objects.Keys, k => !k.StartsWith("private/media/"));
         }
         finally
         {

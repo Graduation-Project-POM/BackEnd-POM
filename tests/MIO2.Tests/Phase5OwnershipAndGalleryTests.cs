@@ -364,17 +364,17 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
         var delete = admin.DeleteAsync($"/User/{student.UserId}");
         await Task.WhenAll(submit, delete);
 
-        Assert.True((int)submit.Result.StatusCode < 500, $"submit {(int)submit.Result.StatusCode}");
-        Assert.True((int)delete.Result.StatusCode < 500, $"delete {(int)delete.Result.StatusCode}");
+        Assert.True((int)(await submit).StatusCode < 500, $"submit {(int)(await submit).StatusCode}");
+        Assert.True((int)(await delete).StatusCode < 500, $"delete {(int)(await delete).StatusCode}");
         var stored = await api.WithDbAsync(db => db.ProblemBankSubmissions.CountAsync(b => b.StudentId == student.StudentId));
         var exists = await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == student.UserId));
         // Either the submission landed first (deletion refused, everything kept) or the deletion won
         // and the submission was refused; never a stored submission that the deletion erased.
-        if (submit.Result.StatusCode == HttpStatusCode.OK)
+        if ((await submit).StatusCode == HttpStatusCode.OK)
         {
             Assert.True(exists);
             Assert.Equal(1, stored);
-            Assert.Equal("ACCOUNT_HAS_HISTORY", await delete.Result.ErrorCodeAsync());
+            Assert.Equal("ACCOUNT_HAS_HISTORY", await (await delete).ErrorCodeAsync());
         }
         else
         {
@@ -567,12 +567,12 @@ public class GalleryAdministratorDeletionTests(ApiFixture api)
         var delete = keeper.DeleteAsync($"/User/{leaving.UserId}");
         await Task.WhenAll(publish, delete);
 
-        Assert.True((int)publish.Result.StatusCode < 500);
-        Assert.Equal(HttpStatusCode.OK, delete.Result.StatusCode);
+        Assert.True((int)(await publish).StatusCode < 500);
+        Assert.Equal(HttpStatusCode.OK, (await delete).StatusCode);
         var row = await Owned.GalleryRowAsync(api, id);
         Assert.Null(row.UploadedByID);
         Assert.Equal(leaving.UserId, row.AddedByUserId);
-        Assert.Equal(publish.Result.StatusCode == HttpStatusCode.OK, row.IsPublished);
+        Assert.Equal((await publish).StatusCode == HttpStatusCode.OK, row.IsPublished);
     }
 }
 

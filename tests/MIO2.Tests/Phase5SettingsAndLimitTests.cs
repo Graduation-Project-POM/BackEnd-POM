@@ -24,8 +24,8 @@ public class SystemSettingsTests(ApiFixture api)
     private const string Route = "/api/Settings/problem-bank";
 
     private async Task SetLimitDirectAsync(int value) =>
-        await api.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(
-            $"UPDATE SystemSettings SET [Value] = N'{value}', UpdatedByUserId = NULL WHERE [Key] = N'{SystemSettingKeys.BankSubmissionLimit}'"));
+        await api.WithDbAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE SystemSettings SET [Value] = {value.ToString(System.Globalization.CultureInfo.InvariantCulture)}, UpdatedByUserId = NULL WHERE [Key] = {SystemSettingKeys.BankSubmissionLimit}"));
 
     private static StringContent Json(string raw) => new(raw, Encoding.UTF8, "application/json");
 
@@ -178,8 +178,8 @@ public class BankSubmissionLimitTests(ApiFixture api)
         db.ProblemBankSubmissions.CountAsync(s => s.ProblemId == problemId && s.StudentId == student.StudentId));
 
     private async Task SetLimitAsync(int value) =>
-        await api.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(
-            $"UPDATE SystemSettings SET [Value] = N'{value}', UpdatedByUserId = NULL WHERE [Key] = N'{SystemSettingKeys.BankSubmissionLimit}'"));
+        await api.WithDbAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE SystemSettings SET [Value] = {value.ToString(System.Globalization.CultureInfo.InvariantCulture)}, UpdatedByUserId = NULL WHERE [Key] = {SystemSettingKeys.BankSubmissionLimit}"));
 
     [Fact]
     public async Task Five_submissions_succeed_the_sixth_is_refused_and_nothing_is_stored()

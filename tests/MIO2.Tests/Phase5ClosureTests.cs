@@ -262,19 +262,19 @@ public class AccountDeletionPolicyTests(ApiFixture api)
             var delete = admin.DeleteAsync($"/User/{student.UserId}");
             await Task.WhenAll(comment, delete);
 
-            Assert.True((int)comment.Result.StatusCode < 500, $"comment {(int)comment.Result.StatusCode}");
-            Assert.True((int)delete.Result.StatusCode < 500, $"delete {(int)delete.Result.StatusCode}");
+            Assert.True((int)(await comment).StatusCode < 500, $"comment {(int)(await comment).StatusCode}");
+            Assert.True((int)(await delete).StatusCode < 500, $"delete {(int)(await delete).StatusCode}");
             var stored = await api.WithDbAsync(db => db.ProblemComments.CountAsync(c => c.UserId == student.UserId));
             var exists = await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == student.UserId));
-            if (comment.Result.IsSuccessStatusCode)
+            if ((await comment).IsSuccessStatusCode)
             {
                 Assert.True(exists);
                 Assert.Equal(1, stored);
-                Assert.Equal("ACCOUNT_HAS_HISTORY", await delete.Result.ErrorCodeAsync());
+                Assert.Equal("ACCOUNT_HAS_HISTORY", await (await delete).ErrorCodeAsync());
             }
             else
             {
-                Assert.Equal(HttpStatusCode.Unauthorized, comment.Result.StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized, (await comment).StatusCode);
                 Assert.False(exists);
                 Assert.Equal(0, stored);
             }
@@ -295,19 +295,19 @@ public class AccountDeletionPolicyTests(ApiFixture api)
             var delete = admin.DeleteAsync($"/User/{student.UserId}");
             await Task.WhenAll(add, delete);
 
-            Assert.True((int)add.Result.StatusCode < 500, $"add {(int)add.Result.StatusCode}");
-            Assert.True((int)delete.Result.StatusCode < 500, $"delete {(int)delete.Result.StatusCode}");
+            Assert.True((int)(await add).StatusCode < 500, $"add {(int)(await add).StatusCode}");
+            Assert.True((int)(await delete).StatusCode < 500, $"delete {(int)(await delete).StatusCode}");
             var member = await api.WithDbAsync(db => db.GroupStudents.CountAsync(g => g.GroupId == groupId && g.StudentId == student.StudentId));
             var exists = await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == student.UserId));
             if (member == 1)
             {
                 Assert.True(exists);
-                Assert.Equal("ACCOUNT_HAS_HISTORY", await delete.Result.ErrorCodeAsync());
+                Assert.Equal("ACCOUNT_HAS_HISTORY", await (await delete).ErrorCodeAsync());
             }
             else
             {
                 Assert.False(exists);
-                Assert.Equal(HttpStatusCode.OK, delete.Result.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await delete).StatusCode);
             }
         }
     }
