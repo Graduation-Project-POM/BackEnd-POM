@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace MIO2.Core.DTOs.GalleryDtos
+namespace MIO.Core.DTOs.GalleryDtos
 {
     /// <summary>PUT /Gallery/{id}: the editable text of a gallery record (OD-74).</summary>
     public class UpdateGalleryDto

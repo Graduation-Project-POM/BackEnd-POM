@@ -98,7 +98,7 @@ public static class AuthenticationExtensions
 
                         // Every access token names the session it was issued for. A token
                         // without one predates device sessions and is no longer accepted.
-                        if (!Guid.TryParseExact(context.Principal?.FindFirstValue(MIO2.Infrastructure.Services.AuthService.SessionClaim), "N", out var sessionId))
+                        if (!Guid.TryParseExact(context.Principal?.FindFirstValue(MIO.Infrastructure.Services.AuthService.SessionClaim), "N", out var sessionId))
                         {
                             context.Fail(SessionEnded);
                             return;

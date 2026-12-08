@@ -2,10 +2,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.API.Media;
 using MIO.Infrastructure.Media;
-using MIO2.Core.DTOs.GalleryDtos;
-using MIO2.Core.Interfaces;
+using MIO.Core.DTOs.GalleryDtos;
+using MIO.Core.Interfaces;
 
-namespace MIO2.API.Controllers
+namespace MIO.API.Controllers
 {
     /// <summary>
     /// Gallery (OD-16: repaired and retained). OD-74: managing it — create, edit, publish,

@@ -9,9 +9,8 @@ using MIO.Core.DTOs.UserDtos;
 using MIO.Core.Entities;
 using MIO.Core.Enums;
 using MIO.Core.Interfaces;
-using MIO2.Core.DTOs.StudentDtos;
-using MIO2.Infrastructure.Events;
-using MIO2.Core.Events.Students;
+using MIO.Infrastructure.Events;
+using MIO.Core.Events.Students;
 
 namespace MIO.Infrastructure.Services
 {

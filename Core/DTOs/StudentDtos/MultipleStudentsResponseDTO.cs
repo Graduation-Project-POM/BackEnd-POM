@@ -1,6 +1,6 @@
 using MIO.Core.DTOs.StudentDTO;
 
-namespace MIO2.Core.DTOs.StudentDtos;
+namespace MIO.Core.DTOs.StudentDtos;
 
 public class MultipleStudentsResponseDTO
 {

@@ -5,11 +5,10 @@ using MIO.Core.Interfaces;
 using MIO.Core.Settings;
 using MIO.Infrastructure;
 using MIO.Infrastructure.Media;
-using MIO2.Core.DTOs.GalleryDtos;
+using MIO.Core.DTOs.GalleryDtos;
 using MIO2.Core.Entities;
-using MIO2.Core.Interfaces;
 
-namespace MIO2.Infrastructure.Services
+namespace MIO.Infrastructure.Services
 {
     /// <summary>
     /// Gallery (OD-16 repaired and retained; OD-74 visibility; OD-76 direct uploads; OD-77).

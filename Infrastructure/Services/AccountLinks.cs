@@ -506,7 +506,7 @@ public sealed class AccountLinkService(
             .Where(t => t.UserId == used.UserId && t.UsedAt == null && t.RevokedAt == null)
             .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)now));
 
-        await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.EmailChanged, now);
+        await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.EmailChanged, now);
 
         await transaction.CommitAsync();
     }
@@ -546,7 +546,7 @@ public sealed class AccountLinkService(
             .SetProperty(x => x.PasswordSalt, salt)
             .SetProperty(x => x.MustChangePassword, false)
             .SetProperty(x => x.LastUpdatedAt, now));
-        await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
+        await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
 
         await transaction.CommitAsync();
     }
@@ -574,7 +574,7 @@ public sealed class AccountLinkService(
         if (changed == 0)
             throw InvalidLink();   // deactivated since the link was sent; the transaction rolls back
 
-        await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
+        await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
 
         await transaction.CommitAsync();
     }

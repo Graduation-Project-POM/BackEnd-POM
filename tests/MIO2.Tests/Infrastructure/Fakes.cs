@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using MIO.Core.Enums;
 using MIO.Core.Interfaces;
-using MIO2.Core.Interfaces;
 
 namespace MIO2.Tests.Infrastructure;
 

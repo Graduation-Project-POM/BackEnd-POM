@@ -3,9 +3,9 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Options;
 using MIO.Core.Settings;
-using MIO2.Core.Interfaces;
+using MIO.Core.Interfaces;
 
-namespace MIO2.Infrastructure.Services
+namespace MIO.Infrastructure.Services
 {
     /// <summary>
     /// Private S3 storage (see IS3Service). Used only when Media:Provider is "S3", which the

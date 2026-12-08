@@ -1,4 +1,4 @@
-namespace MIO2.Core.Interfaces
+namespace MIO.Core.Interfaces
 {
     public sealed record S3ObjectInfo(long Size, string? ContentType);
 

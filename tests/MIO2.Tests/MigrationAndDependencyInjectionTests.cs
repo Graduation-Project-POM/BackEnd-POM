@@ -6,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using MIO.API.Extensions;
 using MIO.Core.Enums;
-using MIO2.API.Controllers;
+using MIO.API.Controllers;
 using MIO2.Tests.Infrastructure;
 using Xunit;
 
@@ -59,7 +59,7 @@ public class DependencyInjectionTests(ApiFixture api)
     public void BUG01_fixed_gallery_controller_and_service_can_be_created()
     {
         using var scope = api.Factory.Services.CreateScope();
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<MIO2.Core.Interfaces.IGalleryService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<MIO.Core.Interfaces.IGalleryService>());
         Assert.NotNull(ActivatorUtilities.CreateInstance(scope.ServiceProvider, typeof(GalleryController)));
     }
 }

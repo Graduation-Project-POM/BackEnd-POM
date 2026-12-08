@@ -5,7 +5,6 @@ using MIO.Core.DTOs.StudentDtos;
 using MIO.Core.Entities;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
-using MIO2.Core.DTOs.StudentDtos;
 
 namespace MIO.API.Controllers
 {

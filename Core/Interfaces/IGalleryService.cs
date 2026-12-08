@@ -1,6 +1,6 @@
-using MIO2.Core.DTOs.GalleryDtos;
+using MIO.Core.DTOs.GalleryDtos;
 
-namespace MIO2.Core.Interfaces
+namespace MIO.Core.Interfaces
 {
     public interface IGalleryService
     {

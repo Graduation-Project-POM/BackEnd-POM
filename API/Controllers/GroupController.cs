@@ -2,8 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs;
 using MIO.Core.Interfaces;
-using MIO2.Core.DTOs.GroupDTOs;
-using MIO2.Core.Interfaces;
+using MIO.Core.DTOs.GroupDTOs;
 
 namespace MIO.API.Controllers;
 

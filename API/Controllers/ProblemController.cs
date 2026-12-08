@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs.ProblemDTOs;
-using MIO2.Core.Interfaces;
+using MIO.Core.Interfaces;
+
+namespace MIO.API.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]

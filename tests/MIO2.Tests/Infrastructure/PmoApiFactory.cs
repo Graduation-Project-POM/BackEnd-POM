@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure;
-using MIO2.Core.Interfaces;
 
 namespace MIO2.Tests.Infrastructure;
 

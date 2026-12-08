@@ -220,7 +220,7 @@ public class TestHostIsolationTests(ApiFixture api)
         var services = api.Factory.Services;
         Assert.IsType<TestClock>(services.GetRequiredService<TimeProvider>());
         Assert.IsType<FakeEmailService>(services.GetRequiredService<MIO.Core.Interfaces.IEmailService>());
-        Assert.IsType<FakeS3Service>(services.GetRequiredService<MIO2.Core.Interfaces.IS3Service>());
+        Assert.IsType<FakeS3Service>(services.GetRequiredService<MIO.Core.Interfaces.IS3Service>());
     }
 
     [Fact]

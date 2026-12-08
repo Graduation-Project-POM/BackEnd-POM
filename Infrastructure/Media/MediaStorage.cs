@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.WebUtilities;
 using MIO.Core.Entities;
 using MIO.Core.Settings;
-using MIO2.Core.Interfaces;
+using MIO.Core.Interfaces;
 
 namespace MIO.Infrastructure.Media;
 

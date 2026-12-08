@@ -1,4 +1,4 @@
-namespace MIO2.Core.DTOs.GroupDTOs;
+namespace MIO.Core.DTOs.GroupDTOs;
 
 public record GroupResponseDto(
     int Id,

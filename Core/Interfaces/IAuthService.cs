@@ -2,7 +2,7 @@
 using MIO.Core.DTOs;
 using MIO.Core.Entities;
 
-namespace MIO2.Core.Interfaces;
+namespace MIO.Core.Interfaces;
 
 public interface IAuthService
 {

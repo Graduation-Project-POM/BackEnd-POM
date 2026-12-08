@@ -1,4 +1,5 @@
-﻿using MIO.Core.Settings;
+﻿using MIO.API.Extensions;
+using MIO.Core.Settings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -149,7 +150,7 @@ namespace MIO.API.Controllers
         public async Task<ActionResult> ChangeOwnPassword(MIO.Core.DTOs.UserDtos.ChangePasswordDTO dto)
         {
             var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-            var sessionId = Guid.TryParseExact(User.FindFirstValue(MIO2.Infrastructure.Services.AuthService.SessionClaim), "N", out var sid)
+            var sessionId = Guid.TryParseExact(User.FindFirstValue(MIO.Infrastructure.Services.AuthService.SessionClaim), "N", out var sid)
                 ? sid : (Guid?)null;
 
             // Guessing the current password is limited exactly like guessing it at sign-in.

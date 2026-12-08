@@ -1,6 +1,6 @@
-using MIO2.Core.DTOs.GroupDTOs;
+using MIO.Core.DTOs.GroupDTOs;
 
-namespace MIO2.Core.Interfaces;
+namespace MIO.Core.Interfaces;
 
 public interface IGroupService
 {

@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO.Core.Enums;
 
+namespace MIO.Core.DTOs.ProblemDTOs;
+
 public class CreateProblemDto
 {
     [Required, MaxLength(255)]

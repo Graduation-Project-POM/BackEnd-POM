@@ -5,9 +5,8 @@ using MIO.Core.Interfaces;
 using MIO.Infrastructure;
 using MIO.Infrastructure.Services;
 using MIO2.Core.Entities;
-using MIO2.Core.Interfaces;
 
-namespace MIO2.Infrastructure.Services;
+namespace MIO.Infrastructure.Services;
 
 public class ProblemDiscussionService : IProblemDiscussionService
 {

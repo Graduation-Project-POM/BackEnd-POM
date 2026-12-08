@@ -450,7 +450,7 @@ namespace MIO.Infrastructure.Services
             user.MustChangePassword = false;
             user.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
             await _dbContext.SaveChangesAsync();
-            await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
+            await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
                 _dbContext, user.Id, SessionRevocationReason.PasswordChanged, _time.GetUtcNow().UtcDateTime, keepSessionId);
             await transaction.CommitAsync();
         }
@@ -681,7 +681,7 @@ namespace MIO.Infrastructure.Services
             // End every session so the new password / role / status takes effect at once:
             // the open sessions' access tokens stop working on their next request.
             if (passwordChanged || roleChanged || deactivated)
-                await MIO2.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
+                await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
                     _dbContext, existingUser.Id,
                     roleChanged ? SessionRevocationReason.RoleChanged
                     : deactivated ? SessionRevocationReason.Deactivated

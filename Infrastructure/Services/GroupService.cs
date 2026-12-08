@@ -3,9 +3,8 @@ using MIO.Core.Settings;
 using MIO.Core.DTOs;
 using MIO.Core.Entities;
 using MIO.Core.Interfaces;
-using MIO2.Core.DTOs.GroupDTOs;
+using MIO.Core.DTOs.GroupDTOs;
 using MIO2.Core.Entities;
-using MIO2.Core.Interfaces;
 
 namespace MIO.Infrastructure.Services;
 

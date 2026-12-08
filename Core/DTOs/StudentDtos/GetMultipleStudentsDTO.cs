@@ -1,4 +1,4 @@
-namespace MIO2.Core.DTOs.StudentDtos;
+namespace MIO.Core.DTOs.StudentDtos;
 
 public class GetMultipleStudentsDTO
 {

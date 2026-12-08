@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using MIO.Core.Enums;
 
+namespace MIO.Core.DTOs.ContestDTOs;
+
 public class createContestDTO
 {
     [Required]

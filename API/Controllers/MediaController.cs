@@ -7,7 +7,7 @@ using MIO.Core.Interfaces;
 using MIO.Infrastructure;
 using MIO.Infrastructure.Media;
 
-namespace MIO2.API.Controllers;
+namespace MIO.API.Controllers;
 
 /// <summary>
 /// Phase 5 media endpoints. There is deliberately no endpoint that signs an arbitrary key:
@@ -82,7 +82,7 @@ public class MediaController(
 
         string path;
         try { path = local.PathFor(upload.StorageKey); }
-        catch (MIO2.Core.Interfaces.MediaStorageException) { return NotFound(); }
+        catch (MIO.Core.Interfaces.MediaStorageException) { return NotFound(); }
         if (!System.IO.File.Exists(path)) return NotFound();
 
         Response.Headers.CacheControl = $"private, max-age={Math.Min(remaining, (long)media.Options.LinkLifetime.TotalSeconds)}";

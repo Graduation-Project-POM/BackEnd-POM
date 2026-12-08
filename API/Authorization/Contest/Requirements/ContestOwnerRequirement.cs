@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
-namespace MIO2.API.Authorization.Contest;
+namespace MIO.API.Authorization.Contest;
 
 
 

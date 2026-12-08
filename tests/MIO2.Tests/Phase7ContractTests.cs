@@ -4,7 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO.Core.Enums;
-using MIO2.Infrastructure.Services;
+using MIO.Infrastructure.Services;
 using MIO2.Tests.Infrastructure;
 using Xunit;
 

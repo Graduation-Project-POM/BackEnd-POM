@@ -2,7 +2,7 @@ using MIO.Core.DTOs.ContestDTOs;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO2.Core.Entities;
 
-namespace MIO2.Core.Interfaces;
+namespace MIO.Core.Interfaces;
 
 public interface IContestService
 {

@@ -1,5 +1,5 @@
-using MIO2.API.Authorization;
-using MIO2.API.Authorization.Contest;
+using MIO.API.Authorization;
+using MIO.API.Authorization.Contest;
 using Microsoft.AspNetCore.Authorization;
 
 namespace MIO.API.Extensions;

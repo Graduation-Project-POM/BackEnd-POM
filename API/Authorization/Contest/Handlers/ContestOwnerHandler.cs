@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using MIO.Infrastructure;
 using System.Security.Claims;
 
-namespace MIO2.API.Authorization.Contest;
+namespace MIO.API.Authorization.Contest;
 
 public class ContestOwnerHandler
     : AuthorizationHandler<ContestOwnerRequirement>

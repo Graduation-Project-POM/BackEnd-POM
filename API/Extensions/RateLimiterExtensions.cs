@@ -1,5 +1,7 @@
 using System.Threading.RateLimiting;
 
+namespace MIO.API.Extensions;
+
 public static class RateLimiterExtensions
 {
     public const string AuthPolicy = "AuthLimiter";

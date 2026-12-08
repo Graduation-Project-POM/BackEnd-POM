@@ -9,7 +9,7 @@ namespace MIO.Infrastructure.Media;
 /// reference values (legacy values may be URLs or paths) and no delivery links.
 /// </summary>
 public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, TimeProvider time, MediaOptions options,
-    MIO2.Core.Interfaces.IS3Service s3)
+    MIO.Core.Interfaces.IS3Service s3)
 {
     /// <summary>One stored image reference of a record.</summary>
     private sealed record Reference(string Table, string Column, int RecordId, string Value, bool Historical);
@@ -123,7 +123,7 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
                 if (u.Provider != storage.Provider) { notChecked++; continue; }
                 bool? exists;
                 try { exists = await storage.ExistsAsync(u.StorageKey); }
-                catch (MIO2.Core.Interfaces.MediaStorageException) { exists = null; }
+                catch (MIO.Core.Interfaces.MediaStorageException) { exists = null; }
                 if (exists == false) missingIds.Add(u.Id);
                 else if (exists == null) notChecked++;
             }
@@ -148,10 +148,10 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
             {
                 try
                 {
-                    if (await s3.GetObjectInfoAsync(MIO2.Infrastructure.Services.GalleryServices.StagingKeyFor(u, options)) != null) present++;
+                    if (await s3.GetObjectInfoAsync(MIO.Infrastructure.Services.GalleryServices.StagingKeyFor(u, options)) != null) present++;
                     else absent++;
                 }
-                catch (MIO2.Core.Interfaces.MediaStorageException) { unchecked_++; }
+                catch (MIO.Core.Interfaces.MediaStorageException) { unchecked_++; }
             }
             stagingCheck = new { checkedProvider = MediaProvider.S3, present, absent, notChecked = unchecked_ };
         }

@@ -2,11 +2,9 @@
 using MIO.Core.Settings;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
-using MIO2.API.Authorization;
-using MIO2.API.Authorization.Contest;
-using MIO2.Core.Interfaces;
-using MIO2.Infrastructure.Events;
-using MIO2.Infrastructure.Services;
+using MIO.API.Authorization;
+using MIO.API.Authorization.Contest;
+using MIO.Infrastructure.Events;
 
 namespace MIO.API.Extensions;
 

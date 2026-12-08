@@ -9,7 +9,8 @@ using MIO.Core.Interfaces;
 using MIO.Infrastructure;
 using MIO.Infrastructure.Services;
 using MIO2.Core.Entities;
-using MIO2.Core.Interfaces;
+
+namespace MIO.Infrastructure.Services;
 
 public class ProblemService : IProblemServices
 {

@@ -8,9 +8,9 @@ using MIO.Core.DTOs;
 using MIO.Core.Entities;
 using MIO.Infrastructure;
 using MIO.Infrastructure.Services;
-using MIO2.Core.Interfaces;
+using MIO.Core.Interfaces;
 
-namespace MIO2.Infrastructure.Services;
+namespace MIO.Infrastructure.Services;
 
 /// <summary>
 /// Sign-in, token renewal and sign-out, built on independent device sessions

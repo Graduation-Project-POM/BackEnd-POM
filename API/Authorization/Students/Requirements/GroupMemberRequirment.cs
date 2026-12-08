@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
-namespace MIO2.API.Authorization;
+namespace MIO.API.Authorization;
 
 
 

@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MIO.Core.Enums;
 
-namespace MIO2.Core.DTOs.GalleryDtos;
+namespace MIO.Core.DTOs.GalleryDtos;
 
 public class CreateUploadUrlDto
 {

@@ -1,14 +1,14 @@
-﻿using MIO.Core.Settings;
+﻿using MIO.API.Extensions;
+using MIO.Core.Settings;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using MIO.Core.DTOs;
 using MIO.Core.Interfaces;
-using MIO2.Core.Interfaces;
-using MIO2.Infrastructure.Services;
+using MIO.Infrastructure.Services;
 
-namespace MIO2.API.Controllers;
+namespace MIO.API.Controllers;
 [ApiController]
 [Route("[Controller]")]
 [Authorize]
