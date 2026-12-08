@@ -14,15 +14,7 @@ using MIO2.Core.Interfaces;
 public class ProblemService : IProblemServices
 {
     private readonly AppDbContext _context;
-   // private readonly IS3Service _s3Service;
     private readonly ICurrentUserService _currentUser;
-    
-    // public ProblemService(AppDbContext context, IS3Service s3Service, ICurrentUserService currentUser)
-    // {
-    //     _context = context;
-    //     _s3Service = s3Service;
-    //     _currentUser = currentUser;
-    // }
     
     private readonly TimeProvider _time;
     private readonly ProblemAccessService _access;

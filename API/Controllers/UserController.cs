@@ -18,7 +18,7 @@ namespace MIO.API.Controllers
     [ApiController]
     [Route("[Controller]")]
     [Authorize]
-    public class UserController(JwtOptions jwtOptions,IUserService userServices,
+    public class UserController(IUserService userServices,
                                 MIO.Infrastructure.Services.AccountThrottle throttle) : ControllerBase
     {
         

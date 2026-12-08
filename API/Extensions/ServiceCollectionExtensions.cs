@@ -3,7 +3,6 @@ using MIO.Core.Settings;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
 using MIO2.API.Authorization;
-using MIO2.API.Authorization.Trainer;
 using MIO2.API.Authorization.Contest;
 using MIO2.Core.Interfaces;
 using MIO2.Infrastructure.Events;
@@ -58,8 +57,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IGroupService, GroupService>();
         
-        services.AddScoped<IAuthorizationHandler, StudentOwnerHandler>();
-        services.AddScoped<IAuthorizationHandler, TrainerOwnerHandler>();
         services.AddScoped<IAuthorizationHandler, GroupMemberHandler>();
         services.AddScoped<IAuthorizationHandler, ContestOwnerHandler>();
         

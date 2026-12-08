@@ -95,19 +95,4 @@ public static class RateLimiterExtensions
 
         return services;
     }
-
-    public static IApplicationBuilder UseRateLimiterWithMessage(this IApplicationBuilder app)
-    {
-        app.UseRateLimiter();
-
-        app.Use(async (context, next) =>
-        {
-            await next();
-
-            if (context.Response.StatusCode == StatusCodes.Status429TooManyRequests)
-                await context.Response.WriteAsync("Too many login attempts. Please try again later.");
-        });
-
-        return app;
-    }
 }
