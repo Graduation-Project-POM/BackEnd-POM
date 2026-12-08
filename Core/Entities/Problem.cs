@@ -11,9 +11,9 @@ public class Problem
     public int ID { get; set; }
 
     [Required, MaxLength(255)]
-    public string Title { get; set; }
+    public required string Title { get; set; }
 
-    public string Statement { get; set; }
+    public required string Statement { get; set; }
 
 
     public string? Constraints { get; set; }
@@ -22,7 +22,7 @@ public class Problem
     public Difficulty Difficulty { get; set; }
 
     [MaxLength(255)]
-    public string Topic { get; set; }
+    public required string Topic { get; set; }
 
 
     [MaxLength(500)]

@@ -5,8 +5,8 @@ namespace MIO.Core.DTOs.ContestDTOs;
 public class ContestDTO
 {
     public int Id { get; set; }
-    public string Title { get; set; }
-    public string Description { get; set; }
+    public required string Title { get; set; }
+    public string? Description { get; set; }
     // Derived from the dates (UTC; start inclusive, end exclusive); Cancelled overrides.
     public ContestStatus Status { get; set; }
     public DateTime? CancelledAt { get; set; }

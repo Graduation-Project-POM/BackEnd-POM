@@ -5,12 +5,12 @@ namespace MIO.Core.DTOs.ProblemDTOs;
 public class ProblemResponseDTO
 {
     public int ID { get; set; }
-    public string Title { get; set; }
-    public string Statement { get; set; }
+    public required string Title { get; set; }
+    public string? Statement { get; set; }   // not set in contest problem summaries
     public string? Constraints { get; set; }
     public List<ProblemExampleDto>? Examples { get; set; }
     public Difficulty Difficulty { get; set; }
-    public string Topic { get; set; }
+    public required string Topic { get; set; }
     [MIO.Core.Settings.MediaReference("Problem")] public string? PhotoUrl { get; set; }
     public bool IsPublished { get; set; }
 

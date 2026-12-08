@@ -7,10 +7,10 @@ namespace MIO.Core.DTOs.UserDtos
         // Student.Id or Trainer.Id: what the accept endpoints and profile pages use.
         public int ProfileId { get; set; }
         // "Student" or "Trainer".
-        public string Role { get; set; }
-        public string FirstName { get; set; }
-        public string LastName { get; set; }
-        public string Email { get; set; }
+        public required string Role { get; set; }
+        public required string FirstName { get; set; }
+        public required string LastName { get; set; }
+        public required string Email { get; set; }
         public string? PhoneNumber { get; set; }
         public bool IsAccepted { get; set; }
 

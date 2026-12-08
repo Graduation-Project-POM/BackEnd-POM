@@ -5,7 +5,7 @@ using MIO.Core.Enums;
 public class UpdateProblemDto
 {
     [Required, MaxLength(255)]
-    public string Title { get; set; }
+    public string Title { get; set; } = string.Empty;
 
     [MaxLength(20_000)]
     public string? Statement { get; set; }
@@ -19,7 +19,7 @@ public class UpdateProblemDto
     public Difficulty Difficulty { get; set; }
 
     [Required, MaxLength(255)]
-    public string Topic { get; set; }
+    public string Topic { get; set; } = string.Empty;
 
     [MaxLength(500)]
     public string? PhotoFileKey { get; set; }

@@ -19,7 +19,7 @@ namespace MIO.Core.DTOs.UserDtos
             [Required]
             [EmailAddress]
             [MaxLength(256)]
-            public string Email { get; set; }
+            public string Email { get; set; } = string.Empty;
             // Optional: generated from the user's name when left empty.
             [MinLength(4)]
             [MaxLength(64)]
@@ -30,7 +30,7 @@ namespace MIO.Core.DTOs.UserDtos
             public Gender? Gender { get; set; }
 
             [MaxLength(500)]
-            public string ProfileImageUrl { get; set; }
+            public string ProfileImageUrl { get; set; } = string.Empty;
             // Optional: a secure random password is generated when null or "".
             // RegularExpression skips empty values, so "" isn't rejected; any
             // password that is supplied still needs at least 8 characters.

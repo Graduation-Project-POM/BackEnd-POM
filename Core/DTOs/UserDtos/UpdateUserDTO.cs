@@ -19,7 +19,7 @@ namespace MIO.Core.DTOs.UserDtos
             [Required]
             [EmailAddress]
             [MaxLength(256)]
-            public string Email { get; set; }
+            public string Email { get; set; } = string.Empty;
             [Required]
             [MinLength(4)]  
             [MaxLength(64)]
@@ -30,7 +30,7 @@ namespace MIO.Core.DTOs.UserDtos
             public Gender? Gender { get; set; }
 
             [MaxLength(500)]
-            public string ProfileImageUrl { get; set; }
+            public string ProfileImageUrl { get; set; } = string.Empty;
 
             [MaxLength(1000)]
             public string? Bio { get; set; }

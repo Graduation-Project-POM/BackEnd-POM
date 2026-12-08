@@ -26,7 +26,7 @@ namespace MIO.Core.Interfaces
         Task<User?> UpdateUserService(int id, AdminUpdateUserDTO userDTO);
 
 
-        Task<User?> DeleteUserService(int id);
+        Task<User> DeleteUserService(int id);   // throws 404 when missing
 
         Task<UserResponseDTO?> GetCurrentUserService();
         Task<User?> UpdateCurrentUserService(UpdateUserDTO userDTO);

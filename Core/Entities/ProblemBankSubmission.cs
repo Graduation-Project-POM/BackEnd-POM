@@ -7,10 +7,10 @@ public class ProblemBankSubmission
     public int Id { get; set; }
 
     public int ProblemId { get; set; }
-    public Problem Problem { get; set; }
+    public Problem Problem { get; set; } = null!;
 
     public int StudentId { get; set; }
-    public Student Student { get; set; }
+    public Student Student { get; set; } = null!;
 
     public string? SolutionText { get; set; }
     public string? SolutionPhotoKey { get; set; }

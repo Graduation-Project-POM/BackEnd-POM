@@ -137,7 +137,7 @@ public class ProblemService : IProblemServices
     public async Task<ProblemResponseDTO> GetById(int id)
     {
         var p = await _context.Problems
-            .Include(x => x.Trainer).ThenInclude(t => t.User)
+            .Include(x => x.Trainer).ThenInclude(t => t!.User)   // optional navigation: EF's documented Include pattern
             .FirstOrDefaultAsync(x => x.ID == id);
 
         // One rule for every problem-id endpoint (see ProblemAccessService): a problem the

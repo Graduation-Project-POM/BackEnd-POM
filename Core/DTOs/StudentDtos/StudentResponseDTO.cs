@@ -5,9 +5,9 @@ namespace MIO.Core.DTOs.StudentDTO
     public class StudentResponseDTO
     {
         public int Id { get; set; }
-        public string GradeLevel { get; set; }
-        public string City { get; set; }
-        public string SchoolName { get; set; }
+        public required string GradeLevel { get; set; }
+        public required string City { get; set; }
+        public required string SchoolName { get; set; }
         // Null when the caller is not allowed to see it (another student's profile).
         public string? NationalId { get; set; }
         // Statistics (Phase 6, REQ-09). All null when the caller may not see the student's
@@ -30,6 +30,6 @@ namespace MIO.Core.DTOs.StudentDTO
 
         public DateOnly? JoinYear { get; set; }
         public bool IsAccepted { get; set; }
-        public BasicUserDTO BasicUser { get; set; }
+        public required BasicUserDTO BasicUser { get; set; }
     }
 }

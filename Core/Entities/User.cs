@@ -8,13 +8,13 @@ namespace MIO.Core.Entities
         public required string FirstName { get; set; }
         public string? MiddleName { get; set; }
         public required string LastName { get; set; }
-        public string Email { get; set; }
-        public string UserName { get; set; }
-        public  byte[] PasswordHash { get; set; }
-        public  byte[] PasswordSalt { get; set; }
+        public required string Email { get; set; }
+        public required string UserName { get; set; }
+        public required byte[] PasswordHash { get; set; }
+        public required byte[] PasswordSalt { get; set; }
         public string? PhoneNumber { get; set; }
         public Gender? Gender { get; set; }
-        public string ProfileImageUrl { get; set; }
+        public required string ProfileImageUrl { get; set; }
         public string? Bio { get; set; }
         public bool IsActive { get; set; }
         public DateTime CreatedAt { get; set; }
@@ -23,8 +23,8 @@ namespace MIO.Core.Entities
 
 
 
-        public Trainer Trainer { get; set; }
-        public Student Student { get; set; }
+        public Trainer? Trainer { get; set; }   // optional: only trainer accounts have one
+        public Student? Student { get; set; }   // optional: only student accounts have one
         
         // ── E-mail ownership and password state ─────────────────────────────
         // Three different things, never mixed up:

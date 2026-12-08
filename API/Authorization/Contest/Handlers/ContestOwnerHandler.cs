@@ -40,12 +40,12 @@ public class ContestOwnerHandler
             !int.TryParse(userId, out int currentUserId)) return;
 
         var isOwner = await _dbContext.Contests
-            .AnyAsync(c => c.Id == contestId && c.trainer.UserId == currentUserId);
+            .AnyAsync(c => c.Id == contestId && c.trainer != null && c.trainer.UserId == currentUserId);
 
         if (!isOwner)
         {
             isOwner = await _dbContext.GroupContests
-                .AnyAsync(gc => gc.ContestId == contestId && gc.Group.Trainer.UserId == currentUserId);
+                .AnyAsync(gc => gc.ContestId == contestId && gc.Group.Trainer != null && gc.Group.Trainer.UserId == currentUserId);
         }
 
         if (isOwner)

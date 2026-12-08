@@ -987,7 +987,7 @@ THEN 1 ELSE 0 END AS [Value]").SingleAsync();
                     StatusCodes.Status409Conflict);
         }
 
-        public async Task<User?> DeleteUserService(int id)
+        public async Task<User> DeleteUserService(int id)
         {
             var existingUser = await _dbContext.Users.FindAsync(id);
 

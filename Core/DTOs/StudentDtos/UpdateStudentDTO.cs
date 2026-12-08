@@ -6,18 +6,18 @@ namespace MIO.Core.DTOs.StudentDtos
     {
         [Required] 
         [MaxLength(50)]
-        public string? GradeLevel { get; set; }
+        public string GradeLevel { get; set; } = string.Empty;
         [Required]
         [MaxLength(100)]
-        public string? City { get; set; }
+        public string City { get; set; } = string.Empty;
         [Required]
         [MinLength(2)]
         [MaxLength(150)]
-        public string? SchoolName { get; set; }
+        public string SchoolName { get; set; } = string.Empty;
         [Required]
         [MinLength(9)]
         [MaxLength(9)]
-        public string? NationalId { get; set; }
+        public string NationalId { get; set; } = string.Empty;
         
     }
 }

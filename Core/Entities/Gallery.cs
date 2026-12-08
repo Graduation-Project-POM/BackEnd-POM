@@ -6,7 +6,7 @@ namespace MIO2.Core.Entities
     public class Gallery
     {
         public int Id { get; set; }
-        public string FileKey { get; set; } 
+        public required string FileKey { get; set; } 
         public string? Title { get; set; }
         
         public MediaCategory Category { get; set; }
@@ -30,7 +30,7 @@ namespace MIO2.Core.Entities
 
         /// <summary>Who last published the item (audit only, no FK, never grants anything).</summary>
         public int? PublishedByUserId { get; set; }
-        public string RefType { get; set; }
+        public required string RefType { get; set; }
         public int RefID { get; set; }  
 
         public bool IsDeleted { get; set; }=false;

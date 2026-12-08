@@ -6,7 +6,7 @@ namespace MIO.Core.DTOs.TrainerDtos
     {
         [Required]
         [MaxLength(150)]
-        public string Specialization { get; set; }
+        public string Specialization { get; set; } = string.Empty;
 
     }
 }
