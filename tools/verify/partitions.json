@@ -1,10 +1,12 @@
 {
-  "comment": "Deterministic test partitions. Each entry is a test class name under the MIO2.Tests namespace. P3c is the complement of all other partitions. A class listed here that does not exist in the inventory makes the inventory check fail. Partitions run one at a time.",
-  "order": ["1", "2", "3a", "3b", "3c"],
+  "comment": "Deterministic test partitions. Each entry is a test class name under the MIO2.Tests namespace. P3c is the complement of all other partitions. A class listed here that does not exist in the inventory makes the inventory check fail. Partitions run one at a time. 1/1b and 3a/3a2 are the approved subdivisions of the former P1 and P3a (memory pressure, 2026-12-08).",
+  "order": ["1", "1b", "2", "3a", "3a2", "3b", "3c"],
   "partitions": {
     "1": [
       "Phase6ConcurrencyTests",
-      "Phase6LockTimeoutTests",
+      "Phase6LockTimeoutTests"
+    ],
+    "1b": [
       "Phase7ConcurrencyTests"
     ],
     "2": [
@@ -19,7 +21,10 @@
     ],
     "3a": [
       "RegistrationEnumerationTests", "RegistrationHardeningTests", "RegistrationRateLimitTests", "LoginAndRegistrationLimitTests",
-      "RateLimitTests", "LastAdministratorTests", "SignInTimingTests", "SignInTimingDistributionTests", "SignInProbeTests",
+      "RateLimitTests"
+    ],
+    "3a2": [
+      "LastAdministratorTests", "SignInTimingTests", "SignInTimingDistributionTests", "SignInProbeTests",
       "AccountLinkLimitAndConfigurationTests", "OwnerNoticeLimitTests"
     ],
     "3b": [

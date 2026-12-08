@@ -11,8 +11,10 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ("pmo-verify-selftest-" + [guid]::N
 $commit = 'a' * 40
 $tests = [ordered]@{
     '1'  = @('MIO2.Tests.Phase6ConcurrencyTests.Race_one')
+    '1b' = @('MIO2.Tests.Phase7ConcurrencyTests.Race_two')
     '2'  = @('MIO2.Tests.MediaUploadTests.Upload_one')
     '3a' = @('MIO2.Tests.RateLimitTests.Limit_one')
+    '3a2' = @('MIO2.Tests.SignInProbeTests.Probe_one')
     '3b' = @('MIO2.Tests.Phase6OracleTests.Oracle_one')
     '3c' = @('MIO2.Tests.SomeOtherTests.Case(x: 1)', 'MIO2.Tests.SomeOtherTests.Case(x: 2)', 'MIO2.Tests.Outer+Inner.Nested')
 }
