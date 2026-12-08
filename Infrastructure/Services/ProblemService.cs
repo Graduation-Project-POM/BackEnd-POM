@@ -114,7 +114,8 @@ public class ProblemService : IProblemServices
             p.IsPublished,
             p.OriginProblemId,
             p.VersionNumber,
-            PublisherName = p.Trainer != null ? p.Trainer.User.FirstName + " " + p.Trainer.User.LastName : null,
+            // Checked for null first; query syntax hides that check from the compiler's flow analysis.
+            PublisherName = p.Trainer != null ? p.Trainer!.User.FirstName + " " + p.Trainer!.User.LastName : null,
             CanModify = isAdmin || (myTrainerId != null && p.TrainerID == myTrainerId),
             Points = p.Points,
             SolvedCount = p.SolvedCount,
