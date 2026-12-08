@@ -1,10 +1,28 @@
 {
-  "comment": "Deterministic test partitions. Each entry is a test class name under the MIO2.Tests namespace. P3c is the complement of all other partitions. A class listed here that does not exist in the inventory makes the inventory check fail. Partitions run one at a time. 1/1b and 3a/3a2 are the approved subdivisions of the former P1 and P3a (memory pressure, 2026-12-08).",
-  "order": ["1", "1b", "2", "3a", "3a2", "3b", "3c"],
+  "comment": "Deterministic test partitions. Each entry is a test class name under the MIO2.Tests namespace, or one exact test method as Class::Method (a class is listed whole or split by method, never both). P3c is the complement of all other partitions. A class listed here that does not exist in the inventory makes the inventory check fail. Partitions run one at a time. 1/1b and 3a/3a2 are the approved subdivisions of the former P1 and P3a (memory pressure, 2026-12-08); 1/1c/1d/1e split Phase6ConcurrencyTests by method so each piece fits the foreground limit under load (2026-12-08, authorized subdivision).",
+  "order": ["1", "1c", "1d", "1e", "1b", "2", "3a", "3a2", "3b", "3c"],
   "partitions": {
     "1": [
-      "Phase6ConcurrencyTests",
-      "Phase6LockTimeoutTests"
+      "Phase6LockTimeoutTests",
+      "Phase6ConcurrencyTests::Race02_03_04_bank_submission_publication_hiding_and_deletion",
+      "Phase6ConcurrencyTests::Race06_contest_submission_and_withdrawal",
+      "Phase6ConcurrencyTests::Race07_contest_submission_and_cancellation",
+      "Phase6ConcurrencyTests::Race08_09_submission_grading_and_cancellation_of_the_same_student",
+      "Phase6ConcurrencyTests::Race16_17_deactivation_membership_and_role_change_with_statistics_reads",
+      "Phase6ConcurrencyTests::Race18_counter_repair_alongside_normal_writes"
+    ],
+    "1c": [
+      "Phase6ConcurrencyTests::Race11_12_double_cancellation_while_several_students_submit"
+    ],
+    "1d": [
+      "Phase6ConcurrencyTests::Race10_concurrent_grading_of_one_submission",
+      "Phase6ConcurrencyTests::Race14_15_account_deletion_or_deactivation_and_submission",
+      "Phase6ConcurrencyTests::Race05_two_students_change_the_same_problem_counter"
+    ],
+    "1e": [
+      "Phase6ConcurrencyTests::Race19_overlapping_student_and_problem_locks",
+      "Phase6ConcurrencyTests::Race13_problem_deletion_and_bank_submission",
+      "Phase6ConcurrencyTests::Race01_two_bank_submissions_same_student_and_problem"
     ],
     "1b": [
       "Phase7ConcurrencyTests"

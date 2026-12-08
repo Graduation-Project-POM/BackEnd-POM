@@ -34,9 +34,9 @@ if ($dupes.Count -gt 0) { $problems += "duplicate test names: $($dupes.Count)" }
 $foreign = @($tests | Where-Object { -not (Get-TestClass $_) })
 if ($foreign.Count -gt 0) { $problems += "tests outside namespace ${script:TestNamespace}: $($foreign.Count)" }
 
-$classes = @{}; foreach ($t in $tests) { $classes[(Get-TestClass $t)] = $true }
+$classes = @{}; foreach ($t in $tests) { $classes[(Get-TestClass $t)] = $true; $classes["$(Get-TestClass $t)::$(Get-TestMethod $t)"] = $true }
 foreach ($k in $config.Classes.Keys) { foreach ($c in $config.Classes[$k]) {
-    if (-not $classes.ContainsKey($c)) { $problems += "partition $k lists class $c, which has no tests" } } }
+    if (-not $classes.ContainsKey($c)) { $problems += "partition $k lists $c, which has no tests" } } }
 
 $per = @{}; foreach ($p in $config.Order) { $per[$p] = 0 }
 foreach ($t in $tests) {

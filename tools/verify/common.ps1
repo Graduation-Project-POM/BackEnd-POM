@@ -12,11 +12,15 @@ function Get-PartitionConfig {
     $cfg = Get-Content (Join-Path $PSScriptRoot 'partitions.json') -Raw | ConvertFrom-Json
     $map = @{}
     foreach ($p in $cfg.partitions.PSObject.Properties) { $map[$p.Name] = @($p.Value) }
-    # A class may belong to one explicit partition only.
-    $seen = @{}
+    # An entry is a class ("Foo") or one exact test method ("Foo::Bar"). Each entry belongs to one
+    # partition only, and a class is either listed whole or split by method, never both.
+    $seen = @{}; $wholeClasses = @{}; $splitClasses = @{}
     foreach ($k in $map.Keys) { foreach ($c in $map[$k]) {
-        if ($seen.ContainsKey($c)) { throw "partitions.json: class $c is listed in partitions $($seen[$c]) and $k" }
-        $seen[$c] = $k } }
+        if ($seen.ContainsKey($c)) { throw "partitions.json: $c is listed in partitions $($seen[$c]) and $k" }
+        $seen[$c] = $k
+        if ($c.Contains('::')) { $splitClasses[$c.Substring(0, $c.IndexOf('::'))] = $true } else { $wholeClasses[$c] = $true } } }
+    foreach ($c in $splitClasses.Keys) {
+        if ($wholeClasses.ContainsKey($c)) { throw "partitions.json: class $c is listed whole and split by method" } }
     [pscustomobject]@{ Order = @($cfg.order); Classes = $map }
 }
 
@@ -34,20 +38,41 @@ function Get-TestClass([string]$testName) {
     return $rest.Substring(0, $lastDot)
 }
 
+# Method name of a test ("MIO2.Tests.Foo.Bar(x: 1)" -> "Bar").
+function Get-TestMethod([string]$testName) {
+    $name = $testName
+    $paren = $name.IndexOf('(')
+    if ($paren -ge 0) { $name = $name.Substring(0, $paren) }
+    return $name.Substring($name.LastIndexOf('.') + 1)
+}
+
 function Get-PartitionOf([string]$testName, $config) {
     $class = Get-TestClass $testName
+    $entry = "${class}::$(Get-TestMethod $testName)"
+    foreach ($k in $config.Classes.Keys) { if ($config.Classes[$k] -contains $entry) { return $k } }
     foreach ($k in $config.Classes.Keys) { if ($config.Classes[$k] -contains $class) { return $k } }
     return '3c'
+}
+
+# Filter term for one entry: a whole class (prefix) or one exact method (all its cases).
+function Get-EntryFilter([string]$entry, [bool]$exclude) {
+    if ($entry.Contains('::')) {
+        $fqn = "$script:TestNamespace.$($entry.Replace('::', '.'))"
+        if ($exclude) { return "FullyQualifiedName!=$fqn" } else { return "FullyQualifiedName=$fqn" }
+    }
+    if ($exclude) { return "FullyQualifiedName!~$script:TestNamespace.$entry." } else { return "FullyQualifiedName~$script:TestNamespace.$entry." }
 }
 
 # dotnet test --filter expression selecting exactly one partition.
 function Get-PartitionFilter([string]$partition, $config) {
     if ($config.Classes.ContainsKey($partition)) {
-        return ($config.Classes[$partition] | ForEach-Object { "FullyQualifiedName~$script:TestNamespace.$_." }) -join '|'
+        return ($config.Classes[$partition] | ForEach-Object { Get-EntryFilter $_ $false }) -join '|'
     }
     if ($partition -ne '3c') { throw "unknown partition $partition" }
     $all = @(); foreach ($k in $config.Classes.Keys) { $all += $config.Classes[$k] }
-    return ($all | ForEach-Object { "FullyQualifiedName!~$script:TestNamespace.$_." }) -join '&'
+    # Whole classes first, then single methods.
+    $all = @($all | Where-Object { -not $_.Contains('::') }) + @($all | Where-Object { $_.Contains('::') })
+    return ($all | ForEach-Object { Get-EntryFilter $_ $true }) -join '&'
 }
 
 # Evidence must live outside the repository (it may contain local paths, timings and database fingerprints).
