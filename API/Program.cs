@@ -13,6 +13,15 @@ if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.CounterReconcil
     return;
 }
 
+// First-administrator bootstrap (ARCH-06, 7-D7 B): `dotnet run -- seed-admin ...` creates the
+// "admin" account once and exits. The application itself never creates accounts at start-up.
+if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.AdminBootstrap.Command)
+{
+    Environment.ExitCode = await MIO.Infrastructure.Maintenance.AdminBootstrap.RunAsync(
+        args[1..], Console.In, Console.Out, Environment.GetEnvironmentVariable);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Delivery links carry their signature in the query string. Request-level hosting logs
@@ -78,8 +87,8 @@ var app = builder.Build();
 // non-local database in Development/Testing) before anything touches the database.
 StartupConfigurationValidator.Validate(app.Configuration, app.Environment);
 
-// Admin seed and role-profile backfill, each controlled by configuration
-// (see StartupTasks). There is no built-in admin password.
+// Read-only start-up checks (see StartupTasks). Start-up never writes to the database;
+// the first administrator is created with the seed-admin command.
 StartupTasks.Run(app.Services, app.Configuration, app.Environment, app.Logger);
 
 // Opt-in demo data: `dotnet run -- --seed-demo` seeds and exits (local databases only

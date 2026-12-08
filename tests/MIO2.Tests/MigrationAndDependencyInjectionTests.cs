@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MIO.API.Extensions;
 using MIO.Core.Enums;
 using MIO.API.Controllers;
+using MIO.Infrastructure.Maintenance;
 using MIO2.Tests.Infrastructure;
 using Xunit;
 
@@ -78,40 +79,22 @@ public class StartupTaskTests(ApiFixture api)
             api.Factory.Services.GetRequiredService<IHostEnvironment>(), NullLogger.Instance);
 
     [Fact]
-    public async Task Admin_is_seeded_only_when_a_password_is_configured_and_never_with_a_built_in_one()
+    public async Task Startup_never_creates_an_administrator_even_with_the_former_seed_settings()
     {
-        // The shared test host starts with seeding disabled, so no admin exists yet.
-        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.UserName == StartupTasks.AdminUserName)));
+        // ARCH-06 (7-D7 B): start-up writes nothing. The first administrator is created only by the
+        // seed-admin command (Phase7SeedAdminCliTests covers: no fallback password, short password
+        // refused, creation and sign-in, never reset or duplicated).
+        var admins = await api.WithDbAsync(db => db.Users.CountAsync(u => u.UserName == AdminBootstrap.AdminUserName));
+        var users = await api.WithDbAsync(db => db.Users.CountAsync());
 
-        // Enabled but without a password: nothing is created (there is no fallback password).
         Run(Config(("StartupTasks:SeedAdmin", "true")));
-        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.UserName == StartupTasks.AdminUserName)));
-
-        // A password that is too short is refused as well.
         Run(Config(("StartupTasks:SeedAdmin", "true"), ("Seed:AdminPassword", "short")));
-        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.UserName == StartupTasks.AdminUserName)));
-
-        // Disabled: nothing is created even with a password.
         Run(Config(("StartupTasks:SeedAdmin", "false"), ("Seed:AdminPassword", TestSecrets.UserPassword)));
-        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.UserName == StartupTasks.AdminUserName)));
-
-        // Enabled with a configured password: the admin is created and can sign in with it.
         Run(Config(("StartupTasks:SeedAdmin", "true"), ("Seed:AdminPassword", TestSecrets.UserPassword)));
-        var admin = await api.WithDbAsync(db => db.Users.SingleAsync(u => u.UserName == StartupTasks.AdminUserName));
-        Assert.Equal(Role.Admin, admin.RoleID);
+        Run(Config());
 
-        var login = await api.Data.LoginRawAsync(StartupTasks.AdminUserName, TestSecrets.UserPassword);
-        Assert.Equal(System.Net.HttpStatusCode.OK, login.StatusCode);
-
-        // The password that used to be hard-coded in Program.cs does not work.
-        var oldFallback = await api.Data.LoginRawAsync(StartupTasks.AdminUserName, "Admin" + "1234");
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, oldFallback.StatusCode);
-
-        // Running again never resets or duplicates the admin.
-        Run(Config(("StartupTasks:SeedAdmin", "true"), ("Seed:AdminPassword", "A-different-Passw0rd!")));
-        Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.UserName == StartupTasks.AdminUserName)));
-        Assert.Equal(System.Net.HttpStatusCode.OK,
-            (await api.Data.LoginRawAsync(StartupTasks.AdminUserName, TestSecrets.UserPassword)).StatusCode);
+        Assert.Equal(admins, await api.WithDbAsync(db => db.Users.CountAsync(u => u.UserName == AdminBootstrap.AdminUserName)));
+        Assert.Equal(users, await api.WithDbAsync(db => db.Users.CountAsync()));
     }
 
     [Fact]

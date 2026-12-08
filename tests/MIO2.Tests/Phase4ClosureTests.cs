@@ -290,17 +290,19 @@ public class VerificationExemptionTests(ApiFixture api)
     [Fact]
     public async Task Bootstrap_administrator_is_exempt_but_never_recorded_as_verified()
     {
-        // The start-up seeding itself is covered by StartupTaskTests; here: the resulting state.
-        var bootstrap = await api.WithDbAsync(db => db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserName == MIO.API.Extensions.StartupTasks.AdminUserName));
+        // The bootstrap command itself is covered by Phase7SeedAdminCliTests; here: the resulting state
+        // (ARCH-06: the administrator is created by the seed-admin command, not at start-up).
+        var bootstrapName = MIO.Infrastructure.Maintenance.AdminBootstrap.AdminUserName;
+        var bootstrap = await api.WithDbAsync(db => db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserName == bootstrapName));
         if (bootstrap == null)
         {
-            var services = api.Factory.Services;
-            var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["StartupTasks:SeedAdmin"] = "true", ["Seed:AdminPassword"] = TestSecrets.UserPassword,
-            }).Build();
-            MIO.API.Extensions.StartupTasks.Run(services, config, new Env("Production"), NullLogger.Instance);
-            bootstrap = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.UserName == MIO.API.Extensions.StartupTasks.AdminUserName));
+            var database = api.Factory.Database;
+            var code = await MIO.Infrastructure.Maintenance.AdminBootstrap.RunAsync(
+                ["--connection-env", "PMO_TEST_CONNECTION", "--confirm-target", database.Name, "--password-env", "PMO_TEST_PASSWORD"],
+                new StringReader(""), TextWriter.Null,
+                name => name switch { "PMO_TEST_CONNECTION" => database.ConnectionString, "PMO_TEST_PASSWORD" => TestSecrets.UserPassword, _ => null });
+            Assert.Equal(MIO.Infrastructure.Maintenance.AdminBootstrap.ExitOk, code);
+            bootstrap = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.UserName == bootstrapName));
         }
 
         Assert.True(bootstrap.EmailVerificationExempt);
