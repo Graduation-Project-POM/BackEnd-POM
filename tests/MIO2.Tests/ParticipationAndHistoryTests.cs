@@ -25,7 +25,7 @@ public abstract class ParticipationTestBase(ApiFixture api)
 
     protected Task AddMemberAsync(int groupId, TestUser student) => Api.WithDbAsync(async db =>
     {
-        db.GroupStudents.Add(new GroupStudent { GroupId = groupId, StudentId = student.StudentId!.Value });
+        db.GroupStudents.Add(new GroupStudent { GroupId = groupId, StudentId = student.StudentId!.Value, JoinDate = DateOnly.FromDateTime(Api.Factory.Clock.UtcNow) });
         await db.SaveChangesAsync();
     });
 
@@ -157,7 +157,7 @@ public class ContestEligibilityTests(ApiFixture api) : ParticipationTestBase(api
         var secondGroup = await Api.Data.CreateGroupAsync(trainer, student);
         await Api.WithDbAsync(async db =>
         {
-            db.GroupContests.Add(new GroupContest { GroupId = secondGroup, ContestId = contest.ContestId });
+            db.GroupContests.Add(new GroupContest { GroupId = secondGroup, ContestId = contest.ContestId, AddDate = DateOnly.FromDateTime(Api.Factory.Clock.UtcNow) });
             await db.SaveChangesAsync();
         });
         var manager = await Api.Data.ClientForAsync(trainer);

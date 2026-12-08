@@ -569,7 +569,7 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
     private static Problem NewProblem(int? origin, int version) => new()
     {
         Title = "lineage", Statement = "s", Topic = "t", Difficulty = Difficulty.Easy, Points = 10,
-        OriginProblemId = origin, VersionNumber = version, CreatedAt = DateTime.UtcNow,
+        OriginProblemId = origin, VersionNumber = version, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
     };
 
     private async Task AssertRejectedAsync(Func<AppDbContext, Task> change, string expectedConstraint)
@@ -652,11 +652,11 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
                 };
                 db.Users.Add(user);
                 await db.SaveChangesAsync();
-                var student = new Student { UserId = user.Id, GradeLevel = "10", City = "Testville", SchoolName = "Synthetic School", NationalId = "900000001", IsAccepted = true };
+                var student = new Student { UserId = user.Id, GradeLevel = "10", City = "Testville", SchoolName = "Synthetic School", NationalId = "900000001", IsAccepted = true, JoinYear = DateOnly.FromDateTime(DateTime.UtcNow) };
                 var problems = Enumerable.Range(1, 3).Select(i => new Problem
                 {
                     Title = $"problem {i}", Statement = $"statement {i}", Topic = "Testing", Difficulty = Difficulty.Medium,
-                    Points = 10 * i, IsPublished = true, IsBankProblem = true, IsBankVisible = true, CreatedAt = DateTime.UtcNow,
+                    Points = 10 * i, IsPublished = true, IsBankProblem = true, IsBankVisible = true, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
                 }).ToList();
                 var contest = new Contest { Title = "ended", StartAt = DateTime.UtcNow.AddHours(-3), EndAt = DateTime.UtcNow.AddHours(-1) };
                 contest.Problems.Add(problems[0]);
@@ -664,9 +664,9 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
                 db.AddRange(student, contest);
                 db.Problems.AddRange(problems);
                 await db.SaveChangesAsync();
-                db.ProblemStudents.Add(new ProblemStudent { ContestId = contest.Id, ProblemId = problems[0].ID, StudentId = student.Id, SubmittedSolutionText = "a", Score = 7, Feedback = "good", GradedAt = DateTime.UtcNow });
-                db.ProblemBankSubmissions.Add(new ProblemBankSubmission { ProblemId = problems[2].ID, StudentId = student.Id, SolutionText = "b" });
-                db.ProblemComments.Add(new ProblemComment { ProblemId = problems[2].ID, UserId = user.Id, Body = "c" });
+                db.ProblemStudents.Add(new ProblemStudent { ContestId = contest.Id, ProblemId = problems[0].ID, StudentId = student.Id, SubmittedSolutionText = "a", Score = 7, Feedback = "good", SubmittedAt = DateTime.UtcNow, GradedAt = DateTime.UtcNow });
+                db.ProblemBankSubmissions.Add(new ProblemBankSubmission { ProblemId = problems[2].ID, StudentId = student.Id, SolutionText = "b", SubmittedAt = DateTime.UtcNow });
+                db.ProblemComments.Add(new ProblemComment { ProblemId = problems[2].ID, UserId = user.Id, Body = "c", CreatedAt = DateTime.UtcNow });
                 await db.SaveChangesAsync();
             }
 

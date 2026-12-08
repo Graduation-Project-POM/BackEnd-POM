@@ -394,7 +394,7 @@ public class Phase6StatisticsTests(ApiFixture api)
             {
                 Title = source.Title + "-v2", Statement = source.Statement, Topic = source.Topic, Difficulty = source.Difficulty,
                 Points = source.Points, TrainerID = source.TrainerID, IsBankProblem = true, IsBankVisible = true,
-                IsPublished = true, OriginProblemId = root, VersionNumber = 2, CreatedAt = F.Clock.UtcNow,
+                IsPublished = true, OriginProblemId = root, VersionNumber = 2, CreatedAt = F.Clock.UtcNow, UpdatedAt = F.Clock.UtcNow,
             };
             db.Problems.Add(v);
             await db.SaveChangesAsync();

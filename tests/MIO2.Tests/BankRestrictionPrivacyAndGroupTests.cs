@@ -248,7 +248,7 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         var member = await api.Data.CreateUserAsync(Role.Student);
         await api.WithDbAsync(async db =>
         {
-            db.GroupStudents.Add(new GroupStudent { GroupId = s.Contest.GroupId, StudentId = member.StudentId!.Value });
+            db.GroupStudents.Add(new GroupStudent { GroupId = s.Contest.GroupId, StudentId = member.StudentId!.Value, JoinDate = DateOnly.FromDateTime(api.Factory.Clock.UtcNow) });
             await db.SaveChangesAsync();
         });
         var client = await api.Data.ClientForAsync(member);

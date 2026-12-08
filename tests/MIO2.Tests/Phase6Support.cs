@@ -158,7 +158,7 @@ public static class P6
     /// <summary>Links an existing contest to an existing group as well (directly, as setup).</summary>
     public static Task LinkToGroupAsync(PmoApiFactory factory, int contestId, int groupId) => Db(factory, async db =>
     {
-        db.GroupContests.Add(new GroupContest { GroupId = groupId, ContestId = contestId });
+        db.GroupContests.Add(new GroupContest { GroupId = groupId, ContestId = contestId, AddDate = DateOnly.FromDateTime(factory.Clock.UtcNow) });
         return await db.SaveChangesAsync();
     });
 

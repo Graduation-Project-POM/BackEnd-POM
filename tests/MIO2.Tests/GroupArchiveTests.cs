@@ -155,7 +155,7 @@ public class GroupArchiveTests(ApiFixture api)
                 StartAt = api.Factory.Clock.UtcNow.AddHours(1), EndAt = api.Factory.Clock.UtcNow.AddHours(2),
             };
             db.Contests.Add(contest);
-            db.GroupContests.Add(new GroupContest { GroupId = mixed.Contest.GroupId, Contest = contest });
+            db.GroupContests.Add(new GroupContest { GroupId = mixed.Contest.GroupId, Contest = contest, AddDate = DateOnly.FromDateTime(api.Factory.Clock.UtcNow) });
             await db.SaveChangesAsync();
             return contest.Id;
         });
