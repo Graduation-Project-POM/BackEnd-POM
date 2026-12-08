@@ -34,7 +34,5 @@ namespace MIO.Core.DTOs.UserDtos
 
             [MaxLength(1000)]
             public string? Bio { get; set; }
-
-            public DateTime LastUpdatedAt { get; set; }
     }
 }

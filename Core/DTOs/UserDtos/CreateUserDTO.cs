@@ -42,8 +42,6 @@ namespace MIO.Core.DTOs.UserDtos
 
              // Admin create only; defaults to active. Ignored by public sign-up.
              public bool? IsActive { get; set; }
-
-             public DateTime CreatedAt { get; set; }
     }
 
     
