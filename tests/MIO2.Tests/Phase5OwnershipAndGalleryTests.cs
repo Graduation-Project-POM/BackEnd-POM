@@ -840,7 +840,8 @@ public class GalleryPublicationMigrationTests(ApiFixture api)
     {
         var applied = await api.WithDbAsync(async db => (await db.Database.GetAppliedMigrationsAsync()).ToList());
         Assert.Equal(applied.IndexOf(Previous) + 1, applied.IndexOf(Publication));
-        Assert.Equal(Publication, applied[^1]);
+        // Only the e-mail outbox (approved 2026-12-09) has been added after it.
+        Assert.Equal(["20261209181216_AddEmailOutbox"], applied.Skip(applied.IndexOf(Publication) + 1));
         Assert.False(await api.WithDbAsync(db => Task.FromResult(db.Database.HasPendingModelChanges())));
     }
 
