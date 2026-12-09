@@ -239,67 +239,172 @@ public static class AccountEmails
     public static string Link(string frontendBaseUrl, string path, string token) =>
         $"{frontendBaseUrl}{path}?token={Uri.EscapeDataString(token)}";
 
-    public static (string Subject, string Body) Verification(string firstName, string link, TimeSpan validFor) => (
-        "Confirm your e-mail address — Palestinian Mathematics Olympiad",
-        Wrap(firstName,
-            "Please confirm that this e-mail address belongs to you.",
-            link, "Confirm e-mail address", validFor,
-            "Your registration is reviewed by an administrator after you have confirmed the address."));
+    // Every account e-mail is bilingual (owner decision 2026-12-09): an Arabic section first,
+    // right to left, then the English section, left to right, then at most ONE action button.
+    // The link (and so its token) appears exactly once; both languages refer to that button.
+    // The subject starts with the Arabic text and keeps the English text unchanged after it.
 
-    public static (string Subject, string Body) Activation(string firstName, string link, TimeSpan validFor) => (
-        "Activate your account — Palestinian Mathematics Olympiad",
-        Wrap(firstName,
-            "An account has been created for you. Use the link below to confirm your e-mail address and choose your password.",
-            link, "Activate account", validFor, null));
+    public static (string Subject, string Body) Verification(string firstName, string link, TimeSpan validFor) => Message(
+        "تأكيد بريدك الإلكتروني", "Confirm your e-mail address", firstName,
+        ar: [Text("يرجى تأكيد أن عنوان البريد الإلكتروني هذا يخصّك، باستخدام الزر أدناه."),
+             ValidityAr(validFor),
+             Text("يراجع أحد المسؤولين طلب تسجيلك بعد أن تؤكد عنوانك.")],
+        en: [Text("Please confirm that this e-mail address belongs to you, using the button below."),
+             ValidityEn(validFor),
+             Text("Your registration is reviewed by an administrator after you have confirmed the address.")],
+        action: (link, "تأكيد البريد الإلكتروني", "Confirm e-mail address"));
 
-    public static (string Subject, string Body) PasswordReset(string firstName, string link, TimeSpan validFor) => (
-        "Reset your password — Palestinian Mathematics Olympiad",
-        Wrap(firstName,
-            "We received a request to reset the password of your account.",
-            link, "Choose a new password", validFor,
-            "If you did not ask for this, you can ignore this message; your password stays as it is."));
+    /// <summary>
+    /// The account's generated user name is included: sign-in accepts only the user name, and an
+    /// account created by an administrator has no other way to learn it. No password is ever sent.
+    /// </summary>
+    public static (string Subject, string Body) Activation(string firstName, string userName, string link, TimeSpan validFor) => Message(
+        "تفعيل حسابك", "Activate your account", firstName,
+        ar: [Text("أُنشئ لك حساب. استخدم الزر أدناه لتأكيد عنوان بريدك الإلكتروني واختيار كلمة المرور."),
+             UserNameBlock("اسم المستخدم الخاص بك", userName,
+                 "ستحتاج إلى اسم المستخدم هذا مع كلمة المرور التي تختارها لتسجيل الدخول، فاحتفظ به."),
+             ValidityAr(validFor)],
+        en: [Text("An account has been created for you. Use the button below to confirm your e-mail address and choose your password."),
+             UserNameBlock("Your user name", userName,
+                 "You need this user name, together with the password you choose, to sign in. Please keep it."),
+             ValidityEn(validFor)],
+        action: (link, "تفعيل الحساب", "Activate account"));
 
-    public static (string Subject, string Body) EmailChangeConfirmation(string firstName, string link, TimeSpan validFor) => (
-        "Confirm your new e-mail address — Palestinian Mathematics Olympiad",
-        Wrap(firstName,
-            "You asked to use this e-mail address for your account. Please confirm that it belongs to you.",
-            link, "Confirm new e-mail address", validFor,
-            "Your current address stays in use until you confirm. After confirming you will be signed out on all devices and sign in again."));
+    public static (string Subject, string Body) PasswordReset(string firstName, string link, TimeSpan validFor) => Message(
+        "إعادة تعيين كلمة المرور", "Reset your password", firstName,
+        ar: [Text("تلقّينا طلبًا لإعادة تعيين كلمة مرور حسابك. استخدم الزر أدناه لاختيار كلمة مرور جديدة."),
+             ValidityAr(validFor),
+             Text("إذا لم تطلب ذلك فيمكنك تجاهل هذه الرسالة؛ ستبقى كلمة مرورك كما هي.")],
+        en: [Text("We received a request to reset the password of your account. Use the button below to choose a new password."),
+             ValidityEn(validFor),
+             Text("If you did not ask for this, you can ignore this message; your password stays as it is.")],
+        action: (link, "اختيار كلمة مرور جديدة", "Choose a new password"));
+
+    public static (string Subject, string Body) EmailChangeConfirmation(string firstName, string link, TimeSpan validFor) => Message(
+        "تأكيد عنوان بريدك الإلكتروني الجديد", "Confirm your new e-mail address", firstName,
+        ar: [Text("طلبتَ استخدام عنوان البريد الإلكتروني هذا لحسابك. يرجى تأكيد أنه يخصّك باستخدام الزر أدناه."),
+             ValidityAr(validFor),
+             Text("يبقى عنوانك الحالي مستخدمًا حتى تؤكد. بعد التأكيد سيُسجَّل خروجك من جميع الأجهزة وتسجّل الدخول من جديد.")],
+        en: [Text("You asked to use this e-mail address for your account. Please confirm that it belongs to you, using the button below."),
+             ValidityEn(validFor),
+             Text("Your current address stays in use until you confirm. After confirming you will be signed out on all devices and sign in again.")],
+        action: (link, "تأكيد العنوان الجديد", "Confirm new e-mail address"));
 
     /// <summary>Sent to the address the account has now, so its owner hears about a change they did not ask for.</summary>
-    public static (string Subject, string Body) EmailChangeRequested(string firstName, string newEmail) => (
-        "A change of your e-mail address was requested — Palestinian Mathematics Olympiad",
-        $"""
-            <p>Dear <strong>{WebUtility.HtmlEncode(firstName)}</strong>,</p>
-            <p>A request was made to change the e-mail address of your account to <strong>{WebUtility.HtmlEncode(newEmail)}</strong>.</p>
-            <p>Nothing has changed yet. The change happens only if the link sent to that new address is opened.</p>
-            <p>If this was not you, change your password now and contact an administrator.</p>
-            <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
-            """);
+    public static (string Subject, string Body) EmailChangeRequested(string firstName, string newEmail) => Message(
+        "طُلب تغيير عنوان بريدك الإلكتروني", "A change of your e-mail address was requested", firstName,
+        ar: [$"<p style=\"{P}\">طُلب تغيير عنوان البريد الإلكتروني لحسابك إلى {Ltr(newEmail, bold: true)}.</p>",
+             Text("لم يتغيّر شيء بعد. يحدث التغيير فقط إذا فُتح الرابط المرسل إلى العنوان الجديد."),
+             Text("إذا لم تكن أنت، فغيّر كلمة مرورك الآن وتواصل مع أحد المسؤولين.")],
+        en: [$"<p style=\"{P}\">A request was made to change the e-mail address of your account to {Ltr(newEmail, bold: true)}.</p>",
+             Text("Nothing has changed yet. The change happens only if the link sent to that new address is opened."),
+             Text("If this was not you, change your password now and contact an administrator.")],
+        action: null);
 
-    public static (string Subject, string Body) RegistrationAttempt(string firstName, string frontendBaseUrl) => (
-        "Registration attempt with your details — Palestinian Mathematics Olympiad",
-        $"""
-            <p>Dear <strong>{WebUtility.HtmlEncode(firstName)}</strong>,</p>
-            <p>Someone tried to create a new account using an e-mail address or phone number that is already registered to your account.</p>
-            <p>If this was you: you already have an account. You can <a href="{WebUtility.HtmlEncode(frontendBaseUrl)}">sign in</a>, or use "Forgot password" on the sign-in page.</p>
-            <p>If this was not you, you do not need to do anything. Your account has not been changed.</p>
-            <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
-            """);
+    public static (string Subject, string Body) RegistrationAttempt(string firstName, string frontendBaseUrl) => Message(
+        "محاولة تسجيل ببياناتك", "Registration attempt with your details", firstName,
+        ar: [Text("حاول شخص ما إنشاء حساب جديد باستخدام عنوان بريد إلكتروني أو رقم هاتف مسجَّل لحسابك."),
+             Text("إذا كنت أنت: لديك حساب بالفعل. يمكنك تسجيل الدخول باستخدام الزر أدناه، أو استخدام «نسيت كلمة المرور» في صفحة تسجيل الدخول."),
+             Text("إذا لم تكن أنت، فلا داعي لأي إجراء. لم يتغيّر حسابك.")],
+        en: [Text("Someone tried to create a new account using an e-mail address or phone number that is already registered to your account."),
+             Text("If this was you: you already have an account. You can sign in using the button below, or use \"Forgot password\" on the sign-in page."),
+             Text("If this was not you, you do not need to do anything. Your account has not been changed.")],
+        action: (frontendBaseUrl, "تسجيل الدخول", "Sign in"));
 
-    private static string Wrap(string firstName, string intro, string link, string action, TimeSpan validFor, string? note)
+    /// <summary>A registration was accepted by an administrator (sent by <c>EmailService</c>).</summary>
+    public static (string Subject, string Body) Accepted(string firstName) => Message(
+        "تم قبولك في PMO", "Accepted in PMO", firstName,
+        ar: [$"<p style=\"{P}\">يسعدنا إبلاغك بقبولك في برنامج التدريب الخاص بـ<strong>الأولمبياد الفلسطيني للرياضيات</strong>.</p>"],
+        en: [$"<p style=\"{P}\">We are pleased to inform you that you have been accepted into the training program for the <strong>Palestinian Mathematics Olympiad</strong>.</p>"],
+        action: null);
+
+    // ── Layout ──────────────────────────────────────────────────────────────
+    // Plain HTML with inline styles and layout tables, so it renders in common mail clients;
+    // no images or external resources (nothing is fetched when the message is opened).
+
+    private const string BrandColor = "#7A1E1E";
+    private const string ArabicFont = "Tahoma, 'Segoe UI', Arial, sans-serif";
+    private const string LatinFont = "'Segoe UI', Helvetica, Arial, sans-serif";
+    private const string P = "margin:0 0 14px 0;font-size:15px;line-height:1.7;color:#2d2d2d;";
+
+    private static string Text(string text) => $"<p style=\"{P}\">{WebUtility.HtmlEncode(text)}</p>";
+
+    /// <summary>Text from a person inside a right-to-left paragraph: isolated, left to right.</summary>
+    private static string Ltr(string text, bool bold = false)
+    {
+        var inner = $"<span dir=\"ltr\" style=\"unicode-bidi:isolate;\">{WebUtility.HtmlEncode(text)}</span>";
+        return bold ? $"<strong>{inner}</strong>" : inner;
+    }
+
+    private static string UserNameBlock(string label, string userName, string explanation) => $"""
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 14px 0;">
+          <tr><td style="background:#f8f1f1;border-radius:6px;padding:12px 16px;">
+            <p style="margin:0 0 6px 0;font-size:13px;color:#6b6b6b;">{WebUtility.HtmlEncode(label)}</p>
+            <p style="margin:0 0 8px 0;font-size:18px;font-weight:bold;color:{BrandColor};">{Ltr(userName)}</p>
+            <p style="margin:0;font-size:14px;line-height:1.6;color:#2d2d2d;">{WebUtility.HtmlEncode(explanation)}</p>
+          </td></tr>
+        </table>
+        """;
+
+    private static string ValidityAr(TimeSpan validFor) => Text(validFor.TotalHours >= 1
+        ? $"يمكن استخدام الرابط مرة واحدة، وهو صالح لمدة {validFor.TotalHours:0} ساعة."
+        : $"يمكن استخدام الرابط مرة واحدة، وهو صالح لمدة {validFor.TotalMinutes:0} دقيقة.");
+
+    private static string ValidityEn(TimeSpan validFor) => Text(validFor.TotalHours >= 1
+        ? $"The link can be used once and is valid for {validFor.TotalHours:0} hours."
+        : $"The link can be used once and is valid for {validFor.TotalMinutes:0} minutes.");
+
+    private static (string Subject, string Body) Message(
+        string subjectAr, string subjectEn, string firstName,
+        string[] ar, string[] en, (string Href, string LabelAr, string LabelEn)? action)
     {
         var name = WebUtility.HtmlEncode(firstName);
-        var href = WebUtility.HtmlEncode(link);
-        var validity = validFor.TotalHours >= 1 ? $"{validFor.TotalHours:0} hours" : $"{validFor.TotalMinutes:0} minutes";
-        return $"""
-            <p>Dear <strong>{name}</strong>,</p>
-            <p>{WebUtility.HtmlEncode(intro)}</p>
-            <p><a href="{href}">{WebUtility.HtmlEncode(action)}</a></p>
-            <p>The link can be used once and is valid for {validity}.</p>
-            {(note == null ? "" : $"<p>{WebUtility.HtmlEncode(note)}</p>")}
-            <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
+        var button = action is { } a ? $"""
+                  <tr><td align="center" style="padding:4px 28px 28px 28px;">
+                    <a href="{WebUtility.HtmlEncode(a.Href)}" style="display:inline-block;background:{BrandColor};color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;line-height:1.4;padding:12px 28px;border-radius:6px;">
+                      <span dir="rtl" lang="ar" style="font-family:{ArabicFont};">{WebUtility.HtmlEncode(a.LabelAr)}</span>
+                      &nbsp;·&nbsp;
+                      <span dir="ltr" lang="en" style="font-family:{LatinFont};">{WebUtility.HtmlEncode(a.LabelEn)}</span>
+                    </a>
+                  </td></tr>
+            """ : "";
+
+        var body = $"""
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>{WebUtility.HtmlEncode(subjectEn)}</title>
+            </head>
+            <body style="margin:0;padding:0;background:#f4f1f0;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f4f1f0;">
+                <tr><td align="center" style="padding:24px 12px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:#ffffff;border-radius:10px;border-top:5px solid {BrandColor};">
+                    <tr><td align="center" style="padding:22px 28px 14px 28px;border-bottom:1px solid #eeeeee;">
+                      <p dir="rtl" lang="ar" style="margin:0;font-family:{ArabicFont};font-size:18px;font-weight:bold;color:{BrandColor};">الأولمبياد الفلسطيني للرياضيات</p>
+                      <p dir="ltr" lang="en" style="margin:4px 0 0 0;font-family:{LatinFont};font-size:13px;letter-spacing:0.5px;color:#6b6b6b;">Palestinian Mathematics Olympiad</p>
+                    </td></tr>
+                    <tr><td dir="rtl" lang="ar" align="right" style="padding:24px 28px 8px 28px;text-align:right;font-family:{ArabicFont};">
+                      <p style="{P}">مرحبًا <strong>{name}</strong>،</p>
+                      {string.Join("\n", ar)}
+                      <p style="{P}">مع أطيب التحيات،<br>فريق الأولمبياد الفلسطيني للرياضيات</p>
+                    </td></tr>
+                    <tr><td style="padding:0 28px;"><div style="border-top:1px solid #eeeeee;height:1px;line-height:1px;font-size:1px;">&nbsp;</div></td></tr>
+                    <tr><td dir="ltr" lang="en" align="left" style="padding:20px 28px 8px 28px;text-align:left;font-family:{LatinFont};">
+                      <p style="{P}">Dear <strong>{name}</strong>,</p>
+                      {string.Join("\n", en)}
+                      <p style="{P}">Best regards,<br>The Palestinian Mathematics Olympiad Team</p>
+                    </td></tr>
+            {button}
+                  </table>
+                  <p style="margin:14px 0 0 0;font-family:{LatinFont};font-size:12px;color:#8a8a8a;">PMO · Palestinian Mathematics Olympiad</p>
+                </td></tr>
+              </table>
+            </body>
+            </html>
             """;
+        return ($"{subjectAr} | {subjectEn} — Palestinian Mathematics Olympiad", body);
     }
 }
 
@@ -362,7 +467,7 @@ public sealed class AccountLinkService(
     {
         var token = await tokens.IssueAsync(user, UserTokenPurpose.AccountActivation);
         var (subject, body) = AccountEmails.Activation(
-            user.FirstName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.ActivatePath, token), settings.ActivationLifetime);
+            user.FirstName, user.UserName, AccountEmails.Link(settings.FrontendBaseUrl, AccountEmails.ActivatePath, token), settings.ActivationLifetime);
         mailer.Queue(user.Email, subject, body, "activation");
     }
 

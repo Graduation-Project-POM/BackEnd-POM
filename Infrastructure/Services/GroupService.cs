@@ -85,6 +85,10 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             trainerId = dto.TrainerId;
         }
 
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        if (trainerId is int owner)
+            await LockTrainerAccountAsync(owner);
+
         var group = new Group
         {
             Name = dto.Name,
@@ -96,6 +100,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         db.Groups.Add(group);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         var trainer = group.TrainerId is null
             ? null
@@ -134,11 +139,37 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             if (!trainerExists)
                 throw new AppException($"Trainer with ID {newTrainerId} not found", StatusCodes.Status404NotFound);
 
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await LockTrainerAccountAsync(newTrainerId);
             group.TrainerId = newTrainerId;
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return true;
         }
 
         await db.SaveChangesAsync();
         return true;
+    }
+
+    /// <summary>
+    /// OD-15, trainer side (owner decision 2026-12-09): an owned group is protected history of
+    /// the trainer's account, so giving a group to a trainer is serialized with that account's
+    /// deletion — the same account lock and per-account write lock, in the same order. The
+    /// trainer is read again under the locks: one deleted meanwhile is reported as not found
+    /// instead of failing the insert. Requires the caller's transaction.
+    /// </summary>
+    private async Task LockTrainerAccountAsync(int trainerId)
+    {
+        var userId = await db.Trainers.Where(t => t.Id == trainerId).Select(t => (int?)t.UserId).FirstOrDefaultAsync();
+        if (userId is int id)
+        {
+            await AccountTokenService.LockAccountAsync(db, id);
+            await media.LockAccountWritesAsync([id]);
+        }
+        var stillTrainer = userId != null && await db.Trainers.AnyAsync(t =>
+            t.Id == trainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer);
+        if (!stillTrainer)
+            throw new AppException($"Trainer with ID {trainerId} not found", StatusCodes.Status404NotFound);
     }
 
     public async Task<bool> DeleteAsync(int id)

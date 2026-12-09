@@ -187,8 +187,10 @@ public class AccountDeletionPolicyTests(ApiFixture api)
         var viaUser = await api.Data.CreateUserAsync(Role.Student);
         var key = await Media.FileKeyAsync(await api.Data.ClientForAsync(viaUser));
         var viaStudent = await api.Data.CreateUserAsync(Role.Student);
+        // A trainer who owns groups, contests or problems is not deletable any more (owner
+        // decision 2026-12-09, tested in Phase8DecisionTests); this one only has an upload.
         var viaTrainer = await api.Data.CreateUserAsync(Role.Trainer);
-        var problemId = await api.Data.CreateProblemAsync(viaTrainer);
+        var trainerKey = await Media.FileKeyAsync(await api.Data.ClientForAsync(viaTrainer));
         var galleryAdmin = await api.Data.CreateUserAsync(Role.Admin);
         var (galleryId, _) = await Owned.GalleryItemAsync(api, await api.Data.ClientForAsync(galleryAdmin), publish: true);
 
@@ -202,7 +204,9 @@ public class AccountDeletionPolicyTests(ApiFixture api)
         var upload = await Owned.UploadRowAsync(api, key);
         Assert.Null(upload.OwnerUserId);
         Assert.Equal(viaUser.UserId, upload.UploadedByUserId);
-        Assert.True(await api.WithDbAsync(db => db.Problems.AnyAsync(p => p.ID == problemId && p.TrainerID == null)));
+        var trainerUpload = await Owned.UploadRowAsync(api, trainerKey);
+        Assert.Null(trainerUpload.OwnerUserId);
+        Assert.Equal(viaTrainer.UserId, trainerUpload.UploadedByUserId);
         var gallery = await Owned.GalleryRowAsync(api, galleryId);
         Assert.True(gallery.IsPublished);
         Assert.Equal(galleryAdmin.UserId, gallery.AddedByUserId);

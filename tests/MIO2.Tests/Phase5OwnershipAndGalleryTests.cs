@@ -78,8 +78,11 @@ public class UploadOwnershipTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task Problem_image_of_a_deleted_trainer_stays_visible_to_authorized_viewers()
+    public async Task Problem_image_stays_visible_when_its_trainer_cannot_be_deleted_and_on_legacy_unowned_problems()
     {
+        // Owner decision 2026-12-09: a trainer who owns a problem is no longer deleted (it used to
+        // be, leaving the problem unowned). The image stays owned and visible; problems left
+        // unowned by the old rule (simulated below) keep showing their image too.
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var trainerClient = await api.Data.ClientForAsync(trainer);
@@ -91,13 +94,23 @@ public class UploadOwnershipTests(ApiFixture api)
         });
         var problemId = (await created.ReadJsonAsync()).GetProperty("problemId").GetInt32();
 
-        Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/User/{trainer.UserId}")).StatusCode);
+        var refused = await admin.DeleteAsync($"/User/{trainer.UserId}");
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("ACCOUNT_HAS_HISTORY", await refused.ErrorCodeAsync());
+        Assert.Equal(trainer.UserId, (await Owned.UploadRowAsync(api, key)).OwnerUserId);
 
         var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
         var link = (await (await student.GetAsync($"/api/Problems/{problemId}")).ReadJsonAsync()).GetProperty("photoUrl").GetString();
         Assert.StartsWith($"/media/{key}?", link);
         Assert.Equal(HttpStatusCode.OK, (await student.GetAsync(link)).StatusCode);
-        Assert.Null((await Owned.UploadRowAsync(api, key)).OwnerUserId);
+
+        // Legacy data from before the decision: problem and upload without an owner.
+        await api.WithDbAsync(db => db.Problems.Where(p => p.ID == problemId).ExecuteUpdateAsync(s => s.SetProperty(p => p.TrainerID, (int?)null)));
+        var uploadId = Media.Id(key);
+        await api.WithDbAsync(db => db.Uploads.Where(u => u.Id == uploadId).ExecuteUpdateAsync(s => s.SetProperty(u => u.OwnerUserId, (int?)null)));
+        var legacyLink = (await (await student.GetAsync($"/api/Problems/{problemId}")).ReadJsonAsync()).GetProperty("photoUrl").GetString();
+        Assert.StartsWith($"/media/{key}?", legacyLink);
+        Assert.Equal(HttpStatusCode.OK, (await student.GetAsync(legacyLink)).StatusCode);
     }
 
     [Fact]
@@ -210,15 +223,28 @@ public class UploadOwnershipTests(ApiFixture api)
 
         Assert.All(responses, r => Assert.True((int)r.StatusCode < 500,
             $"{(int)r.StatusCode}: " + string.Join(" | ", api.Factory.Logs.Lines.Where(l => l.StartsWith("Error") && l.Contains("Middle")).TakeLast(2))));
-        Assert.Equal(HttpStatusCode.OK, (await deletion).StatusCode);
-        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == user.UserId)));
-        Assert.Equal(0, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
         var accepted = 0;
         foreach (var r in uploads.Select(t => t.Result))
             if (r.StatusCode == HttpStatusCode.OK) accepted++;
             else Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
-        // Every accepted upload has its record, kept and disowned.
         Assert.Equal(accepted + 1, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.UploadedByUserId == user.UserId)));
+
+        // Owner decision 2026-12-09: an owned problem is protected history of a trainer. If the
+        // problem was created first, the deletion is refused and nothing is disowned; otherwise
+        // the deletion wins, the problem is refused, and every upload is kept but disowned.
+        if ((await attach).StatusCode == HttpStatusCode.Created || (await attach).StatusCode == HttpStatusCode.OK)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, (await deletion).StatusCode);
+            Assert.Equal("ACCOUNT_HAS_HISTORY", await (await deletion).ErrorCodeAsync());
+            Assert.True(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == user.UserId)));
+            Assert.Equal(accepted + 1, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, (await deletion).StatusCode);
+            Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == user.UserId)));
+            Assert.Equal(0, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
+        }
     }
 
     [Fact]
@@ -343,10 +369,14 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
         var applicant = await api.Data.CreateUserAsync(Role.Student, accepted: false);
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Student/{applicant.StudentId}")).StatusCode);
 
+        // Owner decision 2026-12-09: a trainer without groups, contests or problems is deleted;
+        // one who owns a problem is refused and keeps it (it used to be deleted, problem unowned).
+        var emptyTrainer = await api.Data.CreateUserAsync(Role.Trainer);
+        Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Trainer/{emptyTrainer.TrainerId}")).StatusCode);
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var problemId = await api.Data.CreateProblemAsync(trainer);
-        Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Trainer/{trainer.TrainerId}")).StatusCode);
-        Assert.True(await api.WithDbAsync(db => db.Problems.AnyAsync(p => p.ID == problemId)));   // kept, unowned
+        await AssertRefusedAsync(await admin.DeleteAsync($"/Trainer/{trainer.TrainerId}"));
+        Assert.True(await api.WithDbAsync(db => db.Problems.AnyAsync(p => p.ID == problemId && p.TrainerID == trainer.TrainerId)));
 
         Assert.Equal("CANNOT_DELETE_SELF", await (await admin.DeleteAsync($"/User/{adminUser.UserId}")).ErrorCodeAsync());
     }

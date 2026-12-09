@@ -11,6 +11,18 @@ namespace MIO.Infrastructure.Services;
 public sealed record SolvedBreakdown(int BankSolved, int ContestSolved);
 
 /// <summary>
+/// Grades of one student's graded contest submissions (owner decision 2026-12-09): the same
+/// submissions whose grades make up TotalPoints, each against its problem's maximum points.
+/// </summary>
+public sealed record GradeSummary(int GradedCount, int EarnedPoints, int MaxPoints)
+{
+    /// <summary>Earned / maximum in percent, one decimal, half away from zero; null without graded work.</summary>
+    public decimal? AveragePercent => GradedCount == 0 || MaxPoints <= 0
+        ? null
+        : Math.Round(100m * EarnedPoints / MaxPoints, 1, MidpointRounding.AwayFromZero);
+}
+
+/// <summary>
 /// The single definition of every student and problem statistic (Phase 6, P6-D01..D15).
 /// Counted per problem id: every version of a problem is a problem of its own.
 ///
@@ -94,6 +106,37 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
 
         return ids.ToDictionary(id => id, id => new SolvedBreakdown(
             bank.GetValueOrDefault(id), contest.GetValueOrDefault(id)));
+    }
+
+    /// <summary>
+    /// Average grade of several students in one grouped query. Only graded contest submissions
+    /// in contests that are not cancelled count (<see cref="QualifyingGraded"/>); bank work and
+    /// ungraded submissions never do. There is one submission per student, problem and contest
+    /// (a resubmission updates it), and every graded one counts — also the same problem graded
+    /// in several contests — exactly as for TotalPoints. Each is measured against its problem's
+    /// maximum points, which cannot change once a submission is graded (BR-14). Soft-deleted
+    /// problems and archived contests keep counting (P6-D02, P6-D15).
+    /// </summary>
+    public async Task<Dictionary<int, GradeSummary>> GradesAsync(IReadOnlyCollection<int> studentIds)
+    {
+        var ids = studentIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+
+        var rows = await QualifyingGraded(db)
+            .Where(ps => ids.Contains(ps.StudentId))
+            .GroupBy(ps => ps.StudentId)
+            .Select(g => new
+            {
+                StudentId = g.Key,
+                Count = g.Count(),
+                Earned = g.Sum(ps => (long)ps.Score!.Value),
+                Max = g.Sum(ps => (long)ps.Problem.Points),
+            })
+            .ToDictionaryAsync(x => x.StudentId);
+
+        return ids.ToDictionary(id => id, id => rows.TryGetValue(id, out var r)
+            ? new GradeSummary(r.Count, (int)Math.Min(r.Earned, int.MaxValue), (int)Math.Min(r.Max, int.MaxValue))
+            : new GradeSummary(0, 0, 0));
     }
 
     /// <summary>
