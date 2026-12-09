@@ -143,7 +143,7 @@ OUTPUT inserted.[Id];";
             Add(command, "@batch", Math.Clamp(Options.BatchSize, 1, 100));
             Add(command, "@now", now);
             Add(command, "@lease", lease);
-            Add(command, "@leaseUntil", now.AddSeconds(Math.Max(30, Options.LeaseSeconds)));
+            Add(command, "@leaseUntil", LeaseEnd(now));
 
             var ids = new List<long>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -164,8 +164,26 @@ OUTPUT inserted.[Id];";
         command.Parameters.Add(parameter);
     }
 
+    private DateTime LeaseEnd(DateTime now) => now.AddSeconds(Math.Max(30, Options.LeaseSeconds));
+
+    /// <summary>
+    /// Extends this worker's lease. A batch is handled one message after another, so a message
+    /// late in the batch would otherwise reach the end of the lease it got when it was claimed,
+    /// and another instance could take it over while this one sends it. False when the message
+    /// has already been taken over (its lease id changed): then this worker must not touch it.
+    /// </summary>
+    private Task<int> RenewLeaseAsync(long id, Guid lease, string? provider = null)
+    {
+        var until = LeaseEnd(Now);
+        var row = db.EmailOutbox.Where(m => m.Id == id && m.LeaseId == lease && m.State == EmailOutboxState.Processing);
+        return provider == null
+            ? row.ExecuteUpdateAsync(u => u.SetProperty(m => m.LeaseUntil, (DateTime?)until), CancellationToken.None)
+            : row.ExecuteUpdateAsync(u => u.SetProperty(m => m.LeaseUntil, (DateTime?)until).SetProperty(m => m.Provider, provider), CancellationToken.None);
+    }
+
     private async Task ProcessAsync(long id, Guid lease, CancellationToken cancellationToken)
     {
+        if (await RenewLeaseAsync(id, lease) == 0) return;   // taken over by another instance
         var message = await db.EmailOutbox.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id && m.LeaseId == lease, cancellationToken);
         if (message == null) return;   // lease lost
 
@@ -205,10 +223,14 @@ OUTPUT inserted.[Id];";
             EmailDeliveryResult? result = null;
             foreach (var provider in providers)
             {
-                // Recorded before the attempt: if this process stops now, the next claim knows which
-                // provider may already have the message and uses only that one.
-                await db.EmailOutbox.Where(m => m.Id == id && m.LeaseId == lease)
-                    .ExecuteUpdateAsync(u => u.SetProperty(m => m.Provider, provider), CancellationToken.None);
+                // Recorded before the attempt, with a fresh lease: if this process stops now, the next
+                // claim knows which provider may already have the message and uses only that one.
+                // If another instance has taken the message over, this one sends nothing.
+                if (await RenewLeaseAsync(id, lease, provider) == 0)
+                {
+                    logger.LogWarning("Outbox e-mail {MessageId} was taken over by another instance before sending; not sent here.", id);
+                    return;
+                }
 
                 try
                 {

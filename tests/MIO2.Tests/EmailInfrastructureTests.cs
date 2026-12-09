@@ -288,6 +288,47 @@ public class EmailOutboxTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task A_slow_batch_keeps_its_lease_so_another_instance_never_sends_the_same_message_again()
+    {
+        // Three messages, due before anything else, claimed together by instance A (lease 30 s).
+        var ids = new List<long>();
+        for (var i = 0; i < 3; i++)
+            ids.Add(await AddRowAsync(EmailOutboxKind.Accepted, Address(), change: r => r.NextAttemptAt = Future - TimeSpan.FromHours(1)));
+        var recipients = new List<string>();
+        foreach (var id in ids) recipients.Add((await RowAsync(id)).Recipient);
+
+        var settings = new EmailSettings { Outbox = new EmailOutboxSettings { LeaseSeconds = 30, BatchSize = 3 } };
+        var clock = new FixedClock(new DateTimeOffset(Future + TimeSpan.FromMinutes(1)));
+        async Task<int> RunAsync(IEmailService email)
+        {
+            using var scope = api.Factory.Services.CreateScope();
+            return await new EmailOutboxProcessor(
+                scope.ServiceProvider.GetRequiredService<AppDbContext>(), email, settings,
+                scope.ServiceProvider.GetRequiredService<AccountLinkSettings>(), clock,
+                new TestEnv("Testing"), NullLogger<EmailOutboxProcessor>.Instance).ProcessDueAsync(CancellationToken.None);
+        }
+
+        var b = new ScriptedEmailService([EmailSettings.ProviderBrevo], (p, _) => EmailDeliveryResult.Delivered(p, null));
+        var aCalls = 0;
+        var a = new ScriptedEmailService([EmailSettings.ProviderBrevo], (p, _) =>
+        {
+            aCalls++;
+            if (aCalls == 1) clock.Now += TimeSpan.FromSeconds(40);   // the first send is slow: the batch's claim lease has run out
+            if (aCalls == 2) Task.Run(() => RunAsync(b)).GetAwaiter().GetResult();   // instance B looks for interrupted work meanwhile
+            return EmailDeliveryResult.Delivered(p, null);
+        });
+        await RunAsync(a);
+
+        // B may take over the message A had not started yet, never the one A is sending.
+        var all = a.Calls.Concat(b.Calls).Where(c => recipients.Contains(c.Message.To)).GroupBy(c => c.Message.To).ToList();
+        Assert.Equal(3, all.Count);
+        Assert.All(all, g => Assert.Single(g));
+        var sentByADuringB = a.Calls.Where(c => recipients.Contains(c.Message.To)).ElementAt(1).Message.To;
+        Assert.DoesNotContain(b.Calls, c => c.Message.To == sentByADuringB);
+        foreach (var id in ids) Assert.Equal(EmailOutboxState.Sent, (await RowAsync(id)).State);
+    }
+
+    [Fact]
     public async Task Links_that_were_replaced_used_or_nearly_expired_and_changed_addresses_are_not_sent()
     {
         var user = await api.Data.CreateUserAsync(Role.Student);
@@ -625,6 +666,7 @@ public class EmailConfigurationValidationTests
     [InlineData("Email:Provider", "Pickup", "Email:Provider")]
     [InlineData("Email:Brevo:ApiKey", "", "Email:Brevo:ApiKey")]
     [InlineData("Email:Brevo:BaseUrl", "http://api.brevo.com", "Email:Brevo:BaseUrl")]
+    [InlineData("Email:Outbox:LeaseSeconds", "40", "Email:Outbox:LeaseSeconds")]
     [InlineData("Email:SenderEmail", "", "Email:SenderEmail")]
     [InlineData("Email:SenderEmail", "not an address", "Email:SenderEmail")]
     [InlineData("Email:Fallback", "Brevo", "Email:Fallback")]

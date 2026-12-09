@@ -78,6 +78,12 @@ public static class EmailConfiguration
             outbox.FirstRetrySeconds < 1 || outbox.MaxRetrySeconds < outbox.FirstRetrySeconds || outbox.MaxAgeHours < 1 ||
             outbox.RetentionDays < 1 || outbox.MinimumRemainingMinutes < 1)
             yield return "Email:Outbox settings must be positive (LeaseSeconds at least 30, MaxRetrySeconds at least FirstRetrySeconds).";
+
+        // The lease is renewed before every provider attempt; one attempt must end well inside it,
+        // or another instance could take the message over while it is still being sent.
+        var longestAttempt = Math.Max(settings.Brevo.TimeoutSeconds, settings.Smtp.TimeoutSeconds);
+        if (outbox.LeaseSeconds < longestAttempt + 30)
+            yield return $"Email:Outbox:LeaseSeconds must be at least the longest provider timeout plus 30 seconds ({longestAttempt + 30}).";
     }
 
     /// <summary>Outside local development the browser origins allowed to call the API must be listed, https only.</summary>
