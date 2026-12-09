@@ -17,8 +17,15 @@ if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.CounterReconcil
 // "admin" account once and exits. The application itself never creates accounts at start-up.
 if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.AdminBootstrap.Command)
 {
+    // Standard input is read as UTF-8, whatever the console code page. Console.In would decode
+    // it with the console's code page (e.g. 720 on an Arabic Windows), turning the UTF-8 byte
+    // order mark Windows PowerShell 5.1 sends (EF BB BF) into three ordinary characters that
+    // would be stored as part of the password. This reader removes a byte order mark itself.
+    using var stdin = new StreamReader(Console.OpenStandardInput(),
+        new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        detectEncodingFromByteOrderMarks: true);
     Environment.ExitCode = await MIO.Infrastructure.Maintenance.AdminBootstrap.RunAsync(
-        args[1..], Console.In, Console.Out, Environment.GetEnvironmentVariable);
+        args[1..], stdin, Console.Out, Environment.GetEnvironmentVariable);
     return;
 }
 

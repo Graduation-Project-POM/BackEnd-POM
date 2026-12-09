@@ -107,7 +107,7 @@ public static class AdminBootstrap
         // ── Password (read only after the target is accepted; never echoed) ────────
         // Windows PowerShell 5.1 puts a UTF-8 byte order mark in front of text it pipes to a
         // program; it is never part of the password (it would make the account unusable).
-        var password = passwordFromStdin ? input.ReadLine()?.TrimStart('﻿') : environment(passwordVariable!);
+        var password = passwordFromStdin ? input.ReadLine()?.TrimStart('\uFEFF') : environment(passwordVariable!);
         if (string.IsNullOrEmpty(password) || password.Length < MinimumPasswordLength || password.Length > MaximumPasswordLength)
         {
             output.WriteLine($"REJECTED: the password must be {MinimumPasswordLength} to {MaximumPasswordLength} characters long. Nothing was written.");
