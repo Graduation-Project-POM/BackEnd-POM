@@ -209,6 +209,114 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.NotNull(await api.WithDbAsync(db => db.Groups.Where(g => g.Id == groupId).Select(g => g.TrainerId).SingleAsync()));
     }
+
+    [Fact]
+    public async Task A_bulk_deletion_mixing_deletable_users_and_a_trainer_with_history_deletes_only_the_deletable_ones()
+    {
+        // What the admin Users page sends for a multi-select delete: one DELETE /User/{id}
+        // per selected user, all at once.
+        var admin = await AdminAsync();
+        var plainTrainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var plainStudent = await api.Data.CreateUserAsync(Role.Student);
+        var owner = await api.Data.CreateUserAsync(Role.Trainer);
+        await api.Data.CreateGroupAsync(owner);
+
+        var selected = new[] { plainTrainer, owner, plainStudent };
+        var responses = await Task.WhenAll(selected.Select(u => admin.DeleteAsync($"/User/{u.UserId}")));
+
+        Assert.Equal(HttpStatusCode.OK, responses[0].StatusCode);
+        Assert.Equal(HttpStatusCode.OK, responses[2].StatusCode);
+        await AssertRefusedAsync(responses[1], "trainer with a group");
+
+        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == plainTrainer.UserId || u.Id == plainStudent.UserId)));
+        Assert.True(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == owner.UserId && u.IsActive)));
+        Assert.Equal(1, (await OwnedAsync(owner.TrainerId!.Value)).Groups);
+    }
+}
+
+/// <summary>
+/// Phase 8: a group can only be given to an active trainer, on creation and on reassignment.
+/// A deactivated trainer is refused with 409 ACCOUNT_INACTIVE (a deleted one stays 404). A
+/// group whose current trainer was deactivated can still be edited and handed to an active one.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public class GroupTrainerMustBeActiveTests(ApiFixture api)
+{
+    private async Task<HttpClient> AdminAsync() => await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
+
+    private Task DeactivateAsync(TestUser user) => api.WithDbAsync(db =>
+        db.Users.Where(u => u.Id == user.UserId).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, false)));
+
+    private Task<int?> TrainerOfAsync(int groupId) =>
+        api.WithDbAsync(db => db.Groups.Where(g => g.Id == groupId).Select(g => g.TrainerId).SingleAsync());
+
+    [Fact]
+    public async Task Creating_a_group_for_a_deactivated_trainer_is_refused_and_creates_nothing()
+    {
+        var admin = await AdminAsync();
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        await DeactivateAsync(trainer);
+        var name = "inactive-" + Guid.NewGuid().ToString("N")[..10];
+
+        var response = await admin.PostAsJsonAsync("/Group", new { name, description = "d", trainerId = trainer.TrainerId });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("ACCOUNT_INACTIVE", await response.ErrorCodeAsync());
+        Assert.False(await api.WithDbAsync(db => db.Groups.AnyAsync(g => g.Name == name)));
+    }
+
+    [Fact]
+    public async Task Reassigning_a_group_to_a_deactivated_trainer_is_refused_and_changes_nothing()
+    {
+        var admin = await AdminAsync();
+        var owner = await api.Data.CreateUserAsync(Role.Trainer);
+        var groupId = await api.Data.CreateGroupAsync(owner);
+        var inactive = await api.Data.CreateUserAsync(Role.Trainer);
+        await DeactivateAsync(inactive);
+
+        var response = await admin.PutAsJsonAsync($"/Group/{groupId}", new { name = "renamed", description = "d", trainerId = inactive.TrainerId });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("ACCOUNT_INACTIVE", await response.ErrorCodeAsync());
+        Assert.Equal(owner.TrainerId, await TrainerOfAsync(groupId));
+        Assert.NotEqual("renamed", await api.WithDbAsync(db => db.Groups.Where(g => g.Id == groupId).Select(g => g.Name).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task A_group_of_a_deactivated_trainer_can_still_be_edited_and_reassigned_to_an_active_one()
+    {
+        var admin = await AdminAsync();
+        var owner = await api.Data.CreateUserAsync(Role.Trainer);
+        var groupId = await api.Data.CreateGroupAsync(owner);
+        await DeactivateAsync(owner);
+
+        // Keeping the current (deactivated) trainer: other details can be edited.
+        var keep = await admin.PutAsJsonAsync($"/Group/{groupId}", new { name = "kept-" + groupId, description = "d", trainerId = owner.TrainerId });
+        Assert.Equal(HttpStatusCode.OK, keep.StatusCode);
+        Assert.Equal(owner.TrainerId, await TrainerOfAsync(groupId));
+
+        var active = await api.Data.CreateUserAsync(Role.Trainer);
+        var move = await admin.PutAsJsonAsync($"/Group/{groupId}", new { name = "moved-" + groupId, description = "d", trainerId = active.TrainerId });
+        Assert.Equal(HttpStatusCode.OK, move.StatusCode);
+        Assert.Equal(active.TrainerId, await TrainerOfAsync(groupId));
+    }
+
+    [Fact]
+    public async Task The_admin_trainer_list_says_which_trainers_are_active()
+    {
+        var admin = await AdminAsync();
+        var active = await api.Data.CreateUserAsync(Role.Trainer);
+        var inactive = await api.Data.CreateUserAsync(Role.Trainer);
+        await DeactivateAsync(inactive);
+
+        var list = await admin.GetFromJsonAsync<JsonElement>("/Trainer");
+        bool? IsActiveOf(int? trainerId) => list.EnumerateArray()
+            .Single(t => t.GetProperty("id").GetInt32() == trainerId)
+            .GetProperty("isActive").GetBoolean();
+
+        Assert.True(IsActiveOf(active.TrainerId));
+        Assert.False(IsActiveOf(inactive.TrainerId));
+    }
 }
 
 /// <summary>

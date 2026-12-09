@@ -156,7 +156,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     /// the trainer's account, so giving a group to a trainer is serialized with that account's
     /// deletion — the same account lock and per-account write lock, in the same order. The
     /// trainer is read again under the locks: one deleted meanwhile is reported as not found
-    /// instead of failing the insert. Requires the caller's transaction.
+    /// (404) instead of failing the insert, and a deactivated one is refused with 409
+    /// ACCOUNT_INACTIVE. Requires the caller's transaction.
     /// </summary>
     private async Task LockTrainerAccountAsync(int trainerId)
     {
@@ -166,10 +167,19 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             await AccountTokenService.LockAccountAsync(db, id);
             await media.LockAccountWritesAsync([id]);
         }
-        var stillTrainer = userId != null && await db.Trainers.AnyAsync(t =>
-            t.Id == trainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer);
-        if (!stillTrainer)
+        var trainer = userId == null ? null : await db.Trainers
+            .Where(t => t.Id == trainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer)
+            .Select(t => new { t.User.IsActive })
+            .FirstOrDefaultAsync();
+        if (trainer == null)
             throw new AppException($"Trainer with ID {trainerId} not found", StatusCodes.Status404NotFound);
+
+        // Only an active trainer can be given a group (Phase 8). Read under the account lock,
+        // which deactivation also takes, so a deactivation cannot slip in before the commit.
+        if (!trainer.IsActive)
+            throw new AppException(AccountAccess.Inactive,
+                $"Trainer with ID {trainerId} is deactivated. Reactivate the account or choose an active trainer.",
+                StatusCodes.Status409Conflict);
     }
 
     public async Task<bool> DeleteAsync(int id)

@@ -62,6 +62,7 @@ namespace MIO.Infrastructure.Services
                 Id = trainer.Id,
                 Specialization = trainer.Specialization,
                 IsAccepted = trainer.IsAccepted,
+                IsActive = trainer.User.IsActive,
                 BasicUser = new BasicUserDTO
                 {
                     Id = trainer.UserId,
