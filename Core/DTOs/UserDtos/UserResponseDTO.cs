@@ -15,6 +15,12 @@ namespace MIO.Core.DTOs.UserDtos
         public required string Email { get; set; }
         public required string UserName { get; set; }
         public string? PhoneNumber { get; set; }
+        /// <summary>
+        /// The account's current role (1 Admin, 2 Trainer, 3 Student), sent as a number. The admin
+        /// Users page shows it; a trainer or student profile alone does not tell the role, because a
+        /// profile from an earlier role is kept when the role changes.
+        /// </summary>
+        public Role RoleID { get; set; }
         public Gender? Gender { get; set; }
         [MIO.Core.Settings.MediaReference("Profile", EmptyStringWhenMissing = true)] public required string ProfileImageUrl { get; set; }
         public string? Bio { get; set; }
