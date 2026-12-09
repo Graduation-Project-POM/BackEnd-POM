@@ -134,6 +134,11 @@ public class StartupConfigurationValidatorTests
                 v["ConnectionStrings:DefaultConnection"] = "Server=db.example.invalid;Database=Any;Trusted_Connection=True";
                 // Outside local development the address used in e-mailed links is required.
                 v["Frontend:BaseUrl"] = "https://app.example.invalid";
+                // … and so are a real e-mail provider and the allowed browser origins (2026-12-09).
+                v["Email:Provider"] = "Brevo";
+                v["Email:SenderEmail"] = "no-reply@example.test";
+                v["Email:Brevo:ApiKey"] = "synthetic-test-value";
+                v["Cors:AllowedOrigins:0"] = "https://app.example.invalid";
             }),
             new Env("Production"));
 }

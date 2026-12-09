@@ -559,7 +559,11 @@ public class PasswordRecoveryTests(ApiFixture api) : AccountLinkTestBase
         Assert.StartsWith("200|", answers[0]);
 
         // Mail goes only to accounts that exist and are active; never to a deactivated one.
-        Assert.NotNull(await Host.Email.WaitForAsync(active.Email, ResetSubject, expectedCount: 2));
+        // The second request cancels the first link, and the outbox never delivers a cancelled link
+        // (approved 2026-12-09), so the active account receives one or two messages, the last one usable.
+        Assert.NotNull(await Host.Email.WaitForAsync(active.Email, ResetSubject));
+        await Task.Delay(500);
+        Assert.InRange(Host.Email.CountTo(active.Email), 1, 2);
         Assert.NotNull(await Host.Email.WaitForAsync(pending.Email, ResetSubject));
         Assert.Null(await Host.Email.WaitForAsync(deactivated.Email, ResetSubject, timeoutMs: 400));
         Assert.Equal(0, Host.Email.Sent.Count(m => m.To == nobody));
@@ -726,8 +730,12 @@ public class AccountLinkLimitAndConfigurationTests(ApiFixture api)
             Assert.Equal(["200::-", "200::-", "200::-", "429:RATE_LIMITED:retry-after", "429:RATE_LIMITED:retry-after"], transcripts[ghost]);
         }
 
-        // Never more than one usable recovery link at a time, however often it was requested.
-        Assert.NotNull(await host.Api.Email.WaitForAsync(user.Email, ResetSubject, expectedCount: 3));
+        // Never more than one usable recovery link at a time, however often it was requested. Each
+        // request cancels the previous link and a cancelled link is never delivered (approved
+        // 2026-12-09), so one to three messages arrive.
+        Assert.NotNull(await host.Api.Email.WaitForAsync(user.Email, ResetSubject));
+        await Task.Delay(500);
+        Assert.InRange(host.Api.Email.Sent.Count(m => m.To == user.Email && m.Subject.Contains(ResetSubject)), 1, 3);
         using (var scope = host.Api.Services.CreateScope())
             Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AppDbContext>().UserTokens
                 .CountAsync(t => t.UserId == user.UserId && t.Purpose == UserTokenPurpose.PasswordReset && t.UsedAt == null && t.RevokedAt == null));

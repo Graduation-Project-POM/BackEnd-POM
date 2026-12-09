@@ -22,6 +22,16 @@ if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.AdminBootstrap.
     return;
 }
 
+// Administrator recovery (owner approval 2026-12-09): `dotnet run -- reset-admin-password ...`
+// replaces the existing "admin" account's password (masked prompt, typed twice) and can correct
+// its e-mail address, ending its sessions and links, then exits. It never creates an account.
+if (args.Length > 0 && args[0] == MIO.Infrastructure.Maintenance.AdminRecovery.Command)
+{
+    Environment.ExitCode = await MIO.Infrastructure.Maintenance.AdminRecovery.RunAsync(
+        args[1..], Console.In, Console.Out, Environment.GetEnvironmentVariable, MIO.Infrastructure.Maintenance.AdminRecovery.ReadMasked);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Delivery links carry their signature in the query string. Request-level hosting logs

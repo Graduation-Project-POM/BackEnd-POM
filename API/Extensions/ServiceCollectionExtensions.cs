@@ -37,8 +37,15 @@ public static class ServiceCollectionExtensions
 
         // E-mailed account links: verification, activation, password recovery.
         services.AddSingleton<AccountLinkSettings>();
-        services.AddSingleton<AccountMailer>();
         services.AddScoped<AccountTokenService>();
+
+        // Durable e-mail outbox: messages are written with the change they report and delivered
+        // in the background (Brevo API, SMTP, or a pickup folder locally), surviving restarts.
+        services.AddSingleton<EmailOutboxSignal>();
+        services.AddScoped<EmailOutbox>();
+        services.AddScoped<EmailOutboxProcessor>();
+        services.AddHostedService<EmailOutboxDispatcher>();
+        services.AddHttpClient(EmailService.BrevoHttpClient);
         services.AddScoped<AccountLinkService>();
 
         services.AddScoped<IUserService, UserServices>();

@@ -328,25 +328,24 @@ namespace MIO.Infrastructure.Services
             // The change from "pending" to "accepted" happens in one conditional statement,
             // so of several simultaneous or repeated requests exactly one performs it, and
             // only that one produces the e-mail. Accepting an accepted student changes nothing.
-            var becameAccepted = await _dbContext.Students
-                .Where(s => s.Id == studentId && !s.IsAccepted)
-                .ExecuteUpdateAsync(u => u.SetProperty(s => s.IsAccepted, true)) == 1;
-            student.IsAccepted = true;
-            _dbContext.Entry(student).Property(s => s.IsAccepted).IsModified = false;
-
-            if (becameAccepted)
+            // The e-mail is written to the outbox in the same transaction as the acceptance, so
+            // it exists exactly when the acceptance was saved. Delivery happens afterwards; a
+            // mail problem never undoes the acceptance or turns the request into an error.
+            bool becameAccepted;
+            await using (var transaction = await _dbContext.Database.BeginTransactionAsync())
             {
-                // The acceptance is already saved. A mail problem must not undo it or turn
-                // the request into an error; it is logged (without the address).
-                try
-                {
-                    await _acceptedEmail.Handle(new StudentAcceptedEvent(student.Id, student.User.Email, student.User.FirstName));
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "The acceptance e-mail for student {StudentId} could not be sent.", student.Id);
-                }
+                becameAccepted = await _dbContext.Students
+                    .Where(s => s.Id == studentId && !s.IsAccepted)
+                    .ExecuteUpdateAsync(u => u.SetProperty(s => s.IsAccepted, true)) == 1;
+                student.IsAccepted = true;
+                _dbContext.Entry(student).Property(s => s.IsAccepted).IsModified = false;
+
+                if (becameAccepted)
+                    await _acceptedEmail.Handle(new StudentAcceptedEvent(student.Id, student.User.Email, student.User.FirstName), student.UserId);
+
+                await transaction.CommitAsync();
             }
+            if (becameAccepted) _acceptedEmail.Committed();
 
 
             return (await DescribeAllAsync([student], !HiddenFromCaller, await StudentsWithDetailForCallerAsync()))[0];

@@ -24,7 +24,7 @@ public class MigrationTests(ApiFixture api)
             (await db.Database.GetAppliedMigrationsAsync()).ToList(),
             (await db.Database.GetPendingMigrationsAsync()).ToList()));
 
-        Assert.Equal(57, all.Count); // 54 up to M-10, plus M-07, M-08 and M-12 (Phase 5, approved)
+        Assert.Equal(58, all.Count); // 54 up to M-10, plus M-07, M-08 and M-12 (Phase 5, approved), plus AddEmailOutbox (approved 2026-12-09)
         Assert.Equal(all, applied);
         Assert.Empty(pending);
     }

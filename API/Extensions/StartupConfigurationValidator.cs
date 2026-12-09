@@ -55,6 +55,11 @@ public static class StartupConfigurationValidator
         {
             errors.Add($"Email:PickupDirectory is allowed only in local test environments, not in '{environment.EnvironmentName}'.");
         }
+        else
+        {
+            errors.AddRange(MIO.Infrastructure.Services.EmailConfiguration.Problems(configuration, environment));
+        }
+        errors.AddRange(MIO.Infrastructure.Services.EmailConfiguration.CorsProblems(configuration, environment));
 
         // Phase 5 media settings (OD-68, OD-70, OD-71). With Provider=S3 the AWS settings must
         // be real and the owner must have confirmed the private prefix policy.

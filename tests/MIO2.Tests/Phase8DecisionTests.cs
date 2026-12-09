@@ -392,14 +392,19 @@ public class BilingualAccountEmailTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    public void A_link_appears_at_most_once_so_a_token_is_never_duplicated(string kind)
+    public void One_button_link_and_the_same_address_once_as_plain_fallback_text(string kind)
     {
+        // Owner decision 2026-12-09 (e-mail infrastructure) added a fallback text link: the one
+        // button stays the only link (one href); the same address is also written out once as
+        // plain text below it, and once in the plain-text alternative. No other token appears.
         var (_, body) = Render(kind);
         var hrefs = Regex.Matches(body, "href=\"").Count;
         var tokens = Regex.Matches(body, "token=").Count;
         var linked = kind is "verification" or "activation" or "reset" or "change-confirm";
         Assert.Equal(linked ? 1 : kind == "registration-attempt" ? 1 : 0, hrefs);
-        Assert.Equal(linked ? 1 : 0, tokens);
+        Assert.Equal(linked ? 2 : 0, tokens);
+        if (linked)
+            Assert.Contains("If the button does not work, copy and paste this address into your browser:", body);
     }
 
     [Fact]
@@ -466,7 +471,9 @@ public class ActivationEmailUserNameTests(ApiFixture api)
         var mail = await api.Factory.Email.WaitForAsync(email, "Activate your account");
         Assert.NotNull(mail);
         Assert.Contains(System.Net.WebUtility.HtmlEncode(userName), mail!.Body);
-        Assert.Single(Regex.Matches(mail.Body, "token="));
+        // The button and its plain-text fallback carry the same one link.
+        Assert.Single(Regex.Matches(mail.Body, "href=\"[^\"]*token="));
+        Assert.Single(Regex.Matches(mail.Body, "token=[A-Za-z0-9_\\-]+").Select(m => m.Value).Distinct());
 
         var token = FakeEmailService.TokenIn(mail);
         const string password = "Chosen-By-Lina-2026!";

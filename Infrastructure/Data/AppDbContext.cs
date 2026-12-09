@@ -35,6 +35,7 @@ namespace MIO.Infrastructure
         public DbSet<ProblemComment> ProblemComments { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
         public DbSet<MediaUpload> Uploads { get; set; }
+        public DbSet<EmailOutboxMessage> EmailOutbox { get; set; }
 
     }
 }

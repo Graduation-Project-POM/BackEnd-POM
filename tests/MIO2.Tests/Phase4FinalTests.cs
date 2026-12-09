@@ -719,7 +719,12 @@ public class OwnerNoticeLimitTests(ApiFixture api)
         // The owner's own link requests are not used up by notices: three recovery links still go out.
         for (var i = 0; i < 3; i++)
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/Auth/forgot-password", new { email = owner.Email })).StatusCode);
-        Assert.NotNull(await host.Api.Email.WaitForAsync(owner.Email, "Reset your password", expectedCount: 3));
+        // All three were honoured: three links were issued. Each cancels the previous one, and a
+        // cancelled link is never delivered (approved 2026-12-09), so at least the newest arrives.
+        using (var scope = host.Api.Services.CreateScope())
+            Assert.Equal(3, await scope.ServiceProvider.GetRequiredService<AppDbContext>().UserTokens
+                .CountAsync(t => t.UserId == owner.UserId && t.Purpose == UserTokenPurpose.PasswordReset));
+        Assert.NotNull(await host.Api.Email.WaitForAsync(owner.Email, "Reset your password"));
 
         using (host.Api.Clock.Travel(TimeSpan.FromMinutes(61)))
         {

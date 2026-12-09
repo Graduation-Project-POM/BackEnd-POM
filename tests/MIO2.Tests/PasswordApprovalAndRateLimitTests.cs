@@ -118,6 +118,9 @@ public class ApprovalEmailTests(ApiFixture api)
         Assert.True(first.IsSuccessStatusCode);
         Assert.True(second.IsSuccessStatusCode);
         Assert.True(await IsAcceptedAsync(student));
+        // Delivered from the e-mail outbox after the answer (approved 2026-12-09): wait for it, then make sure no second one follows.
+        Assert.NotNull(await api.Factory.Email.WaitForAsync(student.Email, "Accepted in PMO"));
+        await Task.Delay(500);
         Assert.Equal(1, api.Factory.Email.CountTo(student.Email));
     }
 
@@ -131,6 +134,8 @@ public class ApprovalEmailTests(ApiFixture api)
 
         Assert.All(responses, r => Assert.True(r.IsSuccessStatusCode, $"accept -> {(int)r.StatusCode}"));
         Assert.True(await IsAcceptedAsync(student));
+        Assert.NotNull(await api.Factory.Email.WaitForAsync(student.Email, "Accepted in PMO"));
+        await Task.Delay(500);
         Assert.Equal(1, api.Factory.Email.CountTo(student.Email));
         Assert.Equal(HttpStatusCode.OK, (await api.Data.LoginRawAsync(student.UserName, TestSecrets.UserPassword)).StatusCode);
     }
