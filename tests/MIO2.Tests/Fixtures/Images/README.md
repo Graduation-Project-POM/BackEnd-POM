@@ -1,4 +1,4 @@
-# Image fixtures (P5-Fix)
+# Image fixtures
 
 Small synthetic images produced by a real encoder (Pillow 10.4.0 / libjpeg-turbo, libpng,
 libwebp) with `generate_fixtures.py`. They are used by `Phase5CorrectiveImageTests.cs` and

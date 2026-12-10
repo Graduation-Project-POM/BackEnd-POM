@@ -1,8 +1,7 @@
 # Local verification scripts
 
 Reproducible local verification for this backend on a Windows development machine (Windows PowerShell 5.1,
-.NET SDK, SQL Server LocalDB, `dotnet-ef` local tool). These scripts are **not** hosted CI: they do not
-configure GitHub Actions and do not resolve TEST-01, ARCH-09 or the CI parts of SEC-01/SEC-20.
+.NET SDK, SQL Server LocalDB, `dotnet-ef` local tool). These scripts are **not** hosted CI.
 
 ## Safety properties
 
@@ -10,8 +9,7 @@ configure GitHub Actions and do not resolve TEST-01, ARCH-09 or the CI parts of 
 - Evidence (TRX files, logs, fingerprints, memory records) is written **outside** the repository; the scripts
   refuse an evidence directory inside this repository or its parent repository.
 - Never push, merge, deploy, rewrite history, apply migrations, repair counters or change business data.
-- The only database access outside disposable test databases is `Test-PmoDevIntegrity.ps1`, which reads
-  `PMO_Dev` on `(localdb)\MSSQLLocalDB` only, only with `-ReadOnlyPmoDev`, and refuses a SQL file that could write.
+- No database is accessed except disposable test databases.
 - Leftover test databases, media folders and test hosts are **reported, never deleted**.
 - One test process at a time; resource settings only (`DOTNET_GCConserveMemory=5`, no MSBuild node reuse,
   no build servers). Test selection, repetitions and assertions are those of the test project.
@@ -28,7 +26,6 @@ configure GitHub Actions and do not resolve TEST-01, ARCH-09 or the CI parts of 
 | `Invoke-TestPartition.ps1` | Runs one partition of one cycle; TRX + run record (commit, clean tree, exit code, duration, memory, leftovers) |
 | `Test-CycleEvidence.ps1` | Verifies one cycle from evidence only: 0 missing / extra / duplicate / wrong-partition / failed / skipped; exit codes; same commit; clean tree; no leftovers |
 | `Invoke-RegressionGate.ps1` | Runs or resumes N cycles (default 3) and verifies each |
-| `Test-PmoDevIntegrity.ps1` | Read-only: PMO_Dev migration count, fingerprint vs. baseline, reconciliation dry run |
 | `SelfTest-Verifier.ps1` | Proves the verifier rejects invalid evidence (17 cases) |
 | `fingerprint.sql` | Read-only deterministic database fingerprint |
 
@@ -36,12 +33,11 @@ configure GitHub Actions and do not resolve TEST-01, ARCH-09 or the CI parts of 
 
 ```powershell
 $t = '.\tools\verify'
-$e = 'C:\Users\<you>\PMO_Verification\<package>_<commit>'       # outside the repository, new per commit
+$e = '<evidence folder outside the repository>\<package>_<commit>'   # new per commit
 
 powershell -NoProfile -ExecutionPolicy Bypass -File $t\SelfTest-Verifier.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File $t\Invoke-StaticChecks.ps1 -EvidenceDir $e -WarningBaseline <previous gate>\warnings.txt
 powershell -NoProfile -ExecutionPolicy Bypass -File $t\Invoke-RegressionGate.ps1 -EvidenceDir $e -Cycles 3
-powershell -NoProfile -ExecutionPolicy Bypass -File $t\Test-PmoDevIntegrity.ps1 -ReadOnlyPmoDev -BaselineFingerprint <baseline fingerprint> -EvidenceDir $e
 ```
 
 `Invoke-RegressionGate.ps1` is resumable: completed partitions of the same commit are kept; use
