@@ -5,16 +5,19 @@ namespace MIO.Core.DTOs.StudentDtos
     public class UpdateStudentDTO
     {
         [Required] 
-        public string? GradeLevel { get; set; }
+        [MaxLength(50)]
+        public string GradeLevel { get; set; } = string.Empty;
         [Required]
-        public string? City { get; set; }
+        [MaxLength(100)]
+        public string City { get; set; } = string.Empty;
         [Required]
         [MinLength(2)]
-        public string? SchoolName { get; set; }
+        [MaxLength(150)]
+        public string SchoolName { get; set; } = string.Empty;
         [Required]
         [MinLength(9)]
         [MaxLength(9)]
-        public string? NationalId { get; set; }
+        public string NationalId { get; set; } = string.Empty;
         
     }
 }

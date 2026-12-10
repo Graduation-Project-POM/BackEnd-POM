@@ -1,72 +1,46 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MIO.API.Authentication;
-using MIO.API.Settings;
+using MIO.Core.DTOs;
+using MIO.Core.Settings;
 using MIO.Core.DTOs.TrainerDtos;
 using MIO.Core.DTOs.UserDtos;
 using MIO.Core.Entities;
+using MIO.Core.Enums;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
 namespace MIO.Infrastructure.Services
 {
-    public class TrainerServices(AppDbContext _dbContext) : ITrainerService
+    public class TrainerServices(AppDbContext _dbContext,ICurrentUserService _currentUser, IUserService _userService) : ITrainerService
     {
-
-        public async Task CreateTrainer(CreateTrainerDTO trainerDTO)
-        {
-
-            if(!await _dbContext.Users.AnyAsync(u=>u.Id==trainerDTO.userId))
-            {
-                throw new AppException("there is no user with the id you've enterd, please create a new user or use another user id"
-                    ,StatusCodes.Status404NotFound);
-            }
-
-            if (await _dbContext.Trainers.AnyAsync(t => t.UserId == trainerDTO.userId))
-            {
-                throw new AppException("this user is already a trainer, choose another user id"
-                    ,StatusCodes.Status409Conflict);
-            }
-
-            //if we need a role verification
-            
-
-            var trainer = new Trainer 
-            { 
-            Specialization=trainerDTO.Specialization,
-            UserId=trainerDTO.userId,
-            
-            };
-
-            _dbContext.Trainers.Add(trainer);
-
-            await _dbContext.SaveChangesAsync();
-
-        }
 
         public async Task<TrainerResponseDTO?> GetTrainerByIDService(int TrainerId)
         {
                 var trainer = await _dbContext.Trainers
                                               .Include(t => t.User)
                                               .FirstOrDefaultAsync(t => t.Id == TrainerId);
-
-           // var trainer = await _dbContext.Trainers.FirstOrDefaultAsync(t => t.Id == TrainerId);
+                
 
             if (trainer == null)
                 throw new AppException($"Trainer with ID {TrainerId} not found"
                    , StatusCodes.Status404NotFound);
 
+            
+            var seesContact = _currentUser.Role == "Admin" || trainer.UserId == _currentUser.UserId;
+            
+            
             return new TrainerResponseDTO
             {
                 Id = trainer.Id,
                 Specialization = trainer.Specialization,
+                IsAccepted = trainer.IsAccepted,
                 BasicUser = new BasicUserDTO
                 {
                     Id = trainer.UserId,
                     FirstName = trainer.User.FirstName,
                     LastName = trainer.User.LastName,
-                    Email = trainer.User.Email,
+                    Email = seesContact ? trainer.User.Email : null,
                     UserName = trainer.User.UserName,
-                    PhoneNumber = trainer.User.PhoneNumber
+                    PhoneNumber = seesContact ? trainer.User.PhoneNumber : null
                 }
             };
 
@@ -75,12 +49,14 @@ namespace MIO.Infrastructure.Services
         public async Task<IEnumerable<TrainerResponseDTO>> GetTrainersService()
         {
             var records =  await _dbContext.Trainers
+                .Where(t => t.User.RoleID == Role.Trainer)
                 .Include(s => s.User)
                 .ToListAsync();
             return records.Select(trainer => new TrainerResponseDTO
             {
                 Id = trainer.Id,
                 Specialization = trainer.Specialization,
+                IsAccepted = trainer.IsAccepted,
                 BasicUser = new BasicUserDTO
                 {
                     Id = trainer.UserId,
@@ -91,6 +67,17 @@ namespace MIO.Infrastructure.Services
                     PhoneNumber = trainer.User.PhoneNumber,
                 }
             });
+        }
+
+        public async Task<Trainer?> AcceptTrainerService(int id)
+        {
+            var trainer = await _dbContext.Trainers.FirstOrDefaultAsync(t => t.Id == id);
+            if (trainer == null)
+                throw new AppException($"Trainer with ID {id} not found", StatusCodes.Status404NotFound);
+
+            trainer.IsAccepted = true;
+            await _dbContext.SaveChangesAsync();
+            return trainer;
         }
 
         public async Task<Trainer?> UpdateTrainerService(int id, UpdateTrainerDTO trainerDTO)
@@ -119,6 +106,53 @@ namespace MIO.Infrastructure.Services
 
         }
 
+        private async Task<Trainer> GetOrCreateCurrentTrainer()
+        {
+            var userId = _currentUser.UserId;
+            var trainer = await _dbContext.Trainers
+                .Include(t => t.User)
+                .FirstOrDefaultAsync(t => t.UserId == userId);
+
+            if (trainer == null)
+            {
+                var user = await _dbContext.Users.FindAsync(userId);
+                if (user == null || user.RoleID != Role.Trainer)
+                    throw new AppException("Only trainers have a trainer profile", StatusCodes.Status403Forbidden);
+
+                throw AccountAccess.IncompleteAccount();
+            }
+
+            return trainer;
+        }
+
+        public async Task<TrainerResponseDTO?> GetMyTrainerService()
+        {
+            var trainer = await GetOrCreateCurrentTrainer();
+            return new TrainerResponseDTO
+            {
+                Id = trainer.Id,
+                Specialization = trainer.Specialization,
+                IsAccepted = trainer.IsAccepted,
+                BasicUser = new BasicUserDTO
+                {
+                    Id = trainer.UserId,
+                    FirstName = trainer.User.FirstName,
+                    LastName = trainer.User.LastName,
+                    Email = trainer.User.Email,
+                    UserName = trainer.User.UserName,
+                    PhoneNumber = trainer.User.PhoneNumber
+                }
+            };
+        }
+
+        public async Task<Trainer?> UpdateMyTrainerService(UpdateTrainerDTO trainerDTO)
+        {
+            var trainer = await GetOrCreateCurrentTrainer();
+            trainer.Specialization = trainerDTO.Specialization;
+            await _dbContext.SaveChangesAsync();
+            return trainer;
+        }
+
         public async Task<Trainer?> DeleteTrainerService(int id)
         {
 
@@ -131,9 +165,7 @@ namespace MIO.Infrastructure.Services
                  , StatusCodes.Status404NotFound);
 
 
-            _dbContext.Set<Trainer>().Remove(existingTrainer);
-
-            await _dbContext.SaveChangesAsync();
+            await _userService.DeleteUserService(existingTrainer.UserId);
 
             return existingTrainer;
 

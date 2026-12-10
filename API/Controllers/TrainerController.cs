@@ -15,20 +15,9 @@ namespace MIO.API.Controllers
 
     public class TrainerController(ITrainerService trainerService) : ControllerBase
     {
-        [HttpPost]
-        [Route("")]
-        public async Task<ActionResult> createTrainer(CreateTrainerDTO trainerDTO)
-        {
-          
-                await trainerService.CreateTrainer(trainerDTO);
-                return Ok("Trainer Created successfully");
-            
-            
-        }
-
         [HttpGet]
         [Route("")]
-
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult<IEnumerable<TrainerResponseDTO>>> GetTrainers()
         {
             var records = await trainerService.GetTrainersService();
@@ -37,8 +26,48 @@ namespace MIO.API.Controllers
 
 
         [HttpGet]
-        [Route("{id}")]
+        [Route("me")]
+        [Authorize(Roles = "Trainer")]
+        public async Task<ActionResult<TrainerResponseDTO>> GetMyProfile()
+        {
+            return Ok(await trainerService.GetMyTrainerService());
+        }
 
+        [HttpPut]
+        [Route("me")]
+        [Authorize(Roles = "Trainer")]
+        public async Task<ActionResult> UpdateMyProfile(UpdateTrainerDTO trainerDTO)
+        {
+            if (trainerDTO == null)
+                return new BadRequestObjectResult("trainer data cannot be null");
+
+            var updated = await trainerService.UpdateMyTrainerService(trainerDTO);
+            return new OkObjectResult(new
+            {
+                message = "Profile updated successfully",
+                trainerId = updated!.Id
+            });
+        }
+
+        [HttpPatch]
+        [Route("{id}/accept")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> AcceptTrainer(int id)
+        {
+            if (id <= 0)
+                return BadRequest("Invalid trainer ID");
+
+            var accepted = await trainerService.AcceptTrainerService(id);
+            return Ok(new
+            {
+                message = "Trainer accepted successfully",
+                trainerId = accepted!.Id
+            });
+        }
+
+        [HttpGet]
+        [Route("{id}")]
+        [Authorize]
         public async Task<ActionResult> GetTrainerById(int id)
         {
             var user = await trainerService.GetTrainerByIDService(id);
@@ -49,7 +78,7 @@ namespace MIO.API.Controllers
 
         [HttpPut]
         [Route("{id}")]
-
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult> UpdateTrainer(int id, UpdateTrainerDTO trainerDTO)
         {
 
@@ -78,7 +107,7 @@ namespace MIO.API.Controllers
 
         [HttpDelete]
         [Route("{id}")]
-
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult> DeleteTrainer(int id)
         {
             if (id <= 0)

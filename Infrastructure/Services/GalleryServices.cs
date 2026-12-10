@@ -1,0 +1,262 @@
+﻿using Microsoft.EntityFrameworkCore;
+using MIO.Core.Entities;
+using MIO.Core.Enums;
+using MIO.Core.Interfaces;
+using MIO.Core.Settings;
+using MIO.Infrastructure;
+using MIO.Infrastructure.Media;
+using MIO.Core.DTOs.GalleryDtos;
+using MIO2.Core.Entities;
+
+namespace MIO.Infrastructure.Services
+{
+    public class GalleryServices(
+        AppDbContext db,
+        ICurrentUserService currentUser,
+        MediaService media,
+        IMediaStorage storage,
+        IS3Service s3,
+        TimeProvider time,
+        IDirectUploadPolicy directUploads) : IGalleryService
+    {
+        private static readonly string[] ImageTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+        private static AppException NotFound(int id) =>
+            new("GALLERY_ITEM_NOT_FOUND", $"Media with ID {id} not found", StatusCodes.Status404NotFound);
+
+        private static AppException Invalid(string code, string message) =>
+            new(code, message, StatusCodes.Status400BadRequest);
+
+        private static AppException DirectUploadDisabled() =>
+            new("GALLERY_DIRECT_UPLOAD_DISABLED",
+                "Direct uploads are not available. Upload images through POST /Gallery/upload.",
+                StatusCodes.Status409Conflict);
+
+        private static AppException VideoDisabled() =>
+            new("GALLERY_VIDEO_UPLOAD_DISABLED",
+                "New gallery videos are not accepted until a video upload policy is approved. Existing videos are unaffected.",
+                StatusCodes.Status409Conflict);
+
+        public static string StagingKeyFor(MediaUpload upload, MediaOptions options) =>
+            $"{options.S3PrivatePrefix}staging/{upload.Id:N}{Path.GetExtension(upload.StorageKey)}";
+
+        public async Task<object> CreateUploadLinkAsync(CreateUploadUrlDto dto)
+        {
+            if (!directUploads.PreStorageSizeLimitEnforced) throw DirectUploadDisabled();
+            if (storage.Provider != MediaProvider.S3)
+                throw new AppException("GALLERY_DIRECT_UPLOAD_UNAVAILABLE",
+                    "Direct uploads need the S3 provider. Use POST /Gallery/upload for images.",
+                    StatusCodes.Status409Conflict);
+
+            var contentType = (dto.ContentType ?? string.Empty).Trim().ToLowerInvariant();
+            if (dto.Category == MediaCategory.GalleryVideo) throw VideoDisabled();
+            if (dto.Category != MediaCategory.GalleryImage)
+                throw Invalid("INVALID_MEDIA_CATEGORY", "Only GalleryImage can be uploaded to the gallery.");
+            if (!ImageTypes.Contains(contentType))
+                throw Invalid("UNSUPPORTED_MEDIA_TYPE", "This content type is not accepted for the gallery category.");
+            if (dto.Size <= 0) throw Invalid("FILE_EMPTY", "The file is empty.");
+            if (dto.Size > media.Options.MaxImageBytes)
+                throw new AppException("FILE_TOO_LARGE", "The file is too large.", StatusCodes.Status413PayloadTooLarge);
+
+            media.CountAttempt(currentUser.UserId);
+            var upload = media.NewUpload(currentUser.UserId, MediaPurpose.Gallery, contentType, ImageExtension(contentType), dto.Size, verified: false);
+
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await media.LockUserUploadsAsync(currentUser.UserId);
+            await media.EnsureActiveOwnerAsync(currentUser.UserId);
+            await media.EnsureStoredQuotaAsync(currentUser.UserId);
+            string link;
+            try { link = s3.CreateSignedUploadUrl(StagingKeyFor(upload, media.Options), contentType, media.Options.DirectUploadLifetime); }
+            catch (MediaStorageException) { throw MediaService.StorageUnavailable(); }
+            db.Uploads.Add(upload);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return new
+            {
+                message = "Pre-Signed Url Created Successfully",
+                FileKey = upload.Id.ToString("N"),
+                PreSignedUrl = link,
+                ExpiresInSeconds = (int)media.Options.DirectUploadLifetime.TotalSeconds,
+                Verified = false,
+            };
+        }
+
+        public async Task<object> UploadImageAsync(byte[] content, string? fileName, string? contentType)
+        {
+            var result = await media.UploadImageAsync(content, fileName, contentType, MediaPurpose.Gallery, currentUser.UserId);
+            return new { fileKey = result.FileKey, contentType = result.ContentType, size = result.SizeBytes };
+        }
+
+        public async Task<int> AddToGalleryAsync(CreateGalleryDTO dto)
+        {
+            if (dto.Category == MediaCategory.GalleryVideo) throw VideoDisabled();
+            if (dto.Category != MediaCategory.GalleryImage)
+                throw Invalid("INVALID_MEDIA_CATEGORY", "Only GalleryImage can be added to the gallery.");
+            if (dto.FileKey is not { Length: 32 } || !MediaService.TryParseFileKey(dto.FileKey, out var id))
+                throw MediaService.InvalidReference();
+
+            var upload = await db.Uploads.AsNoTracking().FirstOrDefaultAsync(u =>
+                u.Id == id && u.OwnerUserId == currentUser.UserId && u.Purpose == MediaPurpose.Gallery &&
+                u.Provider == storage.Provider && (u.AttachedKind == null || u.AttachedKind == MediaAttachKind.Gallery));
+            if (upload == null) throw MediaService.InvalidReference();
+
+            if (upload.VerifiedAt == null)
+            {
+                if (!directUploads.PreStorageSizeLimitEnforced) throw DirectUploadDisabled();
+                await VerifyDirectUploadAsync(upload);
+                upload = await db.Uploads.AsNoTracking().SingleAsync(u => u.Id == id);
+            }
+            if (!upload.ContentType.StartsWith("image/", StringComparison.Ordinal))
+                throw Invalid("UNSUPPORTED_MEDIA_TYPE", "The file does not match the gallery category.");
+
+            await using var transaction = await media.BeginOwnerWriteAsync(currentUser.UserId);
+            await media.ResolveAsync(dto.FileKey, null, MediaAttachKind.Gallery, currentUser.UserId);
+
+            var item = new Gallery
+            {
+                FileKey = upload.Id.ToString("N"),
+                Title = dto.Title,
+                Description = dto.Description,
+                Category = dto.Category,
+                Type = 'I',
+                Size = upload.SizeBytes,
+                UploadedByID = currentUser.UserId,
+                AddedByUserId = currentUser.UserId,
+                RefType = dto.RefType,
+                RefID = dto.RefID ?? 0,
+                IsPublished = false,
+            };
+            db.Gallery.Add(item);
+            await db.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
+            return item.Id;
+        }
+
+        private async Task VerifyDirectUploadAsync(MediaUpload upload)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await media.LockUserUploadsAsync(currentUser.UserId);
+            await media.EnsureActiveOwnerAsync(currentUser.UserId);
+
+            var current = await db.Uploads.AsNoTracking().SingleAsync(u => u.Id == upload.Id);
+            if (current.VerifiedAt != null) return;
+            if (current.OwnerUserId != currentUser.UserId) throw MediaService.InvalidReference();
+
+            byte[] bytes;
+            try
+            {
+                var staging = StagingKeyFor(current, media.Options);
+                var info = await s3.GetObjectInfoAsync(staging);
+                if (info == null)
+                    throw Invalid("GALLERY_FILE_MISSING", "The file has not been uploaded yet.");
+                if (info.Size <= 0)
+                    throw Invalid("FILE_EMPTY", "The uploaded file is empty.");
+                if (info.Size > media.Options.MaxImageBytes)
+                    throw new AppException("FILE_TOO_LARGE", "The uploaded file is too large.", StatusCodes.Status413PayloadTooLarge);
+                bytes = await s3.ReadObjectPrefixAsync(staging, (int)media.Options.MaxImageBytes + 1);
+            }
+            catch (MediaStorageException) { throw MediaService.StorageUnavailable(); }
+
+            if (bytes.LongLength > media.Options.MaxImageBytes)
+                throw new AppException("FILE_TOO_LARGE", "The uploaded file is too large.", StatusCodes.Status413PayloadTooLarge);
+            var image = media.Inspect(bytes);
+            if (image.ContentType != current.ContentType)
+                throw Invalid("UNSUPPORTED_MEDIA_TYPE", "The uploaded file is not the declared image type.");
+            bytes = media.Sanitize(bytes, image);
+
+            try { await storage.SaveAsync(current.StorageKey, bytes, image.ContentType); }
+            catch (MediaStorageException) { throw MediaService.StorageUnavailable(); }
+
+            var now = time.GetUtcNow().UtcDateTime;
+            var marked = await db.Uploads
+                .Where(u => u.Id == current.Id && u.VerifiedAt == null && u.OwnerUserId == currentUser.UserId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.VerifiedAt, now).SetProperty(x => x.SizeBytes, bytes.LongLength));
+            if (marked != 1) throw MediaService.InvalidReference();
+            await transaction.CommitAsync();
+        }
+
+        public async Task<object> GetAsync(int mediaId, bool callerIsAdministrator)
+        {
+            var item = await db.Gallery.AsNoTracking().FirstOrDefaultAsync(g => g.Id == mediaId);
+            if (item == null || item.IsDeleted || item.Category is not (MediaCategory.GalleryImage or MediaCategory.GalleryVideo) ||
+                (!callerIsAdministrator && !item.IsPublished))
+                throw NotFound(mediaId);
+
+            var upload = await EligibleUploadAsync(item);
+            var link = upload == null ? null : media.CreateLink(upload);
+
+            return new
+            {
+                message = "Media Retrieved successfully",
+                MediaID = item.Id,
+                MediaUrl = link,
+                Available = link != null,
+                ExpiresInSeconds = link != null ? (int?)media.Options.LinkLifetime.TotalSeconds : null,
+                Title = item.Title,
+                Type = item.Type,
+                Description = item.Description,
+                IsPublished = callerIsAdministrator ? item.IsPublished : (bool?)null,
+            };
+        }
+
+        private async Task<MediaUpload?> EligibleUploadAsync(Gallery item)
+        {
+            if (item.FileKey is not { Length: 32 } || !MediaService.TryParseFileKey(item.FileKey, out var id)) return null;
+            return await db.Uploads.AsNoTracking().FirstOrDefaultAsync(u =>
+                u.Id == id && u.Purpose == MediaPurpose.Gallery && u.AttachedKind == MediaAttachKind.Gallery &&
+                u.VerifiedAt != null && u.Provider == storage.Provider);
+        }
+
+        public async Task<object> UpdateAsync(int mediaId, UpdateGalleryDto dto)
+        {
+            var changed = await db.Gallery.Where(g => g.Id == mediaId && !g.IsDeleted)
+                .ExecuteUpdateAsync(g => g.SetProperty(x => x.Title, dto.Title).SetProperty(x => x.Description, dto.Description));
+            if (changed != 1) throw NotFound(mediaId);
+            return new { message = "Media updated", MediaID = mediaId };
+        }
+
+        public async Task<object> SetPublicationAsync(int mediaId, bool publish)
+        {
+            var item = await db.Gallery.AsNoTracking().FirstOrDefaultAsync(g => g.Id == mediaId && !g.IsDeleted);
+            if (item == null) throw NotFound(mediaId);
+
+            int changed;
+            if (publish)
+            {
+                if (await EligibleUploadAsync(item) == null)
+                    throw new AppException("GALLERY_NOT_PUBLISHABLE",
+                        "Only items with a verified gallery upload can be published.", StatusCodes.Status409Conflict);
+                var now = time.GetUtcNow().UtcDateTime;
+                changed = await db.Gallery.Where(g => g.Id == mediaId && !g.IsDeleted && g.FileKey == item.FileKey)
+                    .ExecuteUpdateAsync(g => g
+                        .SetProperty(x => x.IsPublished, true)
+                        .SetProperty(x => x.PublishedAt, now)
+                        .SetProperty(x => x.PublishedByUserId, (int?)currentUser.UserId));
+            }
+            else
+            {
+                changed = await db.Gallery.Where(g => g.Id == mediaId && !g.IsDeleted)
+                    .ExecuteUpdateAsync(g => g.SetProperty(x => x.IsPublished, false));
+            }
+            if (changed != 1) throw NotFound(mediaId);
+            return new { message = publish ? "Media published" : "Media unpublished", MediaID = mediaId, IsPublished = publish };
+        }
+
+        public async Task<int> DeleteAsync(int mediaId)
+        {
+            var changed = await db.Gallery.Where(g => g.Id == mediaId && !g.IsDeleted)
+                .ExecuteUpdateAsync(g => g.SetProperty(x => x.IsDeleted, true).SetProperty(x => x.IsPublished, false));
+            if (changed != 1) throw NotFound(mediaId);
+            return mediaId;
+        }
+
+        private static string ImageExtension(string contentType) => contentType switch
+        {
+            "image/png" => ".png",
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            _ => ".gif",
+        };
+    }
+}

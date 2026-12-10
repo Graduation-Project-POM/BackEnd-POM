@@ -1,5 +1,4 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using MIO.API.Authentication;
 using MIO.Core.DTOs;
 using MIO.Core.DTOs.UserDtos;
 using MIO.Core.Entities;
@@ -8,22 +7,29 @@ namespace MIO.Core.Interfaces
 {
     public interface IUserService
     {
-        Task<User?> CreateUser(CreateUserDTO userDTO);
+        Task<CreatedUserResult> CreateUser(CreateUserDTO userDTO);
 
-      //Task<bool> IsUserExist(AuthenticationRequest request);
+        Task<CreatedUserResult> RegisterUser(CreateUserDTO userDTO);
+
+        Task<IEnumerable<ApprovalResponseDTO>> GetApprovalsService();
 
         Task<User?> GetUserService(AuthenticationRequest request);
 
          Task<UserResponseDTO?> GetUserByIDService(int UserId);
 
-        AuthResponseDTO CreateToken(JwtOptions jwtOptions, User user);
+        
 
-        Task<IEnumerable<User>> GetUsersService();
+        Task<IEnumerable<UserResponseDTO>> GetUsersService();
 
-        Task<User?> UpdateUserService(int id, UpdateUserDTO userDTO);
+        Task<User?> UpdateUserService(int id, AdminUpdateUserDTO userDTO);
 
 
-        Task<User?> DeleteUserService(int id);
+        Task<User> DeleteUserService(int id);
+
+        Task<UserResponseDTO?> GetCurrentUserService();
+        Task<User?> UpdateCurrentUserService(UpdateUserDTO userDTO);
+        Task ChangeOwnPasswordAsync(string currentPassword, string newPassword, Guid? keepSessionId);
+        Task RequestOwnEmailChangeAsync(string? newEmail, string? currentPassword);
 
     }
 }

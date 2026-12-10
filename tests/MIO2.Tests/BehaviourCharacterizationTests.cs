@@ -1,0 +1,325 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using MIO.Core.Enums;
+using MIO2.Tests.Infrastructure;
+using Xunit;
+
+namespace MIO2.Tests;
+
+[Collection(ApiCollection.Name)]
+public class RegistrationAndApprovalTests(ApiFixture api)
+{
+    private static object Registration(string name, int role, string? password) => new
+    {
+        firstName = "Synthetic",
+        lastName = "Student",
+        email = $"{name}@example.test",
+        userName = name,
+        password,
+        roleID = role,
+        profileImageUrl = "",
+    };
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Public_registration_refuses_admin_and_trainer_roles(int role)
+    {
+        var name = "role" + Guid.NewGuid().ToString("N")[..12];
+        var response = await api.Data.AnonymousClient()
+            .PostAsJsonAsync("/User/register", Registration(name, role, TestSecrets.UserPassword));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("INVALID_ROLE", await response.ErrorCodeAsync());
+        Assert.False(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.UserName == name)));
+    }
+
+    [Fact]
+    public async Task Duplicate_email_gets_the_generic_answer_and_creates_nothing()
+    {
+        var existing = await api.Data.CreateUserAsync(Role.Student);
+        var response = await api.Data.AnonymousClient().PostAsJsonAsync("/User/register", new
+        {
+            firstName = "Synthetic", lastName = "Student", email = existing.Email,
+            userName = "dup" + Guid.NewGuid().ToString("N")[..12], password = TestSecrets.UserPassword,
+            roleID = 3, profileImageUrl = "",
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(await response.ErrorCodeAsync());
+        Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.Email == existing.Email)));
+    }
+}
+
+[Collection(ApiCollection.Name)]
+public class ContestSubmissionTests(ApiFixture api)
+{
+    private static object Solution(int contestId, string text) => new { solutionText = text, contestId };
+
+    [Fact]
+    public async Task Member_submits_during_a_running_contest_and_resubmitting_updates_the_same_row()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var student = await api.Data.CreateUserAsync(Role.Student);
+        var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);
+        var client = await api.Data.ClientForAsync(student);
+
+        var first = await client.PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit", Solution(contest.ContestId, "first"));
+        var second = await client.PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit", Solution(contest.ContestId, "second"));
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var rows = await api.WithDbAsync(db => db.ProblemStudents
+            .Where(s => s.ContestId == contest.ContestId && s.StudentId == student.StudentId).ToListAsync());
+        Assert.Single(rows);
+        Assert.Equal("second", rows[0].SubmittedSolutionText);
+    }
+
+    [Theory]
+    [InlineData(1, 2, ContestStatus.Upcoming, "CONTEST_NOT_STARTED")]
+    [InlineData(-2, -1, ContestStatus.Upcoming, "CONTEST_ENDED")]
+    [InlineData(-1, 1, ContestStatus.Cancelled, "CONTEST_CANCELLED")]
+    public async Task Submission_is_refused_outside_the_running_window_or_when_cancelled(
+        int startsInHours, int endsInHours, ContestStatus status, string expectedCode)
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var student = await api.Data.CreateUserAsync(Role.Student);
+        var contest = await api.Data.CreateContestAsync(
+            trainer, TimeSpan.FromHours(startsInHours), TimeSpan.FromHours(endsInHours), status, students: student);
+
+        var response = await (await api.Data.ClientForAsync(student))
+            .PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit", Solution(contest.ContestId, "x"));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(expectedCode, await response.ErrorCodeAsync());
+    }
+
+    [Fact]
+    public async Task Submission_window_follows_the_application_clock()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var student = await api.Data.CreateUserAsync(Role.Student);
+        var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), students: student);
+        var route = $"/api/Problems/{contest.ProblemId}/submit";
+
+        var early = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(route, Solution(contest.ContestId, "x"));
+        Assert.Equal("CONTEST_NOT_STARTED", await early.ErrorCodeAsync());
+
+        using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(90)))
+        {
+            var during = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(route, Solution(contest.ContestId, "x"));
+            Assert.Equal(HttpStatusCode.OK, during.StatusCode);
+        }
+
+        using (api.Factory.Clock.Travel(TimeSpan.FromHours(3)))
+        {
+            var late = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(route, Solution(contest.ContestId, "y"));
+            Assert.Equal("CONTEST_ENDED", await late.ErrorCodeAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Student_outside_the_contests_group_cannot_submit()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var outsider = await api.Data.CreateUserAsync(Role.Student);
+        var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1));
+
+        var response = await (await api.Data.ClientForAsync(outsider))
+            .PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit", Solution(contest.ContestId, "x"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("NOT_CONTEST_PARTICIPANT", await response.ErrorCodeAsync());
+    }
+
+    [Fact]
+    public async Task Grading_is_only_possible_after_the_end_by_the_creator_and_within_the_points_range()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var otherTrainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var student = await api.Data.CreateUserAsync(Role.Student);
+
+        var running = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);
+        var runningSubmission = await api.Data.AddContestSubmissionAsync(running, student, "answer");
+        var ended = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), students: student);
+        var endedSubmission = await api.Data.AddContestSubmissionAsync(ended, student, "answer");
+
+        var creator = await api.Data.ClientForAsync(trainer);
+        var stranger = await api.Data.ClientForAsync(otherTrainer);
+        static string Route(int id) => $"/api/Problems/submissions/{id}/grade";
+
+        var tooEarly = await creator.PutAsJsonAsync(Route(runningSubmission), new { grade = 50 });
+        Assert.Equal(HttpStatusCode.Forbidden, tooEarly.StatusCode);
+        Assert.Equal("CONTEST_NOT_ENDED", await tooEarly.ErrorCodeAsync());
+
+        var notOwner = await stranger.PutAsJsonAsync(Route(endedSubmission), new { grade = 50 });
+        Assert.Equal(HttpStatusCode.Forbidden, notOwner.StatusCode);
+        Assert.Equal("NOT_CONTEST_OWNER", await notOwner.ErrorCodeAsync());
+
+        var outOfRange = await creator.PutAsJsonAsync(Route(endedSubmission), new { grade = 101 });
+        Assert.Equal(HttpStatusCode.BadRequest, outOfRange.StatusCode);
+        Assert.Equal("GRADE_OUT_OF_RANGE", await outOfRange.ErrorCodeAsync());
+
+        var missingScore = await creator.PutAsJsonAsync(Route(endedSubmission), new { feedback = "nice" });
+        Assert.Equal("SCORE_REQUIRED", await missingScore.ErrorCodeAsync());
+
+        var graded = await creator.PutAsJsonAsync(Route(endedSubmission), new { grade = 80, feedback = "good" });
+        Assert.Equal(HttpStatusCode.OK, graded.StatusCode);
+
+        var stored = await api.WithDbAsync(db => db.ProblemStudents.SingleAsync(s => s.Id == endedSubmission));
+        Assert.Equal(80, stored.Score);
+        var totalPoints = await api.WithDbAsync(db =>
+            db.Students.Where(s => s.Id == student.StudentId).Select(s => s.TotalPoints).SingleAsync());
+        Assert.Equal(80, totalPoints);
+    }
+
+    [Fact]
+    public async Task Ended_contest_cannot_be_edited_even_by_an_admin()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1));
+        var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
+
+        var response = await admin.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { title = "changed" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("CONTEST_ENDED", await response.ErrorCodeAsync());
+    }
+
+    [Fact]
+    public async Task Deleting_a_contest_archives_it_and_keeps_its_submissions()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var student = await api.Data.CreateUserAsync(Role.Student);
+        var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), students: student);
+        var submissionId = await api.Data.AddContestSubmissionAsync(contest, student, "answer", score: 70);
+        var client = await api.Data.ClientForAsync(trainer);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/Contest/{contest.ContestId}")).StatusCode);
+
+        Assert.True(await api.WithDbAsync(db =>
+            db.Contests.Where(c => c.Id == contest.ContestId).Select(c => c.IsDeleted).SingleAsync()));
+        Assert.True(await api.WithDbAsync(db => db.ProblemStudents.AnyAsync(s => s.Id == submissionId && s.Score == 70)));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/Contest/{contest.ContestId}")).StatusCode);
+    }
+
+}
+
+[Collection(ApiCollection.Name)]
+public class ProblemBankTests(ApiFixture api)
+{
+    [Fact]
+    public async Task Student_cannot_open_an_unpublished_problem()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var draftId = await api.Data.CreateProblemAsync(trainer, published: false);
+        var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
+
+        Assert.Equal(HttpStatusCode.NotFound, (await student.GetAsync($"/api/Problems/{draftId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await (await api.Data.ClientForAsync(trainer)).GetAsync($"/api/Problems/{draftId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Other_students_bank_solutions_are_returned_only_on_request_and_never_when_hidden()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var problemId = await api.Data.CreateProblemAsync(trainer);
+        var alice = await api.Data.CreateUserAsync(Role.Student);
+        var bob = await api.Data.CreateUserAsync(Role.Student);
+        var published = "ALICE-PUBLISHED-" + Guid.NewGuid().ToString("N");
+        var hidden = "ALICE-HIDDEN-" + Guid.NewGuid().ToString("N");
+        await api.Data.AddBankSubmissionAsync(problemId, alice, published);
+        await api.Data.AddBankSubmissionAsync(problemId, alice, hidden, published: false);
+        var bobClient = await api.Data.ClientForAsync(bob);
+
+        var byDefault = await bobClient.GetAsync($"/api/Problems/{problemId}/bank/solutions");
+        var onRequest = await bobClient.GetAsync($"/api/Problems/{problemId}/bank/solutions?includeOthers=true");
+        var defaultText = await byDefault.Content.ReadAsStringAsync();
+        var requestedText = await onRequest.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, byDefault.StatusCode);
+        Assert.DoesNotContain(published, defaultText);
+        Assert.Contains(published, requestedText);
+        Assert.DoesNotContain(hidden, defaultText);
+        Assert.DoesNotContain(hidden, requestedText);
+
+        var aliceText = await (await (await api.Data.ClientForAsync(alice))
+            .GetAsync($"/api/Problems/{problemId}/bank/solutions")).Content.ReadAsStringAsync();
+        Assert.Contains(published, aliceText);
+        Assert.Contains(hidden, aliceText);
+    }
+
+    [Fact]
+    public async Task Student_can_submit_hide_and_delete_only_their_own_bank_solution()
+    {
+        var trainer = await api.Data.CreateUserAsync(Role.Trainer);
+        var problemId = await api.Data.CreateProblemAsync(trainer);
+        var alice = await api.Data.CreateUserAsync(Role.Student);
+        var bob = await api.Data.CreateUserAsync(Role.Student);
+        var aliceClient = await api.Data.ClientForAsync(alice);
+        var bobClient = await api.Data.ClientForAsync(bob);
+        string Visibility(int id) => $"/api/Problems/bank-submissions/{id}/visibility";
+
+        var submit = await aliceClient.PostAsJsonAsync($"/api/Problems/{problemId}/bank-submit", new { solutionText = "mine" });
+        Assert.Equal(HttpStatusCode.OK, submit.StatusCode);
+        var submissionId = (await submit.ReadJsonAsync()).GetProperty("id").GetInt32();
+
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await bobClient.DeleteAsync($"/api/Problems/bank-submissions/{submissionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await bobClient.PatchAsJsonAsync(Visibility(submissionId), new { isPublished = false })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await aliceClient.PatchAsJsonAsync(Visibility(submissionId), new { isPublished = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await aliceClient.DeleteAsync($"/api/Problems/bank-submissions/{submissionId}")).StatusCode);
+        Assert.False(await api.WithDbAsync(db => db.ProblemBankSubmissions.AnyAsync(s => s.Id == submissionId)));
+    }
+
+    [Fact]
+    public async Task Trainer_can_edit_only_their_own_problem()
+    {
+        var owner = await api.Data.CreateUserAsync(Role.Trainer);
+        var other = await api.Data.CreateUserAsync(Role.Trainer);
+        var problemId = await api.Data.CreateProblemAsync(owner);
+        static object Update(string title) =>
+            new { title, statement = "s", difficulty = 2, topic = "t", points = 100, isPublished = true };
+
+        var forbidden = await (await api.Data.ClientForAsync(other)).PutAsJsonAsync($"/api/Problems/{problemId}", Update("hijack"));
+        var allowed = await (await api.Data.ClientForAsync(owner)).PutAsJsonAsync($"/api/Problems/{problemId}", Update("renamed"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Image_upload_is_stored_privately_by_the_configured_provider_and_rejects_non_images()
+    {
+        var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
+        var before = api.Factory.S3.Objects.Count;
+
+        using var image = TestImages.Form(TestImages.Png(), "picture.png");
+        var uploaded = await student.PostAsync("/api/Problems/upload-image", image);
+
+        using var signatureOnly = new MultipartFormDataContent();
+        var header = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        header.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        signatureOnly.Add(header, "file", "picture.png");
+        var incomplete = await student.PostAsync("/api/Problems/upload-image", signatureOnly);
+
+        using var notAnImage = new MultipartFormDataContent();
+        var text = new ByteArrayContent("hello"u8.ToArray());
+        text.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        notAnImage.Add(text, "file", "notes.txt");
+        var rejected = await student.PostAsync("/api/Problems/upload-image", notAnImage);
+
+        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        Assert.StartsWith("/media/", (await uploaded.ReadJsonAsync()).GetProperty("url").GetString());
+        Assert.Equal(before, api.Factory.S3.Objects.Count);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, incomplete.StatusCode);
+    }
+}

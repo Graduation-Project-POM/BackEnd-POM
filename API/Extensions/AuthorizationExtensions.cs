@@ -1,0 +1,30 @@
+using MIO.API.Authorization;
+using MIO.API.Authorization.Contest;
+using Microsoft.AspNetCore.Authorization;
+
+namespace MIO.API.Extensions;
+
+public static class AuthorizationExtensions
+{
+    public static IServiceCollection AddCustomAuthorization(
+        this IServiceCollection services)
+    {
+        services.AddAuthorization(options =>
+        {
+            options.AddPolicy(
+                "GroupMemberOrAdminOrTrainer",
+                policy =>
+                    policy.Requirements.Add(
+                        new GroupMemberRequirment()));
+
+            options.AddPolicy(
+                "ContestOwnerOrAdmin",
+                policy =>
+                    policy.Requirements.Add(
+                        new ContestOwnerRequirement()));
+
+        });
+
+        return services;
+    }
+}

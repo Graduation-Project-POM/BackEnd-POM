@@ -10,28 +10,20 @@ namespace MIO.API.Controllers
 {
     [ApiController]
     [Route("[Controller]")]
-    [Authorize]
+    [Authorize] 
     public class StudentController : ControllerBase
     {
         private readonly IStudentService _studentService;
-        private readonly EmailService _emailService;
-
-        public StudentController(IStudentService studentService, EmailService emailService)
+        
+        public StudentController(IStudentService studentService)
         {
             _studentService = studentService;
-            _emailService = emailService;
-        }
-
-        [HttpPost]
-        [Route("")]
-        public async Task<ActionResult> CreateStudent(CreateStudentDTO studentDTO)
-        {
-            await _studentService.CreateStudent(studentDTO);
-            return Ok("Student created successfully");
+           
         }
 
         [HttpGet]
         [Route("")]
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult<IEnumerable<StudentResponseDTO>>> GetStudents()
         {
             var records = await _studentService.GetStudentsService();
@@ -39,15 +31,49 @@ namespace MIO.API.Controllers
         }
 
         [HttpGet]
+        [Route("me")]
+        [Authorize(Roles = "Student")]
+        public async Task<ActionResult<StudentResponseDTO>> GetMyProfile()
+        {
+            return Ok(await _studentService.GetMyStudentService());
+        }
+
+        [HttpPut]
+        [Route("me")]
+        [Authorize(Roles = "Student")]
+        public async Task<ActionResult> UpdateMyProfile(UpdateStudentDTO studentDTO)
+        {
+            if (studentDTO == null)
+                return BadRequest("Student data cannot be null");
+
+            var updated = await _studentService.UpdateMyStudentService(studentDTO);
+            return Ok(new
+            {
+                message = "Profile updated successfully",
+                studentId = updated!.Id
+            });
+        }
+
+        [HttpGet]
         [Route("{id}")]
+        [Authorize]
         public async Task<ActionResult> GetStudentById(int id)
         {
             var student = await _studentService.GetStudentByIDService(id);
             return Ok(student);
         }
 
+        [HttpPost("batch")]
+        [Authorize(Roles = "Admin,Trainer")]
+        public async Task<IActionResult> GetMultipleStudents([FromBody] GetMultipleStudentsDTO dto)
+        {
+            var result = await _studentService.GetMultipleStudentsService(dto.Ids);
+            return Ok(result);
+        }
+        
         [HttpPut]
         [Route("{id}")]
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult> UpdateStudent(int id, UpdateStudentDTO studentDTO)
         {
             if (studentDTO == null)
@@ -70,6 +96,7 @@ namespace MIO.API.Controllers
 
         [HttpDelete]
         [Route("{id}")]
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult> DeleteStudent(int id)
         {
             if (id <= 0)
@@ -92,6 +119,7 @@ namespace MIO.API.Controllers
 
         [HttpGet]
         [Route("accepted")]
+        [Authorize(Roles ="Admin,Trainer")]
         public async Task<ActionResult<IEnumerable<StudentResponseDTO>>> GetAcceptedStudents()
         {
             var acceptedStudents = await _studentService.GetAcceptedStudentsService();
@@ -100,6 +128,7 @@ namespace MIO.API.Controllers
 
         [HttpGet]
         [Route("city/{city}")]
+        [Authorize(Roles ="Admin,Trainer")]
         public async Task<ActionResult<IEnumerable<StudentResponseDTO>>> GetStudentsByCity(string city)
         {
             if (string.IsNullOrWhiteSpace(city))
@@ -111,6 +140,7 @@ namespace MIO.API.Controllers
 
         [HttpPatch]
         [Route("{id}/accept")]
+        [Authorize(Roles ="Admin")]
         public async Task<ActionResult> AcceptStudent(int id)
         {
             if (id <= 0)
@@ -121,11 +151,7 @@ namespace MIO.API.Controllers
             if (acceptedStudent == null)
                 return NotFound($"Student with ID {id} not found");
 
-            var subject = _emailService.AcceptedInMIOSubject();
-            var body = _emailService.AcceptedInMIOBody(acceptedStudent.BasicUser.FirstName);
-
-            await _emailService.SendEmailAsync(acceptedStudent.BasicUser.Email,
-                subject, body);
+           
 
             return Ok(new
             {

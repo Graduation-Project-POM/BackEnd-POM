@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
+using MIO.Core.Enums;
 
 namespace MIO.Core.DTOs.UserDtos
 {
@@ -6,27 +7,32 @@ namespace MIO.Core.DTOs.UserDtos
     {
             [Required]
             [MinLength(2)]
+            [MaxLength(100)]
             public required string FirstName { get; set; }
 
+            [MaxLength(100)]
             public string? MiddleName { get; set; }
             [Required]
             [MinLength(2)]
+            [MaxLength(100)]
              public required string LastName { get; set; }
             [Required]
             [EmailAddress]
-            public string Email { get; set; }
+            [MaxLength(256)]
+            public string Email { get; set; } = string.Empty;
             [Required]
             [MinLength(4)]  
+            [MaxLength(64)]
             public required string UserName { get; set; }
-            [Required]
             [Phone]
-            public required string PhoneNumber { get; set; }
-            [Required]
-            [RegularExpression("male|female", ErrorMessage = "Gender must be Male or Female")]
-            public required string Gender { get; set; }
+            [MaxLength(32)]
+            public string? PhoneNumber { get; set; }
+            public Gender? Gender { get; set; }
 
-            public string ProfileImageUrl { get; set; }
-            
-            public DateTime LastUpdatedAt { get; set; }
+            [MaxLength(500)]
+            public string ProfileImageUrl { get; set; } = null!;
+
+            [MaxLength(1000)]
+            public string? Bio { get; set; }
     }
 }

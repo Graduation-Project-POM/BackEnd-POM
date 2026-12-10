@@ -5,7 +5,8 @@ namespace MIO.Core.DTOs.TrainerDtos
     public class UpdateTrainerDTO
     {
         [Required]
-        public string Specialization { get; set; }
+        [MaxLength(150)]
+        public string Specialization { get; set; } = string.Empty;
 
     }
 }
