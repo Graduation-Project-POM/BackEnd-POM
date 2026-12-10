@@ -476,6 +476,31 @@ public class AccountActivationTests(ApiFixture api) : AccountLinkTestBase
     }
 
     [Fact]
+    public async Task No_activation_link_is_sent_to_a_deactivated_account()
+    {
+        var (name, email, created, _) = await CreateByAdminAsync(Role.Student, password: null);
+        var userId = created.GetProperty("userId").GetInt32();
+        await TokenFromMailAsync(email, ActivateSubject);
+        var admin = await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin));
+
+        var row = await UserAsync(name);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{userId}", new
+        {
+            firstName = row.FirstName, lastName = row.LastName, email = row.Email, userName = row.UserName,
+            phoneNumber = row.PhoneNumber, profileImageUrl = "", isActive = false,
+        })).StatusCode);
+
+        var refused = await admin.PostAsync($"/User/{userId}/send-activation", null);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("ACCOUNT_INACTIVE", await refused.ErrorCodeAsync());
+
+        // The anonymous resend stays neutral and sends nothing either.
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/resend-verification", new { email })).StatusCode);
+        await Task.Delay(500);
+        Assert.Equal(1, Host.Email.CountTo(email));
+    }
+
+    [Fact]
     public async Task Anonymous_resend_for_an_account_awaiting_activation_sends_an_activation_link()
     {
         var (_, email, _, _) = await CreateByAdminAsync(Role.Student, password: null);

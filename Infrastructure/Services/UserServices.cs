@@ -973,6 +973,11 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
         /// contest participation including legacy rows (ContestStudents), problem-bank
         /// submissions including drafts (ProblemBankSubmissions), comments and replies written by
         /// the account (ProblemComments) and group memberships (GroupStudents).
+        /// Trainer side (owner decision 2026-12-09, same rule for trainers and students): groups,
+        /// contests and problems owned by a trainer profile of the account — archived groups,
+        /// cancelled or archived contests, soft-deleted problems and problem versions included,
+        /// also under a trainer profile left from an earlier role. Such an account is deactivated
+        /// instead; ownership is never cleared.
         /// The check runs inside the deletion transaction, under the account lock and the
         /// per-account write lock that every creator of such records also takes; the range locks
         /// additionally keep any other writer from inserting a row before the commit. A refused
@@ -992,10 +997,16 @@ SELECT CASE WHEN
             WHERE gs.StudentId IN (SELECT st.Id FROM Students st WHERE st.UserId = {userId}))
  OR EXISTS (SELECT 1 FROM ProblemComments pc WITH (UPDLOCK, HOLDLOCK)
             WHERE pc.UserId = {userId})
+ OR EXISTS (SELECT 1 FROM Groups g WITH (UPDLOCK, HOLDLOCK)
+            WHERE g.TrainerId IN (SELECT tr.Id FROM Trainers tr WHERE tr.UserId = {userId}))
+ OR EXISTS (SELECT 1 FROM Contests c WITH (UPDLOCK, HOLDLOCK)
+            WHERE c.TrainerId IN (SELECT tr.Id FROM Trainers tr WHERE tr.UserId = {userId}))
+ OR EXISTS (SELECT 1 FROM Problems p WITH (UPDLOCK, HOLDLOCK)
+            WHERE p.TrainerID IN (SELECT tr.Id FROM Trainers tr WHERE tr.UserId = {userId}))
 THEN 1 ELSE 0 END AS [Value]").SingleAsync();
             if (hasHistory == 1)
                 throw new AppException("ACCOUNT_HAS_HISTORY",
-                    "This account has contest, problem-bank, discussion or group history and cannot be permanently deleted. It can be deactivated instead.",
+                    "This account has contest, group, problem, problem-bank or discussion history and cannot be permanently deleted. It can be deactivated instead.",
                     StatusCodes.Status409Conflict);
         }
 
@@ -1022,14 +1033,9 @@ THEN 1 ELSE 0 END AS [Value]").SingleAsync();
 
             await EnsureNoProtectedHistoryAsync(id);
 
-            // Trainer: keep the problems/groups/contests they created, just unowned.
-            var trainerIds = _dbContext.Trainers.Where(t => t.UserId == id).Select(t => (int?)t.Id);
-            await _dbContext.Problems.Where(p => trainerIds.Contains(p.TrainerID))
-                .ExecuteUpdateAsync(s => s.SetProperty(p => p.TrainerID, (int?)null));
-            await _dbContext.Groups.Where(g => trainerIds.Contains(g.TrainerId))
-                .ExecuteUpdateAsync(s => s.SetProperty(g => g.TrainerId, (int?)null));
-            await _dbContext.Contests.Where(c => trainerIds.Contains(c.TrainerId))
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.TrainerId, (int?)null));
+            // Trainer profile(s): only empty ones reach this point (no groups, contests or problems
+            // — checked above under lock). Ownership is never cleared any more; the foreign keys
+            // are NO ACTION/RESTRICT, so a row the check had missed aborts the whole transaction.
             await _dbContext.Trainers.Where(t => t.UserId == id).ExecuteDeleteAsync();
 
             // Student profile(s): only empty ones reach this point (no submissions, participation,

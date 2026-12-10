@@ -28,6 +28,17 @@ namespace MIO.Core.DTOs.StudentDTO
         /// <summary>Global competition rank; null outside the ranking pool (P6-D05).</summary>
         public int? Rank { get; set; }
 
+        // Average grade (owner decision 2026-12-09): graded contest submissions in contests
+        // that are not cancelled, earned points against maximum points. Bank work never counts.
+        /// <summary>Number of graded contest submissions that count.</summary>
+        public int? GradedCount { get; set; }
+        /// <summary>Sum of their grades.</summary>
+        public int? GradedPoints { get; set; }
+        /// <summary>Sum of their problems' maximum points.</summary>
+        public int? GradedMaxPoints { get; set; }
+        /// <summary>GradedPoints / GradedMaxPoints in percent (one decimal); null when nothing is graded.</summary>
+        public decimal? AverageGradePercent { get; set; }
+
         public DateOnly? JoinYear { get; set; }
         public bool IsAccepted { get; set; }
         public required BasicUserDTO BasicUser { get; set; }

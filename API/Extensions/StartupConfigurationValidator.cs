@@ -49,6 +49,13 @@ public static class StartupConfigurationValidator
 
         errors.AddRange(MIO.Infrastructure.Services.AccountLinkSettings.Problems(configuration, environment));
 
+        // Writing e-mails to a folder instead of sending them is for local testing only.
+        if (!string.IsNullOrWhiteSpace(configuration["Email:PickupDirectory"]) &&
+            !LocalDatabaseGuard.RequiresLocalDatabase(environment.EnvironmentName))
+        {
+            errors.Add($"Email:PickupDirectory is allowed only in local test environments, not in '{environment.EnvironmentName}'.");
+        }
+
         // Phase 5 media settings (OD-68, OD-70, OD-71). With Provider=S3 the AWS settings must
         // be real and the owner must have confirmed the private prefix policy.
         var aws = configuration.GetSection("AWS").Get<S3Settings>() ?? new S3Settings();

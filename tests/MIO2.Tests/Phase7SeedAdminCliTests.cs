@@ -92,6 +92,65 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     }
 
     [Fact]
+    public async Task Byte_order_mark_from_a_PowerShell_pipe_is_not_part_of_the_password()
+    {
+        await RemoveAdminAsync();
+
+        // `$pw | dotnet MIO2.dll seed-admin ... --password-stdin` in Windows PowerShell 5.1
+        // sends EF BB BF before the text; the reader then sees U+FEFF as the first character.
+        var run = await RunAsync(Args("--password-stdin"), stdin: "\uFEFF" + Password + "\r\n");
+        Assert.Equal(AdminBootstrap.ExitOk, run.Code);
+        Assert.Contains("CREATED", run.Output);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, Password)).StatusCode);
+    }
+
+    /// <summary>
+    /// Process level: the real executable, with raw bytes on standard input exactly as Windows
+    /// PowerShell 5.1 pipes them (UTF-8 byte order mark, UTF-8 text, CR LF). Reading through the
+    /// console code page (e.g. 720) turned the mark into three ordinary characters stored in the
+    /// password, and mangled non-ASCII letters; the password must arrive exactly as typed.
+    /// </summary>
+    [Fact]
+    public async Task The_real_process_reads_piped_utf8_bytes_with_a_byte_order_mark_as_the_exact_password()
+    {
+        await RemoveAdminAsync();
+        const string utf8Password = "Ünïcode-Admin-Passw0rd-يس";
+
+        var exe = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "MIO2.exe" : "MIO2");
+        var start = new System.Diagnostics.ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = AppContext.BaseDirectory,
+        };
+        start.ArgumentList.Add(AdminBootstrap.Command);
+        foreach (var arg in Args("--password-stdin")) start.ArgumentList.Add(arg);
+        start.Environment[ConnectionVariable] = F.Database.ConnectionString;
+
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        byte[] bytes = [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(utf8Password), 0x0D, 0x0A];
+        await process.StandardInput.BaseStream.WriteAsync(bytes);
+        process.StandardInput.Close();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        await process.WaitForExitAsync(timeout.Token);
+        var output = await stdout + await stderr;
+
+        Assert.True(process.ExitCode == AdminBootstrap.ExitOk, $"exit {process.ExitCode}: {output}");
+        Assert.Contains("CREATED", output);
+        Assert.DoesNotContain(utf8Password, output);
+        Assert.DoesNotContain(F.Database.ConnectionString, output);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, utf8Password)).StatusCode);
+        await RemoveAdminAsync();
+    }
+
+    [Fact]
     public async Task Password_from_the_environment_creates_the_administrator_with_the_given_email()
     {
         await RemoveAdminAsync();

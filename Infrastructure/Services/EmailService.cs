@@ -39,6 +39,15 @@ namespace MIO.Infrastructure.Services
                     HtmlBody = body
                 }.ToMessageBody();
 
+                if (!string.IsNullOrWhiteSpace(_settings.PickupDirectory))
+                {
+                    Directory.CreateDirectory(_settings.PickupDirectory);
+                    var path = Path.Combine(_settings.PickupDirectory,
+                        $"{DateTime.UtcNow:yyyyMMddTHHmmssfff}-{Guid.NewGuid():N}.eml");
+                    await message.WriteToAsync(path);
+                    return true;
+                }
+
                 using var smtp = new SmtpClient();
                 
                 await smtp.ConnectAsync(
@@ -61,23 +70,10 @@ namespace MIO.Infrastructure.Services
                 return false;
             }
         }
-        public string AcceptedInMIOSubject()
-        {
-            return "Accepted in PMO";
-        }
+        // Bilingual like every account e-mail (AccountEmails.Accepted).
+        public string AcceptedInMIOSubject() => AccountEmails.Accepted(string.Empty).Subject;
 
-        public string AcceptedInMIOBody(string StudentName)
-        {
-            return $"""
-                <p>Dear <strong>{System.Net.WebUtility.HtmlEncode(StudentName)}</strong>,</p>
-                <p>
-                    We are pleased to inform you that you have been
-                    accepted into the training program for the
-                    <strong>Palestinian Mathematics Olympiad</strong>.
-                </p>
-                <p>Best regards,<br/>The Palestinian Mathematics Olympiad Team</p>
-                """;
-        }
+        public string AcceptedInMIOBody(string StudentName) => AccountEmails.Accepted(StudentName).Body;
 
     }
     

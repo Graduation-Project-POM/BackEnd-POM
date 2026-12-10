@@ -85,6 +85,10 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             trainerId = dto.TrainerId;
         }
 
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        if (trainerId is int owner)
+            await LockTrainerAccountAsync(owner);
+
         var group = new Group
         {
             Name = dto.Name,
@@ -96,6 +100,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         db.Groups.Add(group);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         var trainer = group.TrainerId is null
             ? null
@@ -134,11 +139,47 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             if (!trainerExists)
                 throw new AppException($"Trainer with ID {newTrainerId} not found", StatusCodes.Status404NotFound);
 
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await LockTrainerAccountAsync(newTrainerId);
             group.TrainerId = newTrainerId;
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return true;
         }
 
         await db.SaveChangesAsync();
         return true;
+    }
+
+    /// <summary>
+    /// OD-15, trainer side (owner decision 2026-12-09): an owned group is protected history of
+    /// the trainer's account, so giving a group to a trainer is serialized with that account's
+    /// deletion — the same account lock and per-account write lock, in the same order. The
+    /// trainer is read again under the locks: one deleted meanwhile is reported as not found
+    /// (404) instead of failing the insert, and a deactivated one is refused with 409
+    /// ACCOUNT_INACTIVE. Requires the caller's transaction.
+    /// </summary>
+    private async Task LockTrainerAccountAsync(int trainerId)
+    {
+        var userId = await db.Trainers.Where(t => t.Id == trainerId).Select(t => (int?)t.UserId).FirstOrDefaultAsync();
+        if (userId is int id)
+        {
+            await AccountTokenService.LockAccountAsync(db, id);
+            await media.LockAccountWritesAsync([id]);
+        }
+        var trainer = userId == null ? null : await db.Trainers
+            .Where(t => t.Id == trainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer)
+            .Select(t => new { t.User.IsActive })
+            .FirstOrDefaultAsync();
+        if (trainer == null)
+            throw new AppException($"Trainer with ID {trainerId} not found", StatusCodes.Status404NotFound);
+
+        // Only an active trainer can be given a group (Phase 8). Read under the account lock,
+        // which deactivation also takes, so a deactivation cannot slip in before the commit.
+        if (!trainer.IsActive)
+            throw new AppException(AccountAccess.Inactive,
+                $"Trainer with ID {trainerId} is deactivated. Reactivate the account or choose an active trainer.",
+                StatusCodes.Status409Conflict);
     }
 
     public async Task<bool> DeleteAsync(int id)
@@ -435,7 +476,9 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 gc.AddDate,
                 gc.Contest.StartAt,
                 gc.Contest.EndAt,
-                0
+                0,
+                gc.Contest.Status,
+                gc.Contest.CancelledAt
             ))
             .ToListAsync();
 
@@ -538,7 +581,9 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 gc.AddDate,
                 gc.Contest.StartAt,
                 gc.Contest.EndAt,
-                0
+                0,
+                gc.Contest.Status,
+                gc.Contest.CancelledAt
             ))
             .Distinct()
             .ToListAsync();
@@ -549,8 +594,13 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     private async Task<List<GroupContestDto>> WithParticipantCounts(List<GroupContestDto> contests)
     {
         var counts = await db.CountByContestAsync(contests.Select(c => c.ContestId).Distinct().ToList());
+        var now = time.GetUtcNow().UtcDateTime;
         return contests
-            .Select(c => c with { ParticipantCount = counts.GetValueOrDefault(c.ContestId) })
+            .Select(c => c with
+            {
+                ParticipantCount = counts.GetValueOrDefault(c.ContestId),
+                Status = ContestLifecycle.GetStatus(c.Status, c.StartAt, c.EndAt, now),
+            })
             .ToList();
     }
 

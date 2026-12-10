@@ -69,6 +69,10 @@ namespace MIO.Infrastructure.Services
             dto.Score = null;
             dto.TotalPoints = null;
             dto.Rank = null;
+            dto.GradedCount = null;
+            dto.GradedPoints = null;
+            dto.GradedMaxPoints = null;
+            dto.AverageGradePercent = null;
             dto.JoinYear = null;
             return dto;
         }
@@ -88,10 +92,18 @@ namespace MIO.Infrastructure.Services
                 .ToList();
             var breakdown = await _stats.BreakdownAsync(visibleIds);
             var ranks = await _stats.RanksAsync(visibleIds);
+            var grades = await _stats.GradesAsync(visibleIds);
 
             foreach (var (student, dto) in rows)
             {
                 if (!breakdown.TryGetValue(student.Id, out var b)) continue;
+                if (grades.TryGetValue(student.Id, out var g))
+                {
+                    dto.GradedCount = g.GradedCount;
+                    dto.GradedPoints = g.EarnedPoints;
+                    dto.GradedMaxPoints = g.MaxPoints;
+                    dto.AverageGradePercent = g.AveragePercent;
+                }
                 dto.BankSolved = b.BankSolved;
                 dto.ContestSolved = b.ContestSolved;
                 dto.TotalSolved = student.ProblemSolved;

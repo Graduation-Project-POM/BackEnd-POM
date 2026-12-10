@@ -62,6 +62,7 @@ namespace MIO.Infrastructure.Services
                 Id = trainer.Id,
                 Specialization = trainer.Specialization,
                 IsAccepted = trainer.IsAccepted,
+                IsActive = trainer.User.IsActive,
                 BasicUser = new BasicUserDTO
                 {
                     Id = trainer.UserId,
@@ -172,9 +173,9 @@ namespace MIO.Infrastructure.Services
                  , StatusCodes.Status404NotFound);
 
 
-            // Delete the whole account (same cleanup as DELETE /User/{id}): it keeps
-            // the trainer's problems/groups/contests, unowned, instead of failing
-            // on them, and doesn't leave a Trainer-role user with no profile.
+            // Delete the whole account (same rules as DELETE /User/{id}): refused with
+            // ACCOUNT_HAS_HISTORY while the trainer owns groups, contests or problems, and
+            // never leaves a Trainer-role user with no profile.
             await _userService.DeleteUserService(existingTrainer.UserId);
 
             return existingTrainer;
