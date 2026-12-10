@@ -13,45 +13,6 @@ namespace MIO.Infrastructure.Services
     public class TrainerServices(AppDbContext _dbContext,ICurrentUserService _currentUser, IUserService _userService) : ITrainerService
     {
 
-        public async Task<Trainer?> CreateTrainer(CreateTrainerDTO trainerDTO)
-        {
-        var user=await _dbContext.Users.FirstOrDefaultAsync(u=>u.Id==trainerDTO.userId);
-            
-            if(user is null)
-            {
-                throw new AppException("there is no user with the id you've enterd, please create a new user or use another user id"
-                    ,StatusCodes.Status404NotFound);
-            }
-            
-            if (await _dbContext.Trainers.AnyAsync(t => t.UserId == trainerDTO.userId))
-            {
-                throw new AppException("this user is already a trainer, choose another user id"
-                    ,StatusCodes.Status409Conflict);
-            }
-
-                if (user.RoleID != Role.Trainer)
-                {
-                    throw new AppException("this user is not a trainer!"
-                        ,StatusCodes.Status409Conflict);
-                }
-            
-          
-            
-
-            var trainer = new Trainer 
-            { 
-            Specialization=trainerDTO.Specialization,
-            UserId=trainerDTO.userId,
-            
-            };
-
-            _dbContext.Trainers.Add(trainer);
-
-            await _dbContext.SaveChangesAsync();
-
-            return trainer;
-        }
-
         public async Task<TrainerResponseDTO?> GetTrainerByIDService(int TrainerId)
         {
                 var trainer = await _dbContext.Trainers
@@ -66,6 +27,9 @@ namespace MIO.Infrastructure.Services
             
             // Profile viewing is open to any authenticated user (View Profile
             // feature): a student must be able to see their group's trainer.
+            // OD-48, OD-54: a trainer's e-mail address and phone number go to administrators
+            // and to the trainer themself — not to students and not to other trainers.
+            var seesContact = _currentUser.Role == "Admin" || trainer.UserId == _currentUser.UserId;
             
             
             return new TrainerResponseDTO
@@ -78,9 +42,9 @@ namespace MIO.Infrastructure.Services
                     Id = trainer.UserId,
                     FirstName = trainer.User.FirstName,
                     LastName = trainer.User.LastName,
-                    Email = trainer.User.Email,
+                    Email = seesContact ? trainer.User.Email : null,
                     UserName = trainer.User.UserName,
-                    PhoneNumber = trainer.User.PhoneNumber
+                    PhoneNumber = seesContact ? trainer.User.PhoneNumber : null
                 }
             };
 
@@ -88,7 +52,9 @@ namespace MIO.Infrastructure.Services
 
         public async Task<IEnumerable<TrainerResponseDTO>> GetTrainersService()
         {
+            // Profiles of accounts that are trainers now.
             var records =  await _dbContext.Trainers
+                .Where(t => t.User.RoleID == Role.Trainer)
                 .Include(s => s.User)
                 .ToListAsync();
             return records.Select(trainer => new TrainerResponseDTO
@@ -159,10 +125,8 @@ namespace MIO.Infrastructure.Services
                 if (user == null || user.RoleID != Role.Trainer)
                     throw new AppException("Only trainers have a trainer profile", StatusCodes.Status403Forbidden);
 
-                trainer = new Trainer { UserId = userId, Specialization = "" };
-                _dbContext.Trainers.Add(trainer);
-                await _dbContext.SaveChangesAsync();
-                trainer.User = user;
+                // Incomplete account: not repaired silently.
+                throw AccountAccess.IncompleteAccount();
             }
 
             return trainer;

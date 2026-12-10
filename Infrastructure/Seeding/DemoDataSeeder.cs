@@ -21,6 +21,13 @@ public static class DemoDataSeeder
 
     public static async Task RunAsync(IServiceProvider services, bool allowRemote, ILogger logger)
     {
+        // Demo accounts are synthetic and exempt from e-mail verification, so they must
+        // never exist outside local development and testing — whatever flags are passed.
+        var environment = services.GetRequiredService<IHostEnvironment>();
+        if (!environment.IsDevelopment() && !environment.IsEnvironment(LocalDatabaseGuard.TestingEnvironment))
+            throw new InvalidOperationException(
+                $"Demo data can only be seeded in the Development or Testing environment, not in '{environment.EnvironmentName}'.");
+
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
@@ -36,7 +43,7 @@ public static class DemoDataSeeder
         var stats = new Dictionary<string, int>();
         void Added(string what) => stats[what] = stats.GetValueOrDefault(what) + 1;
 
-        var now = DateTime.UtcNow;
+        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;   // BUG-20
         var today = DateTime.SpecifyKind(now.Date, DateTimeKind.Utc);
 
         // ── Users ──
@@ -49,7 +56,11 @@ public static class DemoDataSeeder
             var existing = await db.Users.FirstOrDefaultAsync(u => u.Email == su.Email || u.UserName == su.UserName);
             if (existing != null) return existing;
 
-            Security.CreatePasswordHash(DemoSeedContent.DemoPassword, out var hash, out var salt);
+            var (hash, salt) = await PasswordHashGate.RunAsync(() =>
+            {
+                Security.CreatePasswordHash(DemoSeedContent.DemoPassword, out var h, out var s);
+                return (h, s);
+            });
             var created = now.AddDays(-su.CreatedDaysAgo);
             var user = new User
             {
@@ -59,6 +70,8 @@ public static class DemoDataSeeder
                 PhoneNumber = PhoneNumbers.Normalize(su.Phone),
                 Gender = su.Gender, ProfileImageUrl = "", Bio = su.Bio,
                 IsActive = true, CreatedAt = created, LastUpdatedAt = created, RoleID = role,
+                // Synthetic demo accounts with made-up addresses: exempt, never "verified".
+                EmailVerificationExempt = true,
             };
             db.Users.Add(user);
             await db.SaveChangesAsync();
@@ -304,33 +317,26 @@ public static class DemoDataSeeder
             commentIds[c.Key] = existing.Id;
         }
 
-        foreach (var problem in problems.Values)
-            await db.RecomputeProblemSolvedAsync(problem.ID);
-
-        foreach (var sid in studentIds.Values)
-        {
-            var student = await db.Students.FindAsync(sid);
-            student!.TotalPoints = await db.ProblemStudents
-                .Where(ps => ps.StudentId == sid && ps.Score != null)
-                .SumAsync(ps => (int?)ps.Score) ?? 0;
-            await db.RecomputeStudentSolvedAsync(sid);
-        }
-
+        // Synthetic legacy enrollment fixtures (ContestStudents): they make nobody a participant
+        // and their counters are not results (P6-D07); they are filled only so the demo data
+        // looks like data created by the old enrollment flow.
         foreach (var (_, contest) in contests)
         {
-            var problemIds = await db.Contests.Where(c => c.Id == contest.Id)
-                .SelectMany(c => c.Problems.Select(p => p.ID)).ToListAsync();
             var rows = await db.ContestStudents.Where(cs => cs.ContestId == contest.Id).ToListAsync();
             foreach (var cs in rows)
             {
-                var subs = db.ProblemStudents.Where(ps => ps.ContestId == contest.Id && ps.StudentId == cs.StudentId && problemIds.Contains(ps.ProblemId));
-                cs.Score = await subs.Where(ps => ps.Score != null).SumAsync(ps => (int?)ps.Score) ?? 0;
-                cs.ProblemSolved = await db.CountContestProblemsSubmittedAsync(cs.StudentId, contest.Id, problemIds);
+                var subs = db.ProblemStudents.Where(ps => ps.ContestId == contest.Id && ps.StudentId == cs.StudentId);
+                cs.Score = await subs.SumAsync(ps => ps.Score) ?? 0;
+                cs.ProblemSolved = await subs.Select(ps => ps.ProblemId).Distinct().CountAsync();
                 var last = await subs.MaxAsync(ps => (DateTime?)ps.SubmittedAt);
                 cs.TimeToFinishTheContest = last == null ? 0 : Math.Round((last.Value - contest.StartAt).TotalMinutes, 1);
             }
         }
         await db.SaveChangesAsync();
+
+        // The stored counters, from the one definition used by the application.
+        await new MIO.Infrastructure.Services.StudentStatistics(db)
+            .RecomputeAsync(studentIds.Values.ToList(), problems.Values.Select(p => p.ID).ToList());
         await tx.CommitAsync();
 
         if (stats.Count == 0)

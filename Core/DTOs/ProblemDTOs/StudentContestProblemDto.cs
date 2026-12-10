@@ -14,12 +14,12 @@ public class StudentContestProblemDto
     public List<ProblemExampleDto>? Examples { get; set; }
     public Difficulty Difficulty { get; set; }
     public string Topic { get; set; } = string.Empty;
-    public string? PhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("Problem")] public string? PhotoUrl { get; set; }
 
     public bool Submitted { get; set; }
     public int? SubmissionId { get; set; }
     public string? SolutionText { get; set; }
-    public string? SolutionPhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("ContestSolution")] public string? SolutionPhotoUrl { get; set; }
     public DateTime? SubmittedAt { get; set; }
 
     public int? Score { get; set; }

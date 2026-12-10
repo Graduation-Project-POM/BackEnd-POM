@@ -19,6 +19,8 @@ namespace MIO.Infrastructure
         }
 
         public DbSet<User> Users { get; set; }
+        public DbSet<UserSession> UserSessions { get; set; }
+        public DbSet<UserToken> UserTokens { get; set; }
         public DbSet<Trainer> Trainers { get; set; }
         public DbSet<Student> Students { get; set; }
         public DbSet<Gallery> Gallery { get; set; }
@@ -31,6 +33,8 @@ namespace MIO.Infrastructure
         public DbSet<ProblemStudent> ProblemStudents { get; set; }
         public DbSet<ProblemBankSubmission> ProblemBankSubmissions { get; set; }
         public DbSet<ProblemComment> ProblemComments { get; set; }
+        public DbSet<SystemSetting> SystemSettings { get; set; }
+        public DbSet<MediaUpload> Uploads { get; set; }
 
     }
 }

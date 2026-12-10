@@ -20,7 +20,7 @@ public class ProblemComment
 
     public string? PhotoFileKey { get; set; }
 
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
 
     public DateTime? UpdatedAt { get; set; }
 }

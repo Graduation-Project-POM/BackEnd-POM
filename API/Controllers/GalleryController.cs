@@ -1,111 +1,74 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MIO.Core.Settings;
-using MIO.Core.DTOs.StudentDtos;
-using MIO2.Core.DTOs.GalleryDtos;
-using MIO2.Core.Interfaces;
-using MIO2.Infrastructure.Services;
+using MIO.API.Media;
+using MIO.Infrastructure.Media;
+using MIO.Core.DTOs.GalleryDtos;
+using MIO.Core.Interfaces;
 
-namespace MIO2.API.Controllers
+namespace MIO.API.Controllers
 {
-
+    /// <summary>
+    /// Gallery (OD-16: repaired and retained). OD-74: managing it — create, edit, publish,
+    /// unpublish, remove — is limited to active administrators; the public (anonymous visitors,
+    /// students, trainers) reads explicitly published, non-removed records only. There is no
+    /// physical deletion.
+    /// </summary>
     [ApiController]
     [Route("[Controller]")]
     [Authorize]
-    public class GalleryController: ControllerBase
+    public class GalleryController(IGalleryService gallery, MediaService media, MIO.Core.Interfaces.ICurrentUserService currentUser) : ControllerBase
     {
-        private readonly IS3Service _s3Service;
-        private readonly IGalleryService _galleryService;
-        public GalleryController(IS3Service s3Service,IGalleryService galleryService) 
+        /// <summary>Direct upload link (S3 provider only). The file is checked when it is added.</summary>
+        [HttpPost("upload-url")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> UploadMediaRequest([FromBody] CreateUploadUrlDto uploadDto)
         {
-            _s3Service = s3Service;
-            _galleryService = galleryService;
-            
+            Response.Headers.CacheControl = "no-store, private";
+            return Ok(await gallery.CreateUploadLinkAsync(uploadDto));
         }
 
-
-
-        [HttpPost]
-        [Authorize(Roles ="Admin")]
-        [Route("upload-url")]
-        public async Task<ActionResult> UploadMediaRequest(
-            [FromBody] CreateUploadUrlDto UploadDto)
+        /// <summary>Image upload through the application (any provider).</summary>
+        [HttpPost("upload")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> UploadImage()
         {
-            var (fileKey, signedUrl) =_s3Service.CreateUploadURL(UploadDto.FileName,
-                UploadDto.ContentType,UploadDto.Category,UploadDto.Size);
-            
-            return Ok(new
-            {
-                message = "Pre-Signed Url Created Successfully",
-                FileKey=fileKey,
-                PreSignedUrl =signedUrl,
-            });
-        
+            UploadReader.RejectDeclaredOversize(Request, media.Options.MaxImageBytes);
+            await media.BeginUploadAsync(currentUser.UserId);
+            var file = await UploadReader.ReadSingleFileAsync(Request, media.Options.MaxImageBytes);
+            return Ok(await gallery.UploadImageAsync(file.Content, file.FileName, file.ContentType));
         }
 
-        
-        [HttpPost]
-        [Authorize(Roles ="Admin")]
-        [Route("upload-media")]
-        public async Task<ActionResult> UploadAMediaInDbAfterUploadingInS3([FromBody]CreateGalleryDTO galleryDTO)
+        [HttpPost("upload-media")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> AddToGallery([FromBody] CreateGalleryDTO galleryDto)
         {
-           
-                
-            if(!await _s3Service.IsMediaExists(galleryDTO.FileKey))
-                return BadRequest("the file doesn't exist ");
-            
-            var Media=await _galleryService.UploadMediaToGallery(galleryDTO);
-            
-            return Ok(new
-                {
-                    message = "Media Uploaded Successfully",
-                    MediatId = Media.Id,
-                }
-            );
-
-
+            var id = await gallery.AddToGalleryAsync(galleryDto);
+            return Ok(new { message = "Media Uploaded Successfully", MediatId = id });
         }
-        
-        
+
+        [HttpGet("{id:int}")]
         [AllowAnonymous]
-        [HttpGet]
-        [Route("{id}")]
         public async Task<ActionResult> GetMedia(int id)
         {
-        
-            var Media =await  _galleryService.GetMediaFromGallery(id);
-        
-            
-            return Ok(new
-              {
-                  message = "Media Retrieved successfully",
-                  MediaID = id,
-                  MediaUrl = _s3Service.GenerateSignedUrl(Media.FileKey),
-                  Title=Media.Title,
-                  Type=Media.Type,
-                  Description=Media.Description,
-              });
-        
-        }
-      
-        [HttpDelete]
-        [Authorize(Roles ="Admin")]
-        [Route("{id}")]
-        public async Task<ActionResult> DeleteMedia(int id)
-        {
-            
-            var Media =await  _galleryService.GetMediaFromGallery(id);
-
-            if (await _s3Service.DeleteMediaAsync(Media.FileKey))
-                await _galleryService.DeleteMediaFromGallery(id);
-
-            return Ok(new
-                    {
-                        ID=Media.Id,
-                    }
-                    );
+            Response.Headers.CacheControl = "no-store, private";
+            // An invalid, expired or deactivated session authenticates as nobody here.
+            var isAdministrator = User.Identity?.IsAuthenticated == true && User.IsInRole("Admin");
+            return Ok(await gallery.GetAsync(id, isAdministrator));
         }
 
+        [HttpPut("{id:int}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> UpdateMedia(int id, [FromBody] UpdateGalleryDto dto) =>
+            Ok(await gallery.UpdateAsync(id, dto));
 
+        [HttpPatch("{id:int}/publication")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> SetPublication(int id, [FromBody] GalleryPublicationDto dto) =>
+            Ok(await gallery.SetPublicationAsync(id, dto.IsPublished!.Value));
+
+        /// <summary>Removes the item from visibility and unpublishes it. The record and the file are kept.</summary>
+        [HttpDelete("{id:int}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult> DeleteMedia(int id) => Ok(new { ID = await gallery.DeleteAsync(id) });
     }
 }

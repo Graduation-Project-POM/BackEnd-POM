@@ -5,7 +5,6 @@ using MIO.Core.DTOs.StudentDtos;
 using MIO.Core.Entities;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
-using MIO2.Core.DTOs.StudentDtos;
 
 namespace MIO.API.Controllers
 {
@@ -15,28 +14,12 @@ namespace MIO.API.Controllers
     public class StudentController : ControllerBase
     {
         private readonly IStudentService _studentService;
-        private readonly EmailService _emailService;
         
-        public StudentController(IStudentService studentService, EmailService emailService)
+        public StudentController(IStudentService studentService)
         {
             _studentService = studentService;
-            _emailService = emailService;
            
         }
-
-            [HttpPost]
-            [Route("")]
-            [Authorize(Roles ="Admin")]
-            public async Task<ActionResult> CreateStudent(CreateStudentDTO studentDTO)
-            {
-              var student=  await _studentService.CreateStudent(studentDTO);
-                return new OkObjectResult(new
-                {
-                    message = "Student Created successfully",
-                    userId = student.Id
-                });
-           
-            }
 
         [HttpGet]
         [Route("")]

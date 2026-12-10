@@ -9,10 +9,10 @@ public class SubmissionResponseDto
     public int StudentId { get; set; }
     public int? ContestId { get; set; }
     public string? ContestTitle { get; set; }
-    public string StudentName { get; set; }
+    public required string StudentName { get; set; }
     public string? StudentEmail { get; set; }
     public string? SolutionText { get; set; }
-    public string? PhotoUrl { get; set; }
+    [MIO.Core.Settings.MediaReference("ContestSolution", "BankSolution")] public string? PhotoUrl { get; set; }
     public int? Grade { get; set; }
     public string? Feedback { get; set; }
     public DateTime? GradedAt { get; set; }

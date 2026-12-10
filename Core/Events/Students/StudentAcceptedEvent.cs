@@ -1,4 +1,4 @@
-﻿namespace MIO2.Core.Events.Students
+﻿namespace MIO.Core.Events.Students
 {
     public record StudentAcceptedEvent
     (

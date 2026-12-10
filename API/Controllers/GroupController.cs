@@ -2,8 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs;
 using MIO.Core.Interfaces;
-using MIO2.Core.DTOs.GroupDTOs;
-using MIO2.Core.Interfaces;
+using MIO.Core.DTOs.GroupDTOs;
 
 namespace MIO.API.Controllers;
 
@@ -24,10 +23,21 @@ public class GroupController : ControllerBase
     // GET /group
     [HttpGet]
     [Authorize(Roles = "Admin,Trainer")]
-    public async Task<ActionResult<IEnumerable<GroupResponseDto>>> GetAll()
+    public async Task<ActionResult<IEnumerable<GroupResponseDto>>> GetAll([FromQuery] bool includeArchived = false)
     {
-        var groups = await _groupService.GetAllAsync();
+        // Archived groups are left out unless asked for.
+        var groups = await _groupService.GetAllAsync(includeArchived);
         return Ok(groups);
+    }
+
+    // POST /group/5/archive — closes a group and keeps everything in it. This is how a
+    // group whose contests have results is retired; such a group can never be deleted.
+    [HttpPost("{id:int}/archive")]
+    [Authorize(Roles = "Admin,Trainer")]
+    public async Task<ActionResult> Archive(int id)
+    {
+        await _groupService.ArchiveAsync(id);
+        return Ok(new { message = "Group archived" });
     }
 
     // GET /group/my — groups the logged-in student is a member of.
@@ -84,6 +94,8 @@ public class GroupController : ControllerBase
     // GET /group/5/students — members of the group may view its roster.
     [HttpGet("{id}/students")]
     [Authorize(Policy = "GroupMemberOrAdminOrTrainer")]
+    // 7-D13: the content depends on the caller's role (real names vs usernames); never cached.
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<IEnumerable<GroupStudentDto>>> GetStudents(int id)
     {
         var students = await _groupService.GetStudentsAsync(id);
@@ -141,7 +153,9 @@ public class GroupController : ControllerBase
 
     // GET /group/student/3/contests
     [HttpGet("student/{studentId}/contests")]
-    [Authorize(Policy = "GroupMemberOrAdminOrTrainer")]
+    // Who may ask for which student is decided in the service (admin; the student
+    // themself; a trainer for students of their own groups).
+    [Authorize(Roles = "Admin,Trainer,Student")]
     public async Task<ActionResult<IEnumerable<GroupContestDto>>> GetContestsForStudent(int studentId)
     {
         var contests = await _groupService.GetContestsForStudentAsync(studentId);

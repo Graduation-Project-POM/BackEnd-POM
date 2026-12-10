@@ -2,12 +2,12 @@
 
 namespace MIO.Infrastructure.Services;
 
-// A contest's participants are the distinct students who submitted at least one
-// solution (ProblemStudents) in that contest, to a problem that is still part of
-// it. Each submission carries its own ContestId, so a problem reused in several
-// contests never mixes their participants. Only students in the contest's pool
-// count — members of a linked group or enrolled directly via ContestStudents —
-// the same pool the leaderboard ranks and that may submit.
+// A contest's participants are the distinct students who have submitted at least one
+// solution in that contest (ProblemStudents). Each submission carries its own ContestId,
+// so a problem reused in several contests never mixes their participants.
+// Membership of the contest's group alone does not make a participant, a legacy
+// direct-enrollment row does not either, and a student who is later removed from the
+// group or deactivated stays a participant. Several submissions count once.
 // Problem-bank solutions live in ProblemBankSubmissions and never count.
 public static class ContestParticipants
 {
@@ -18,15 +18,8 @@ public static class ContestParticipants
             return new Dictionary<int, int>();
 
         return await db.ProblemStudents
-            .Where(ps => contestIds.Contains(ps.ContestId) &&
-                         ps.Contest.Problems.Any(p => p.ID == ps.ProblemId))
-            .Where(ps =>
-                db.ContestStudents.Any(cs => cs.ContestId == ps.ContestId && cs.StudentId == ps.StudentId) ||
-                db.GroupContests.Any(gc => gc.ContestId == ps.ContestId &&
-                                           gc.Group.GroupStudents.Any(gs => gs.StudentId == ps.StudentId)))
+            .Where(ps => contestIds.Contains(ps.ContestId))
             .GroupBy(ps => ps.ContestId)
-            // Distinct: several submissions (to different problems) by one
-            // student are one participant.
             .Select(g => new { ContestId = g.Key, Count = g.Select(x => x.StudentId).Distinct().Count() })
             .ToDictionaryAsync(x => x.ContestId, x => x.Count);
     }

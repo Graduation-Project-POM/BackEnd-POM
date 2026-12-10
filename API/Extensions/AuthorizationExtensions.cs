@@ -1,6 +1,5 @@
-using MIO2.API.Authorization;
-using MIO2.API.Authorization.Trainer;
-using MIO2.API.Authorization.Contest;
+using MIO.API.Authorization;
+using MIO.API.Authorization.Contest;
 using Microsoft.AspNetCore.Authorization;
 
 namespace MIO.API.Extensions;
@@ -13,18 +12,6 @@ public static class AuthorizationExtensions
         // Policies
         services.AddAuthorization(options =>
         {
-            options.AddPolicy(
-                "StudentOwnerOrAdminOrTrainer",
-                policy =>
-                    policy.Requirements.Add(
-                        new StudentOwnerRequirement()));
-
-            options.AddPolicy(
-                "TrainerOwnerOrAdmin",
-                policy =>
-                    policy.Requirements.Add(
-                        new TrainerOwnerRequirement()));
-            
             options.AddPolicy(
                 "GroupMemberOrAdminOrTrainer",
                 policy =>

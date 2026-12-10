@@ -47,6 +47,9 @@ public class NullableUtcDateTimeConverter : JsonConverter<DateTime?>
     {
         if (reader.TokenType == JsonTokenType.Null)
             return null;
+        // An empty string is "no value", not the year 0001.
+        if (reader.TokenType == JsonTokenType.String && string.IsNullOrWhiteSpace(reader.GetString()))
+            return null;
         return Inner.Read(ref reader, typeof(DateTime), options);
     }
 

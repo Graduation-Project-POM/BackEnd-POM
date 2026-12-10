@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MIO2.Core.Entities;
 
+namespace MIO.Core.Configurations;
+
 public class ContestStudentConfiguration : IEntityTypeConfiguration<ContestStudent>
 {
     public void Configure(EntityTypeBuilder<ContestStudent> builder)

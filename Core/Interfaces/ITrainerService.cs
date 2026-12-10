@@ -6,7 +6,6 @@ namespace MIO.Core.Interfaces
 {
     public interface ITrainerService
     {
-       Task<Trainer?> CreateTrainer(CreateTrainerDTO trainerDTO);
 
        Task<TrainerResponseDTO?> GetTrainerByIDService(int TrainerId);
 

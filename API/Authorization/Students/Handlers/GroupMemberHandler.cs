@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using MIO.Infrastructure;
 using System.Security.Claims;
 
-namespace MIO2.API.Authorization;
+namespace MIO.API.Authorization;
 
 // Checks whether the current user is either:
 // - An Admin or Trainer (full access), OR

@@ -3,13 +3,11 @@ using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs.StudentDTO;
 using MIO.Core.DTOs.StudentDtos;
 using MIO.Core.Entities;
-using MIO2.Core.DTOs.StudentDtos;
 
 namespace MIO.Core.Interfaces
 {
     public interface IStudentService
     {
-        Task<Student?> CreateStudent(CreateStudentDTO studentDTO);
         Task<StudentResponseDTO?> GetStudentByIDService(int studentId);
         Task<IEnumerable<StudentResponseDTO>> GetStudentsService();
         Task<MultipleStudentsResponseDTO> GetMultipleStudentsService(IEnumerable<int> ids);

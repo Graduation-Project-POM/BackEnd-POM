@@ -1,8 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs.ProblemDTOs;
-using MIO2.Core.Interfaces;
+using MIO.Core.Interfaces;
+
+namespace MIO.API.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
@@ -10,73 +11,44 @@ using MIO2.Core.Interfaces;
 public class ProblemsController : ControllerBase
 {
     private readonly IProblemServices _Problemservice;
-    private readonly IS3Service _s3Service;
-    private readonly IWebHostEnvironment _env;
-    private readonly ILogger<ProblemsController> _logger;
+    private readonly MIO.Infrastructure.Media.MediaService _media;
+    private readonly MIO.Core.Interfaces.ICurrentUserService _currentUser;
 
-    public ProblemsController(IProblemServices problemservice, IS3Service s3Service,
-                              IWebHostEnvironment env, ILogger<ProblemsController> logger)
+    public ProblemsController(IProblemServices problemservice,
+                              MIO.Infrastructure.Media.MediaService media,
+                              MIO.Core.Interfaces.ICurrentUserService currentUser)
     {
         _Problemservice = problemservice;
-        _s3Service = s3Service;
-        _env = env;
-        _logger = logger;
+        _media = media;
+        _currentUser = currentUser;
     }
 
 
+    /// <summary>
+    /// Uploads an image for a problem statement, solution or comment (Phase 5). The file is
+    /// checked by content, stored privately and registered to the caller. Store "fileKey"
+    /// in the record; "url" is a short-lived preview link and must not be stored.
+    /// Same as POST /api/Media/images?purpose=content.
+    /// </summary>
     [HttpPost("upload-image")]
     [Authorize(Roles = "Admin,Trainer,Student")]
-    [Consumes("multipart/form-data")]
-    public async Task<ActionResult> UploadImage(IFormFile file)
+    public async Task<ActionResult> UploadImage()
     {
-        if (file is null || file.Length == 0)
-            return BadRequest(new { message = "No file uploaded." });
-
-        const long maxBytes = 5 * 1024 * 1024; // 5 MB
-        if (file.Length > maxBytes)
-            return BadRequest(new { message = "Image must be 5 MB or smaller." });
-
-        var allowed = new[] { ".png", ".jpg", ".jpeg", ".gif", ".webp" };
-        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-        if (!allowed.Contains(ext))
-            return BadRequest(new { message = "Unsupported image type. Use PNG, JPG, GIF or WEBP." });
-
-        var contentType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType;
-        if (!contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { message = "Unsupported image type. Use PNG, JPG, GIF or WEBP." });
-
-        var key = $"uploads/{Guid.NewGuid():N}{ext}";
-
-        if (_s3Service.IsConfigured)
+        MIO.API.Media.UploadReader.RejectDeclaredOversize(Request, _media.Options.MaxImageBytes);
+        await _media.BeginUploadAsync(_currentUser.UserId);
+        var file = await MIO.API.Media.UploadReader.ReadSingleFileAsync(Request, _media.Options.MaxImageBytes);
+        var result = await _media.UploadImageAsync(file.Content, file.FileName, file.ContentType,
+            MIO.Core.Entities.MediaPurpose.Content, _currentUser.UserId);
+        Response.Headers.CacheControl = "no-store, private";
+        return Ok(new
         {
-            try
-            {
-                await using var s3Stream = file.OpenReadStream();
-                var s3Url = await _s3Service.UploadPublicAsync(s3Stream, key, contentType);
-                return Ok(new { url = s3Url });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "S3 upload failed for {Key}; falling back to local storage.", key);
-            }
-        }
-
-        // Local fallback: wwwroot/uploads is served as static files by Program.cs.
-        var webRoot = _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot");
-        var localPath = Path.Combine(webRoot, key.Replace('/', Path.DirectorySeparatorChar));
-        Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
-        await using (var fs = System.IO.File.Create(localPath))
-        {
-            await file.CopyToAsync(fs);
-        }
-
-        return Ok(new { url = "/" + key });
+            fileKey = result.FileKey,
+            url = result.Url,
+            contentType = result.ContentType,
+            size = result.SizeBytes,
+            expiresInSeconds = (int)_media.Options.LinkLifetime.TotalSeconds,
+        });
     }
-    // public ProblemsController(IProblemServices problemservice,IS3Service s3Service)
-    // {
-    //     _Problemservice = problemservice;
-    //     _s3Service = s3Service;
-    // }
     [HttpGet]
     [Authorize(Roles ="Admin,Trainer,Student")]
     public async Task<ActionResult<IEnumerable<ProblemResponseDTO>>> GetAll()
@@ -95,21 +67,25 @@ public class ProblemsController : ControllerBase
         return Ok(result);
     }
 
-    // [HttpPost("upload-url")]            
-    // [Authorize(Roles = "Admin,Trainer")]
-    // public ActionResult GetUploadUrl([FromQuery] string fileName, [FromQuery] string contentType)
-    // {
-    //     var (fileKey, preSignedUrl) = _s3Service.CreateUploadURL(fileName, contentType);
-    //     
-    //     return Ok(new { fileKey, preSignedUrl });
-    // }
-    
     [HttpPost]
     [Authorize(Roles ="Admin,Trainer")]
     public async Task<ActionResult> Create([FromBody] CreateProblemDto dto)
     {
         var id = await _Problemservice.Create(dto);
         return CreatedAtAction("Get", new { id }, new { problemId = id });
+    }
+
+    // POST /Problem/5/versions — new version (a separate, unpublished problem) of a
+    // problem whose content is frozen because a contest relies on it.
+    [HttpPost("{id}/versions")]
+    [Authorize(Roles = "Admin,Trainer")]
+    public async Task<ActionResult<ProblemVersionDto>> CreateVersion(int id)
+    {
+        if (id <= 0)
+            return BadRequest("Invalid ID");
+
+        var version = await _Problemservice.CreateVersion(id);
+        return CreatedAtAction("Get", new { id = version.Id }, version);
     }
 
     [HttpPut("{id}")]
@@ -192,6 +168,16 @@ public class ProblemsController : ControllerBase
 
         var result = await _Problemservice.SubmitBankSolution(id, dto);
         return Ok(result);
+    }
+
+    [HttpGet("{id}/bank/submission-limit")]
+    [Authorize(Roles = "Student")]
+    public async Task<ActionResult<BankSubmissionLimitDto>> GetBankSubmissionLimit(int id)
+    {
+        if (id <= 0)
+            return BadRequest("Invalid ID");
+
+        return Ok(await _Problemservice.GetBankSubmissionLimit(id));
     }
 
     [HttpGet("{id}/bank-submissions")]

@@ -2,7 +2,7 @@ using MIO.Core.DTOs.ContestDTOs;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO2.Core.Entities;
 
-namespace MIO2.Core.Interfaces;
+namespace MIO.Core.Interfaces;
 
 public interface IContestService
 {
@@ -16,4 +16,5 @@ public interface IContestService
      Task<List<ContestLeaderboardEntryDTO>> GetContestLeaderboard(int contestId);
      Task<ContestDTO> UpdateContest(int contestId, UpdateContestDTO dto);
      Task DeleteContest(int contestId);
+     Task<ContestDTO> CancelContest(int contestId);
 }

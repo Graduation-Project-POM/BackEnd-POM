@@ -1,11 +1,12 @@
-using MIO2.Core.DTOs.GroupDTOs;
+using MIO.Core.DTOs.GroupDTOs;
 
-namespace MIO2.Core.Interfaces;
+namespace MIO.Core.Interfaces;
 
 public interface IGroupService
 {
-    Task<IEnumerable<GroupResponseDto>> GetAllAsync();
-    Task<GroupResponseDto?> GetByIdAsync(int id);
+    Task<IEnumerable<GroupResponseDto>> GetAllAsync(bool includeArchived = false);
+    Task<bool> ArchiveAsync(int id);
+    Task<GroupResponseDto> GetByIdAsync(int id);   // throws 404 when missing
 
     Task<GroupResponseDto> CreateAsync(CreateGroupDto dto);
     Task<bool> UpdateAsync(int id, UpdateGroupDto dto);

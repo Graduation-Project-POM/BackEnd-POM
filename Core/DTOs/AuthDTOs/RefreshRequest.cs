@@ -5,5 +5,5 @@ namespace MIO.Core.DTOs;
 public class RefreshRequest
 {
     [Required]
-    public string RefreshToken { get; set; }
+    public string RefreshToken { get; set; } = string.Empty;
 }

@@ -2,7 +2,8 @@
 {
     public class AuthenticationRequest
     {
-        public string UserName { get; set; }
-        public string Password { get; set; }
+        // Default null (not ""), so an omitted value still fails the implicit [Required] check with 400, as before 7B.
+        public string UserName { get; set; } = null!;
+        public string Password { get; set; } = null!;
     }
 }

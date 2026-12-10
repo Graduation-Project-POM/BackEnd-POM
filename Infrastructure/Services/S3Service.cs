@@ -1,218 +1,157 @@
-﻿using Amazon.S3.Model;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Microsoft.Extensions.Options;
 using MIO.Core.Settings;
-using MIO.Core.Enums;
+using MIO.Core.Interfaces;
 
-namespace MIO2.Infrastructure.Services
+namespace MIO.Infrastructure.Services
 {
-
-    using Amazon.S3;
-    using Amazon.S3.Transfer;
-    using Microsoft.Extensions.Options;
-    using MIO2.Core.Interfaces;
-
-    public class S3Service: IS3Service
+    /// <summary>
+    /// Private S3 storage (see IS3Service). Used only when Media:Provider is "S3", which the
+    /// start-up validation allows only after the owner has verified the bucket policy
+    /// for the private prefix (OD-70). No object is ever made public or deleted here.
+    /// </summary>
+    public class S3Service : IS3Service
     {
-        private readonly IAmazonS3 _s3;
-        private readonly string _bucket;
-        private readonly string _regionSystemName;
         private readonly S3Settings _settings;
+        private readonly ILogger<S3Service> _logger;
+        private readonly Lazy<IAmazonS3> _s3;
+        private readonly TimeProvider _time;
 
         public bool IsConfigured =>
             !string.IsNullOrWhiteSpace(_settings.AccessKey) &&
             !string.IsNullOrWhiteSpace(_settings.SecretKey) &&
             !string.IsNullOrWhiteSpace(_settings.BucketName) &&
+            !string.IsNullOrWhiteSpace(_settings.Region) &&
             !_settings.AccessKey.StartsWith("dummy", StringComparison.OrdinalIgnoreCase) &&
             !_settings.SecretKey.StartsWith("dummy", StringComparison.OrdinalIgnoreCase);
-        public S3Service(IOptions<S3Settings>options)
+
+        public S3Service(IOptions<S3Settings> options, ILogger<S3Service> logger, TimeProvider time)
         {
-            _settings = options.Value;  
-
-            _bucket = _settings.BucketName;
-            _regionSystemName = _settings.Region;
-
-            var region = Amazon.RegionEndpoint.GetBySystemName(_settings.Region);
-            
-            _s3 =new AmazonS3Client(
-                _settings.AccessKey,
-                _settings.SecretKey,
-                region 
-                );
+            _time = time;
+            _settings = options.Value;
+            _logger = logger;
+            // Created on first use only, so a host without AWS settings never builds a client.
+            _s3 = new Lazy<IAmazonS3>(() => new AmazonS3Client(
+                _settings.AccessKey, _settings.SecretKey, Amazon.RegionEndpoint.GetBySystemName(_settings.Region)));
         }
 
-        private void IsAllowedType( string contentType, MediaCategory category)
+        private void EnsureConfigured()
         {
-            if (!AllowedTypes.TryGetValue(category, out var allowedForCategory))
-                throw new AppException("Invalid media category.", StatusCodes.Status400BadRequest);
-
-            if (!allowedForCategory.Contains(contentType))
-                throw new AppException($"Content type '{contentType}' is not allowed for this category.", StatusCodes.Status400BadRequest);
-
-          
+            if (!IsConfigured) throw new MediaStorageException();
         }
 
-        private void IsSizeValid( string contentType, long size)
+        public async Task PutPrivateObjectAsync(string key, Stream content, string contentType)
         {
-            
-            if (contentType.StartsWith("image/") && size > 5 * 1024 * 1024)
-                throw new AppException("Image size must not exceed 5MB.", StatusCodes.Status400BadRequest);
-
-            if (contentType.StartsWith("video/") && size > 200 * 1024 * 1024)
-                throw new AppException("Video size must not exceed 200MB.", StatusCodes.Status400BadRequest);
-
-          
-        }
-        
-        public (string fileKey,string preSignedUrl) CreateUploadURL(string fileName, string contentType,
-                                                                     MediaCategory category, long size)
-        {
-            if (string.IsNullOrWhiteSpace(fileName))
-                throw new AppException("FileName is required.", StatusCodes.Status400BadRequest);
-
-            if (string.IsNullOrWhiteSpace(contentType))
-                throw new AppException("ContentType is required.", StatusCodes.Status400BadRequest);
-
-            // Check category is in AllowedTypes and contentType is allowed for it
-            IsAllowedType(contentType, category);
-
-            // Size limits
-
-            IsSizeValid(contentType, size);
-
-            string prefix = category switch
-            {
-                MediaCategory.UserProfile => "users/profile/",
-                MediaCategory.QuestionImage => "questions/images/",
-                MediaCategory.SolutionImage => "solutions/images/",
-                MediaCategory.GalleryImage => "gallery/images/",
-                MediaCategory.GalleryVideo => "gallery/videos/",
-                MediaCategory.AnnouncementImage => "announcements/images/",
-                MediaCategory.SubmissionAttachment => "submissions/",
-                _ => throw new AppException(
-                    "Invalid media category.",
-                    StatusCodes.Status400BadRequest)
-            };
-            
-                
-            var ext = Path.GetExtension(fileName);
-
-            var fileKey = $"{prefix}{Guid.NewGuid()}{ext}";
-
-          
-            var request = new Amazon.S3.Model.GetPreSignedUrlRequest
-            {
-                BucketName = _bucket,
-                Key = fileKey,
-                Verb = Amazon.S3.HttpVerb.PUT,            
-                Expires = DateTime.UtcNow.AddMinutes(10),
-                ContentType = contentType                  
-            };
-
-            var preSignedUrl = _s3.GetPreSignedURL(request);
-            
-            return (fileKey, preSignedUrl);
-            
-        }
-        
-        private static readonly Dictionary<MediaCategory, string[]> AllowedTypes = new()
-        {
-            { MediaCategory.UserProfile,          new[] { "image/jpeg", "image/png", "image/webp" } },
-            { MediaCategory.QuestionImage,        new[] { "image/jpeg", "image/png", "image/webp" } },
-            { MediaCategory.SolutionImage,        new[] { "image/jpeg", "image/png", "image/webp" } },
-            { MediaCategory.GalleryImage,         new[] { "image/jpeg", "image/png", "image/webp" } },
-            { MediaCategory.AnnouncementImage,    new[] { "image/jpeg", "image/png", "image/webp" } },
-            { MediaCategory.GalleryVideo,         new[] { "video/mp4", "video/webm" } },
-            { MediaCategory.SubmissionAttachment, new[] { "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm" } },
-        };
-        
-        
-        public string GenerateSignedUrl(string fileKey)
-        {
-            var request = new Amazon.S3.Model.GetPreSignedUrlRequest
-            {
-                BucketName = _bucket,
-                Key = fileKey,
-                Expires = DateTime.UtcNow.AddMinutes(10) 
-            };
-
-            return _s3.GetPreSignedURL(request);
-        }
-
-        public async Task<bool> IsMediaExists(string key)
-        {
+            EnsureConfigured();
             try
             {
-                var response = await _s3.GetObjectMetadataAsync(_bucket, key);
-
-                return response.HttpStatusCode == System.Net.HttpStatusCode.OK;
-            }
-            catch (Amazon.S3.AmazonS3Exception ex)
-            {
-                if (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    return false;
-                throw;
-            }
-        }
-
-        // Uploads a file from the server side and returns its public URL.
-        // Public read access comes from the bucket policy, not from object ACLs.
-        public async Task<string> UploadPublicAsync(Stream content, string key, string contentType)
-        {
-            if (string.IsNullOrWhiteSpace(key))
-                throw new AppException("FileKey is required.", StatusCodes.Status400BadRequest);
-
-            try
-            {
-                await _s3.PutObjectAsync(new PutObjectRequest
+                await _s3.Value.PutObjectAsync(new PutObjectRequest
                 {
-                    BucketName = _bucket,
+                    BucketName = _settings.BucketName,
                     Key = key,
                     InputStream = content,
                     ContentType = contentType,
-                    AutoCloseStream = false
+                    AutoCloseStream = false,
+                    ServerSideEncryptionMethod = ServerSideEncryptionMethod.AES256,
+                    // No CannedACL: the object is private to the bucket owner.
                 });
             }
-            catch (Amazon.S3.AmazonS3Exception ex)
+            catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
             {
-                throw new AppException(
-                    $"Failed to upload object to S3: {ex.Message}",
-                    StatusCodes.Status500InternalServerError);
+                _logger.LogWarning(ex, "Private S3 upload failed.");
+                throw new MediaStorageException(ex);
             }
-
-            return GetPublicUrl(key);
         }
 
-        public string GetPublicUrl(string key)
+        public string CreateSignedReadUrl(string key, string contentType, TimeSpan lifetime)
         {
-            return $"https://{_bucket}.s3.{_regionSystemName}.amazonaws.com/{key}";
+            EnsureConfigured();
+            var seconds = (int)lifetime.TotalSeconds;
+            var request = new GetPreSignedUrlRequest
+            {
+                BucketName = _settings.BucketName,
+                Key = key,
+                Verb = HttpVerb.GET,
+                Protocol = Protocol.HTTPS,
+                Expires = ExpiresAt(_time, lifetime),
+            };
+            request.ResponseHeaderOverrides.ContentType = contentType;
+            request.ResponseHeaderOverrides.ContentDisposition = "inline";
+            request.ResponseHeaderOverrides.CacheControl = $"private, max-age={seconds}";
+            return Sign(request);
         }
 
-         
-        public async Task<bool> DeleteMediaAsync(string key)
+        public string CreateSignedUploadUrl(string key, string contentType, TimeSpan lifetime)
         {
-            if (string.IsNullOrWhiteSpace(key))
-                throw new AppException("FileKey is required.", StatusCodes.Status400BadRequest);
+            EnsureConfigured();
+            return Sign(new GetPreSignedUrlRequest
+            {
+                BucketName = _settings.BucketName,
+                Key = key,
+                Verb = HttpVerb.PUT,
+                Protocol = Protocol.HTTPS,
+                Expires = ExpiresAt(_time, lifetime),
+                ContentType = contentType,
+            });
+        }
 
+        // BUG-20: link expiry is measured on the application clock (TimeProvider), in UTC.
+        public static DateTime ExpiresAt(TimeProvider time, TimeSpan lifetime) => time.GetUtcNow().UtcDateTime.Add(lifetime);
+
+        private string Sign(GetPreSignedUrlRequest request)
+        {
             try
             {
-                var request = new DeleteObjectRequest
-                {
-                    BucketName = _bucket,
-                    Key = key
-                };
-
-                await _s3.DeleteObjectAsync(request);
-
-                return true;
+                return _s3.Value.GetPreSignedURL(request);
             }
-            catch (Amazon.S3.AmazonS3Exception ex)
+            catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException or ArgumentException)
             {
-              
-                throw new AppException(
-                    $"Failed to delete object from S3: {ex.Message}",
-                    StatusCodes.Status500InternalServerError);
-               
+                _logger.LogWarning(ex, "Creating an S3 link failed.");
+                throw new MediaStorageException(ex);
             }
-            
+        }
+
+        public async Task<S3ObjectInfo?> GetObjectInfoAsync(string key)
+        {
+            EnsureConfigured();
+            try
+            {
+                var meta = await _s3.Value.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = _settings.BucketName, Key = key });
+                return new S3ObjectInfo(meta.ContentLength, meta.Headers.ContentType);
+            }
+            catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
+            {
+                _logger.LogWarning(ex, "Reading S3 object metadata failed.");
+                throw new MediaStorageException(ex);
+            }
+        }
+
+        public async Task<byte[]> ReadObjectPrefixAsync(string key, int count)
+        {
+            EnsureConfigured();
+            try
+            {
+                using var response = await _s3.Value.GetObjectAsync(new GetObjectRequest
+                {
+                    BucketName = _settings.BucketName,
+                    Key = key,
+                    ByteRange = new ByteRange(0, count - 1),
+                });
+                using var buffer = new MemoryStream();
+                await response.ResponseStream.CopyToAsync(buffer);
+                return buffer.ToArray();
+            }
+            catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
+            {
+                _logger.LogWarning(ex, "Reading an S3 object failed.");
+                throw new MediaStorageException(ex);
+            }
         }
     }
 }

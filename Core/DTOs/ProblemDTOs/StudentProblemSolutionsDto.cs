@@ -18,4 +18,8 @@ public class StudentProblemSolutionsDto
     public int ProblemId { get; set; }
     public SubmissionListsDto Mine { get; set; } = new();
     public SubmissionListsDto? Others { get; set; }
+
+    // True when the problem-bank lists are withheld because a contest the student is
+    // taking part in uses this problem. Both BankSubmissions lists are then empty.
+    public bool BankRestricted { get; set; }
 }

@@ -45,9 +45,15 @@ namespace MIO.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Description")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -92,6 +98,76 @@ namespace MIO.Migrations
                         .IsUnique();
 
                     b.ToTable("GroupContests");
+                });
+
+            modelBuilder.Entity("MIO.Core.Entities.MediaUpload", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AttachedKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("FirstAttachedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("OwnerUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("UploadedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StorageKey")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerUserId", "CreatedAt");
+
+                    b.HasIndex("UploadedByUserId", "CreatedAt");
+
+                    b.ToTable("Uploads", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Uploads_AttachedKind", "[AttachedKind] IS NULL OR [AttachedKind] IN ('Problem', 'ContestSolution', 'BankSolution', 'Comment', 'Profile', 'Gallery')");
+
+                            t.HasCheckConstraint("CK_Uploads_Owner", "[OwnerUserId] IS NULL OR [OwnerUserId] = [UploadedByUserId]");
+
+                            t.HasCheckConstraint("CK_Uploads_Provider", "[Provider] IN ('Local', 'S3')");
+
+                            t.HasCheckConstraint("CK_Uploads_Purpose", "[Purpose] IN ('Content', 'ProfileImage', 'Gallery')");
+
+                            t.HasCheckConstraint("CK_Uploads_SizeBytes", "[SizeBytes] >= 0");
+                        });
                 });
 
             modelBuilder.Entity("MIO.Core.Entities.Student", b =>
@@ -148,6 +224,28 @@ namespace MIO.Migrations
                     b.ToTable("Students");
                 });
 
+            modelBuilder.Entity("MIO.Core.Entities.SystemSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("SystemSettings", (string)null);
+                });
+
             modelBuilder.Entity("MIO.Core.Entities.Trainer", b =>
                 {
                     b.Property<int>("Id")
@@ -195,6 +293,12 @@ namespace MIO.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<bool>("EmailVerificationExempt")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("EmailVerifiedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("FirstName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -218,6 +322,9 @@ namespace MIO.Migrations
                     b.Property<string>("MiddleName")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("MustChangePassword")
+                        .HasColumnType("bit");
 
                     b.Property<byte[]>("PasswordHash")
                         .IsRequired()
@@ -269,6 +376,104 @@ namespace MIO.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("MIO.Core.Entities.UserSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DeviceLabel")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Generation")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("LastUsedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RefreshTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RevokedReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RefreshTokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("UserSessions", (string)null);
+                });
+
+            modelBuilder.Entity("MIO.Core.Entities.UserToken", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime?>("UsedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "Purpose");
+
+                    b.ToTable("UserTokens", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserTokens_Purpose", "[Purpose] IN ('EmailVerification', 'AccountActivation', 'PasswordReset', 'EmailChange')");
+                        });
+                });
+
             modelBuilder.Entity("MIO2.Core.Entities.Contest", b =>
                 {
                     b.Property<int>("Id")
@@ -276,6 +481,9 @@ namespace MIO.Migrations
                         .HasColumnType("int");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
@@ -355,6 +563,9 @@ namespace MIO.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("int");
+
                     b.Property<int>("Category")
                         .HasColumnType("int");
 
@@ -369,6 +580,15 @@ namespace MIO.Migrations
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
+
+                    b.Property<bool>("IsPublished")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("PublishedByUserId")
+                        .HasColumnType("int");
 
                     b.Property<int>("RefID")
                         .HasColumnType("int");
@@ -389,14 +609,27 @@ namespace MIO.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(1)");
 
-                    b.Property<int>("UploadedByID")
+                    b.Property<int?>("UploadedByID")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Id")
+                        .HasDatabaseName("IX_Gallery_Published")
+                        .HasFilter("[IsPublished] = 1 AND [IsDeleted] = 0");
+
                     b.HasIndex("UploadedByID");
 
-                    b.ToTable("Gallery");
+                    b.ToTable("Gallery", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Gallery_PublicationAudit", "([PublishedAt] IS NULL AND [PublishedByUserId] IS NULL) OR ([PublishedAt] IS NOT NULL AND [PublishedByUserId] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_Gallery_PublishedHasAudit", "[IsPublished] = 0 OR [PublishedAt] IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_Gallery_PublishedNotRemoved", "[IsPublished] = 0 OR [IsDeleted] = 0");
+
+                            t.HasCheckConstraint("CK_Gallery_Uploader", "[UploadedByID] IS NULL OR [UploadedByID] = [AddedByUserId]");
+                        });
                 });
 
             modelBuilder.Entity("MIO2.Core.Entities.GroupStudent", b =>
@@ -457,6 +690,8 @@ namespace MIO.Migrations
                     b.HasIndex("ProblemId");
 
                     b.HasIndex("StudentId");
+
+                    b.HasIndex("StudentId", "ProblemId");
 
                     b.ToTable("ProblemBankSubmissions");
                 });
@@ -587,6 +822,9 @@ namespace MIO.Migrations
                     b.Property<bool>("IsPublished")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("OriginProblemId")
+                        .HasColumnType("int");
+
                     b.Property<string>("PhotoFileKey")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -617,11 +855,25 @@ namespace MIO.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("VersionNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.HasKey("ID");
 
                     b.HasIndex("TrainerID");
 
-                    b.ToTable("Problems");
+                    b.HasIndex("OriginProblemId", "VersionNumber")
+                        .IsUnique()
+                        .HasFilter("[OriginProblemId] IS NOT NULL");
+
+                    b.ToTable("Problems", t =>
+                        {
+                            t.HasCheckConstraint("CK_Problems_OriginNotSelf", "[OriginProblemId] IS NULL OR [OriginProblemId] <> [ID]");
+
+                            t.HasCheckConstraint("CK_Problems_VersionLineage", "([OriginProblemId] IS NULL AND [VersionNumber] = 1) OR ([OriginProblemId] IS NOT NULL AND [VersionNumber] >= 2)");
+                        });
                 });
 
             modelBuilder.Entity("ContestProblem", b =>
@@ -667,6 +919,14 @@ namespace MIO.Migrations
                     b.Navigation("Group");
                 });
 
+            modelBuilder.Entity("MIO.Core.Entities.MediaUpload", b =>
+                {
+                    b.HasOne("MIO.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("MIO.Core.Entities.Student", b =>
                 {
                     b.HasOne("MIO.Core.Entities.User", "User")
@@ -683,6 +943,28 @@ namespace MIO.Migrations
                     b.HasOne("MIO.Core.Entities.User", "User")
                         .WithOne("Trainer")
                         .HasForeignKey("MIO.Core.Entities.Trainer", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MIO.Core.Entities.UserSession", b =>
+                {
+                    b.HasOne("MIO.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MIO.Core.Entities.UserToken", b =>
+                {
+                    b.HasOne("MIO.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -723,8 +1005,7 @@ namespace MIO.Migrations
                     b.HasOne("MIO.Core.Entities.User", "User")
                         .WithMany()
                         .HasForeignKey("UploadedByID")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("User");
                 });
@@ -822,10 +1103,17 @@ namespace MIO.Migrations
 
             modelBuilder.Entity("Problem", b =>
                 {
+                    b.HasOne("Problem", "OriginProblem")
+                        .WithMany()
+                        .HasForeignKey("OriginProblemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("MIO.Core.Entities.Trainer", "Trainer")
                         .WithMany()
                         .HasForeignKey("TrainerID")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("OriginProblem");
 
                     b.Navigation("Trainer");
                 });

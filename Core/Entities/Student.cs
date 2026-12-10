@@ -6,19 +6,19 @@ namespace MIO.Core.Entities
     {
         public int Id { get; set; }
 
-        public string GradeLevel { get; set; }
-        public string City { get; set; }
-        public string SchoolName { get; set; }
-        public string NationalId { get; set; }
+        public required string GradeLevel { get; set; }
+        public required string City { get; set; }
+        public required string SchoolName { get; set; }
+        public required string NationalId { get; set; }
         public int ProblemSolved { get; set; } = 0;
         public int Score { get; set; } = 0;
 
         public int TotalPoints { get; set; } = 0;
-        public DateOnly JoinYear { get; set; }= DateOnly.FromDateTime(DateTime.Now);
+        public DateOnly JoinYear { get; set; }   // set from TimeProvider (UTC date) when the profile is created (BUG-20)
         public bool IsAccepted { get; set; }= false;
 
         public int UserId { get; set; }
-        public User User { get; set; }
+        public User User { get; set; } = null!;
         
         public ICollection<ContestStudent> ContestStudents { get; set; } = [];
         public ICollection<GroupStudent> GroupStudents { get; set; } = [];

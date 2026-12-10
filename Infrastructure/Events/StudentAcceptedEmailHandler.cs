@@ -1,7 +1,7 @@
 ﻿using MIO.Core.Interfaces;
-using MIO2.Core.Events.Students;
+using MIO.Core.Events.Students;
 
-namespace MIO2.Infrastructure.Events
+namespace MIO.Infrastructure.Events
 {
     public class StudentAcceptedEmailHandler
     {
