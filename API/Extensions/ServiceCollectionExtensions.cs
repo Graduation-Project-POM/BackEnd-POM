@@ -48,7 +48,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ProblemAccessService>();
         services.AddScoped<ContestAccessService>();
         services.AddScoped<StudentStatistics>();
-        services.AddScoped<SystemSettingsService>();
         services.AddScoped<IProblemServices, ProblemService>();
         services.AddScoped<IProblemDiscussionService, ProblemDiscussionService>();
         services.AddScoped<IContestService, ContestService>();

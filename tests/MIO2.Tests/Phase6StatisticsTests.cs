@@ -87,22 +87,6 @@ public class Phase6StatisticsTests(ApiFixture api)
         await AssertCountersAsync([sid], problems, "after deletions");
     }
 
-    [Fact]
-    public async Task Drafts_still_use_submission_slots()
-    {
-        var problem = await api.Data.CreateProblemAsync(await api.Data.CreateUserAsync(Role.Trainer));
-        var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
-        var limit = (await P6.GetJsonAsync(student, $"/api/Problems/{problem}/bank/submission-limit")).GetProperty("limit").GetInt32();
-
-        for (var i = 0; i < limit; i++)
-            await P6.BankSubmitAsync(student, problem, draft: true);
-
-        var refused = await student.PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = "one more" });
-        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-        Assert.Equal("BANK_SUBMISSION_LIMIT_REACHED", await refused.ErrorCodeAsync());
-        Assert.Equal(0, await P6.SolvedCountAsync(F, problem));
-    }
-
     // ── Contest statistics ───────────────────────────────────────────────────
 
     [Fact]

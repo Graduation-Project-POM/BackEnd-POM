@@ -30,7 +30,6 @@ public interface IProblemServices
     Task<StudentProblemSolutionsDto> GetStudentProblemSolutions(int problemId, bool includeOthers);
 
     Task DeleteBankSubmission(int submissionId);
-    Task<BankSubmissionLimitDto> GetBankSubmissionLimit(int problemId);
     Task SetBankSubmissionVisibility(int submissionId, bool isPublished);
     Task DeleteContestSubmission(int submissionId);
     Task SetContestSubmissionVisibility(int submissionId, bool isPublished);

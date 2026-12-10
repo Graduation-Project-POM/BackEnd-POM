@@ -170,16 +170,6 @@ public class ProblemsController : ControllerBase
         return Ok(result);
     }
 
-    [HttpGet("{id}/bank/submission-limit")]
-    [Authorize(Roles = "Student")]
-    public async Task<ActionResult<BankSubmissionLimitDto>> GetBankSubmissionLimit(int id)
-    {
-        if (id <= 0)
-            return BadRequest("Invalid ID");
-
-        return Ok(await _Problemservice.GetBankSubmissionLimit(id));
-    }
-
     [HttpGet("{id}/bank-submissions")]
     [Authorize(Roles = "Admin,Trainer,Student")]
     public async Task<ActionResult<IEnumerable<BankSubmissionResponseDto>>> GetBankSubmissions(int id)
