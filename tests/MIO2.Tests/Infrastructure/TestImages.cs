@@ -5,15 +5,8 @@ using System.Text;
 
 namespace MIO2.Tests.Infrastructure;
 
-/// <summary>Small, structurally complete synthetic images (no real pictures) and helpers to send them.</summary>
 public static class TestImages
 {
-    /// <summary>
-    /// PNG, or APNG when <paramref name="animatedFrames"/> is set: acTL announces
-    /// <paramref name="declaredFrames"/> (default <paramref name="frames"/>) and <paramref name="frames"/>
-    /// fcTL chunks follow (the first before IDAT, the others each with an fdAT chunk).
-    /// </summary>
-    /// <summary>A 2x2 PNG whose IDAT holds the given bytes verbatim (checksums correct, payload not zlib).</summary>
     public static byte[] PngWithRawIdat(byte[] idat)
     {
         using var output = new MemoryStream();
@@ -36,7 +29,7 @@ public static class TestImages
         var ihdr = new byte[13];
         BinaryPrimitives.WriteUInt32BigEndian(ihdr, (uint)width);
         BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(4), (uint)height);
-        ihdr[8] = 8; ihdr[9] = 2; // 8-bit RGB
+        ihdr[8] = 8; ihdr[9] = 2;
         Chunk(output, "IHDR", ihdr);
         if (animatedFrames)
         {
@@ -45,8 +38,6 @@ public static class TestImages
             Chunk(output, "acTL", actl);
             if (frames > 0) Chunk(output, "fcTL", Fctl(0, frameWidth ?? width, frameHeight ?? height));
         }
-        // Pixel data only for small images; larger declared sizes keep a tiny (not decodable) body —
-        // the server never decodes pixels.
         byte[] raw = width > 0 && height > 0 && (long)width * height <= 4096 ? new byte[height * (1 + width * 3)] : new byte[16];
         using (var compressed = new MemoryStream())
         {
@@ -73,7 +64,7 @@ public static class TestImages
         BinaryPrimitives.WriteUInt32BigEndian(f, (uint)sequence);
         BinaryPrimitives.WriteUInt32BigEndian(f.AsSpan(4), (uint)width);
         BinaryPrimitives.WriteUInt32BigEndian(f.AsSpan(8), (uint)height);
-        f[20] = 0; f[21] = 10; f[22] = 0; f[23] = 100;       // delay 10/100 s
+        f[20] = 0; f[21] = 10; f[22] = 0; f[23] = 100;
         return f;
     }
 
@@ -106,7 +97,7 @@ public static class TestImages
         b.AddRange([0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]);
         b.AddRange([0xFF, 0xC0, 0x00, 0x0B, 0x08, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 0x01, 0x01, 0x11, 0x00]);
         b.AddRange([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
-        b.AddRange([0x12, 0x34, 0xFF, 0x00, 0x56]); // entropy-coded bytes with a stuffed 0xFF
+        b.AddRange([0x12, 0x34, 0xFF, 0x00, 0x56]);
         b.AddRange([0xFF, 0xD9]);
         return b.ToArray();
     }
@@ -118,7 +109,7 @@ public static class TestImages
         var b = new List<byte>();
         b.AddRange("GIF89a"u8.ToArray());
         b.AddRange([(byte)width, (byte)(width >> 8), (byte)height, (byte)(height >> 8), 0x80, 0, 0]);
-        b.AddRange([0, 0, 0, 255, 255, 255]); // 2-colour table
+        b.AddRange([0, 0, 0, 255, 255, 255]);
         for (var i = 0; i < frames; i++)
         {
             b.AddRange([0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00]);
@@ -131,11 +122,9 @@ public static class TestImages
 
     public static byte[] WebP(int width = 2, int height = 2) => Riff(Vp8L(width, height));
 
-    /// <summary>Extended (VP8X) still WebP whose canvas and bitstream sizes may differ.</summary>
     public static byte[] WebPExtended(int canvasWidth, int canvasHeight, int bitstreamWidth, int bitstreamHeight) =>
         Riff([.. Vp8X(canvasWidth, canvasHeight, animated: false), .. Vp8L(bitstreamWidth, bitstreamHeight)]);
 
-    /// <summary>Animated WebP: VP8X + ANIM + <paramref name="frames"/> ANMF chunks, each wrapping a VP8L bitstream.</summary>
     public static byte[] WebPAnimated(int width, int height, int frames, int? frameWidth = null, int? frameHeight = null,
         int? bitstreamWidth = null, int? bitstreamHeight = null)
     {
@@ -148,7 +137,7 @@ public static class TestImages
             var header = new byte[16];
             Write24(header, 6, fw - 1);
             Write24(header, 9, fh - 1);
-            Write24(header, 12, 100);                          // duration
+            Write24(header, 12, 100);
             all.AddRange(ChunkLE("ANMF", [.. header, .. Vp8L(bitstreamWidth ?? fw, bitstreamHeight ?? fh)]));
         }
         return Riff(all);

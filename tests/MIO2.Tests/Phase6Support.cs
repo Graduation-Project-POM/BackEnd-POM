@@ -13,11 +13,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Test-only reference calculation of the Phase 6 statistics (§37). It reads the raw tables
-/// with plain SQL and applies the approved rules with LINQ-to-objects; it shares no code with
-/// the production StudentStatistics service, so a mistake in that service shows up here.
-/// </summary>
 public sealed class StatisticsOracle
 {
     public sealed record ContestRow(int Id, int Status, bool IsDeleted, DateTime StartAt, DateTime? CancelledAt);
@@ -33,7 +28,7 @@ public sealed class StatisticsOracle
     public List<(int GroupId, int ContestId)> GroupContests { get; } = [];
     public List<(int GroupId, int StudentId)> GroupStudents { get; } = [];
 
-    private const int Cancelled = 4;   // checked against the enum below, not taken from it
+    private const int Cancelled = 4;
 
     public static async Task<StatisticsOracle> LoadAsync(string connectionString)
     {
@@ -107,7 +102,6 @@ public sealed class StatisticsOracle
         return Students.Values.Count(s => Ranked(s.Id) && s.StoredPoints > mine) + 1;
     }
 
-    /// <summary>Stored counters of the given students and problems equal fresh values from source rows.</summary>
     public void AssertStoredCounters(IEnumerable<int> studentIds, IEnumerable<int> problemIds, string context = "")
     {
         foreach (var id in studentIds.Distinct())
@@ -118,17 +112,15 @@ public sealed class StatisticsOracle
         foreach (var id in problemIds.Distinct())
         {
             var stored = StoredSolvedCount.GetValueOrDefault(id, -1);
-            if (stored == -1) continue;   // removed problem
+            if (stored == -1) continue;
             Assert.True(SolvedCount(id) == stored, $"{context} problem {id}: SolvedCount stored {stored}, expected {SolvedCount(id)}");
         }
     }
 
-    /// <summary>Every stored counter of the database equals the fresh value.</summary>
     public void AssertAllStoredCounters(string context = "") =>
         AssertStoredCounters(Students.Keys, StoredSolvedCount.Keys, context);
 }
 
-/// <summary>Shared setup and API helpers of the Phase 6 tests.</summary>
 public static class P6
 {
     public static Task<T> Db<T>(PmoApiFactory factory, Func<AppDbContext, Task<T>> action) => DbCore(factory, action);
@@ -142,11 +134,9 @@ public static class P6
     public static Task<StatisticsOracle> OracleAsync(PmoApiFactory factory) =>
         StatisticsOracle.LoadAsync(factory.Database.ConnectionString);
 
-    /// <summary>A running contest (started an hour ago, ends in an hour) of a new group.</summary>
     public static Task<TestContest> RunningContestAsync(TestData data, TestUser trainer, params TestUser[] students) =>
         data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), ContestStatus.Upcoming, null, students);
 
-    /// <summary>Links further problems to a contest (directly, as setup).</summary>
     public static Task AddProblemsAsync(PmoApiFactory factory, int contestId, params int[] problemIds) => Db(factory, async db =>
     {
         var contest = await db.Contests.Include(c => c.Problems).SingleAsync(c => c.Id == contestId);
@@ -155,7 +145,6 @@ public static class P6
         return await db.SaveChangesAsync();
     });
 
-    /// <summary>Links an existing contest to an existing group as well (directly, as setup).</summary>
     public static Task LinkToGroupAsync(PmoApiFactory factory, int contestId, int groupId) => Db(factory, async db =>
     {
         db.GroupContests.Add(new GroupContest { GroupId = groupId, ContestId = contestId, AddDate = DateOnly.FromDateTime(factory.Clock.UtcNow) });
@@ -169,7 +158,6 @@ public static class P6
         return await db.SaveChangesAsync();
     });
 
-    /// <summary>Moves a contest's end into the past so it can be graded.</summary>
     public static Task EndAsync(PmoApiFactory factory, int contestId) =>
         SetContestAsync(factory, contestId, c => c.EndAt = factory.Clock.UtcNow.AddMinutes(-1));
 
@@ -209,11 +197,9 @@ public static class P6
     public static int? IntOrNull(JsonElement element, string name) =>
         element.GetProperty(name).ValueKind == JsonValueKind.Null ? null : element.GetProperty(name).GetInt32();
 
-    /// <summary>A problem's stored SolvedCount.</summary>
     public static Task<int> SolvedCountAsync(PmoApiFactory factory, int problemId) =>
         Db(factory, db => db.Problems.Where(p => p.ID == problemId).Select(p => p.SolvedCount).SingleAsync());
 
-    /// <summary>A student's stored counters.</summary>
     public static Task<(int Solved, int Points)> StoredAsync(PmoApiFactory factory, int studentId) =>
         Db(factory, async db => await db.Students.Where(s => s.Id == studentId)
             .Select(s => new ValueTuple<int, int>(s.ProblemSolved, s.TotalPoints)).SingleAsync());

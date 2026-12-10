@@ -11,5 +11,5 @@ public class GroupStudent
     public int StudentId { get; set; }
     public Student Student { get; set; } = null!;
 
-    public DateOnly JoinDate { get; set; }   // set from TimeProvider (UTC date) by the service that creates it (BUG-20)
+    public DateOnly JoinDate { get; set; }
 }

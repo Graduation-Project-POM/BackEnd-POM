@@ -10,7 +10,6 @@ public class GroupContestConfiguration : IEntityTypeConfiguration<GroupContest>
     {
         builder.HasIndex(gc => new { gc.GroupId, gc.ContestId }).IsUnique();
 
-        // Relationships (formerly in the duplicate GroupContestConfigurtaion class, ARCH-08).
         builder.HasOne(gc => gc.Group)
             .WithMany(g => g.GroupContests)
             .HasForeignKey(gc => gc.GroupId);

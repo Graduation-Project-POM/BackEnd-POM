@@ -30,10 +30,6 @@ public static class RateLimiterExtensions
                 }, token);
             };
 
-            // Public sign-up: each request creates an account and runs an expensive password
-            // hash. Default: 30 requests per hour per client address (OD-36). Overridable through
-            // RateLimiting:Registration:PermitLimit / RateLimiting:Registration:WindowSeconds.
-            // A second, independent limit per e-mail address is applied in AccountThrottle.
             options.AddPolicy(RegistrationPolicy, httpContext =>
             {
                 var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -55,11 +51,6 @@ public static class RateLimiterExtensions
             {
                 var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-                // Sign-in requests of any kind from one address: a flood ceiling only, set
-                // high enough for a whole school signing in from one network (default 300
-                // per minute). Guessing is stopped by the failure limits in AccountThrottle,
-                // which count wrong passwords per account and per address.
-                // Overridable through RateLimiting:Auth:PermitLimit / RateLimiting:Auth:WindowSeconds.
                 var configuration = httpContext.RequestServices.GetRequiredService<IConfiguration>();
                 var permitLimit = Math.Max(1, configuration.GetValue("RateLimiting:Auth:PermitLimit", 300));
                 var windowSeconds = Math.Max(1, configuration.GetValue("RateLimiting:Auth:WindowSeconds", 60));
@@ -74,9 +65,6 @@ public static class RateLimiterExtensions
                     });
             });
 
-            // Token renewal has its own budget, so wrong passwords on a shared network can
-            // never stop signed-in people from renewing (default 600 per minute per address).
-            // Overridable through RateLimiting:Refresh:PermitLimit / RateLimiting:Refresh:WindowSeconds.
             options.AddPolicy(RefreshPolicy, httpContext =>
             {
                 var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";

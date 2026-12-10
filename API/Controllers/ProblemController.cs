@@ -24,12 +24,6 @@ public class ProblemsController : ControllerBase
     }
 
 
-    /// <summary>
-    /// Uploads an image for a problem statement, solution or comment (Phase 5). The file is
-    /// checked by content, stored privately and registered to the caller. Store "fileKey"
-    /// in the record; "url" is a short-lived preview link and must not be stored.
-    /// Same as POST /api/Media/images?purpose=content.
-    /// </summary>
     [HttpPost("upload-image")]
     [Authorize(Roles = "Admin,Trainer,Student")]
     public async Task<ActionResult> UploadImage()
@@ -75,8 +69,6 @@ public class ProblemsController : ControllerBase
         return CreatedAtAction("Get", new { id }, new { problemId = id });
     }
 
-    // POST /Problem/5/versions — new version (a separate, unpublished problem) of a
-    // problem whose content is frozen because a contest relies on it.
     [HttpPost("{id}/versions")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult<ProblemVersionDto>> CreateVersion(int id)
@@ -238,8 +230,6 @@ public class ProblemsController : ControllerBase
         return Ok(result);
     }
 
-    // Student Problem Bank: own submissions always; other students' published
-    // submissions only when includeOthers=true.
     [HttpGet("{id}/bank/solutions")]
     [Authorize(Roles = "Student")]
     public async Task<ActionResult<StudentProblemSolutionsDto>> GetStudentProblemSolutions(int id, [FromQuery] bool includeOthers = false)

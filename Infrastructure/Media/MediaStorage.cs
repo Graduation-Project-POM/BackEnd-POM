@@ -8,22 +8,14 @@ using MIO.Core.Interfaces;
 
 namespace MIO.Infrastructure.Media;
 
-/// <summary>Where uploaded bytes live. Exactly one provider is active (Media:Provider); there is no fallback.</summary>
 public interface IMediaStorage
 {
     string Provider { get; }
     Task SaveAsync(string storageKey, byte[] content, string contentType);
-    /// <summary>A short-lived delivery link. Only called after the application has authorised access.</summary>
     string CreateReadLink(MediaUpload upload);
-    /// <summary>True/false when it can be checked cheaply, null when it cannot be checked.</summary>
     Task<bool?> ExistsAsync(string storageKey);
 }
 
-/// <summary>
-/// Signs local delivery links: HMAC-SHA256 over version, upload id, purpose and expiry.
-/// The key is Media:SigningKey, or one derived from the JWT signing key (HKDF) so that no
-/// further secret has to be provisioned. Links are never stored or logged.
-/// </summary>
 public sealed class MediaLinkSigner
 {
     private readonly byte[] _key;
@@ -53,10 +45,6 @@ public sealed class MediaLinkSigner
     }
 }
 
-/// <summary>
-/// Files under a private directory outside wwwroot. Never served by static files; delivered
-/// only by MediaController after a valid, unexpired signature has been presented.
-/// </summary>
 public sealed class LocalMediaStorage(MediaOptions options, IWebHostEnvironment env, MediaLinkSigner signer, TimeProvider time)
     : IMediaStorage
 {
@@ -66,7 +54,6 @@ public sealed class LocalMediaStorage(MediaOptions options, IWebHostEnvironment 
         ? options.LocalRoot
         : Path.Combine(env.ContentRootPath, options.LocalRoot));
 
-    /// <summary>Full path of a storage key, refusing anything that would leave the root.</summary>
     public string PathFor(string storageKey)
     {
         if (string.IsNullOrWhiteSpace(storageKey) || storageKey.Contains("..") || Path.IsPathRooted(storageKey) || storageKey.Contains('\\'))
@@ -84,7 +71,6 @@ public sealed class LocalMediaStorage(MediaOptions options, IWebHostEnvironment 
         {
             var path = PathFor(storageKey);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            // CreateNew: an existing file is never overwritten.
             await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await stream.WriteAsync(content);
         }
@@ -108,7 +94,6 @@ public sealed class LocalMediaStorage(MediaOptions options, IWebHostEnvironment 
     }
 }
 
-/// <summary>Private objects under Media:S3PrivatePrefix in the configured bucket (OD-70).</summary>
 public sealed class S3MediaStorage(IS3Service s3, MediaOptions options) : IMediaStorage
 {
     public string Provider => MediaProvider.S3;

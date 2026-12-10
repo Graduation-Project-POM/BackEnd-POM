@@ -13,13 +13,11 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>OD-46, OD-56, M-09: groups with history are archived, never deleted.</summary>
 [Collection(ApiCollection.Name)]
 public class GroupArchiveTests(ApiFixture api)
 {
     private sealed record Scenario(TestUser Trainer, TestUser Student, TestContest Contest, int SubmissionId, string Marker);
 
-    /// <summary>A group with one ended contest, a member, and that member's graded submission.</summary>
     private async Task<Scenario> ArrangeAsync(int startsInHours = -3, int endsInHours = -1)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -44,29 +42,24 @@ public class GroupArchiveTests(ApiFixture api)
         var s = await ArrangeAsync();
         var owner = await api.Data.ClientForAsync(s.Trainer);
 
-        // It cannot be deleted …
         Assert.Equal("GROUP_HAS_HISTORY", await (await owner.DeleteAsync($"/Group/{s.Contest.GroupId}")).ErrorCodeAsync());
-        // … but it can be archived.
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync(Archive(s.Contest.GroupId), null)).StatusCode);
 
         var (archived, at) = await StateAsync(s.Contest.GroupId);
         Assert.True(archived);
         Assert.NotNull(at);
 
-        // Group, trainer, membership, link, contest (not archived!), submission, grade: all as before.
         Assert.Equal(s.Trainer.TrainerId, await api.WithDbAsync(db => db.Groups.Where(g => g.Id == s.Contest.GroupId).Select(g => g.TrainerId).SingleAsync()));
         Assert.True(await api.WithDbAsync(db => db.GroupStudents.AnyAsync(gs => gs.GroupId == s.Contest.GroupId && gs.StudentId == s.Student.StudentId)));
         Assert.True(await api.WithDbAsync(db => db.GroupContests.AnyAsync(gc => gc.GroupId == s.Contest.GroupId && gc.ContestId == s.Contest.ContestId)));
         Assert.False(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == s.Contest.ContestId).Select(c => c.IsDeleted).SingleAsync()));
         Assert.Equal(6, await api.WithDbAsync(db => db.ProblemStudents.Where(x => x.Id == s.SubmissionId).Select(x => x.Score).SingleAsync()));
 
-        // Still not deletable after archiving, by anyone.
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         foreach (var client in new[] { owner, admin })
             Assert.Equal("GROUP_HAS_HISTORY", await (await client.DeleteAsync($"/Group/{s.Contest.GroupId}")).ErrorCodeAsync());
         Assert.True(await api.WithDbAsync(db => db.Groups.AnyAsync(g => g.Id == s.Contest.GroupId)));
 
-        // Archiving again changes nothing.
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync(Archive(s.Contest.GroupId), null)).StatusCode);
         Assert.Equal(at, (await StateAsync(s.Contest.GroupId)).At);
     }
@@ -81,34 +74,28 @@ public class GroupArchiveTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync(Archive(s.Contest.GroupId), null)).StatusCode);
         static bool Has(System.Text.Json.JsonElement list, int id) => list.EnumerateArray().Any(g => g.GetProperty("id").GetInt32() == id);
 
-        // Hidden from the default lists of trainer, admin and student …
         Assert.False(Has(await (await owner.GetAsync("/Group")).ReadJsonAsync(), s.Contest.GroupId));
         Assert.False(Has(await (await admin.GetAsync("/Group")).ReadJsonAsync(), s.Contest.GroupId));
         Assert.False(Has(await (await student.GetAsync("/Group/my")).ReadJsonAsync(), s.Contest.GroupId));
-        // … shown on request, marked as archived.
         var all = await (await owner.GetAsync("/Group?includeArchived=true")).ReadJsonAsync();
         Assert.True(all.EnumerateArray().Single(g => g.GetProperty("id").GetInt32() == s.Contest.GroupId).GetProperty("isArchived").GetBoolean());
         Assert.True((await (await owner.GetAsync($"/Group/{s.Contest.GroupId}")).ReadJsonAsync()).GetProperty("isArchived").GetBoolean());
-        // Another trainer still cannot see it, with or without the switch.
         var stranger = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         Assert.False(Has(await (await stranger.GetAsync("/Group?includeArchived=true")).ReadJsonAsync(), s.Contest.GroupId));
         Assert.Equal(HttpStatusCode.Forbidden, (await stranger.GetAsync($"/Group/{s.Contest.GroupId}")).StatusCode);
 
-        // The student still reviews the contest and their own work and result.
         Assert.Contains(s.Marker, await (await student.GetAsync($"/Contest/{s.Contest.ContestId}/my-problems")).Content.ReadAsStringAsync());
         Assert.Contains(s.Marker, await (await student.GetAsync("/api/Problems/my/submissions")).Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.OK, (await student.GetAsync($"/Contest/{s.Contest.ContestId}/leaderboard")).StatusCode);
         Assert.Contains((await (await student.GetAsync($"/Group/student/{s.Student.StudentId}/contests")).ReadJsonAsync()).EnumerateArray(),
             c => c.GetProperty("contestId").GetInt32() == s.Contest.ContestId);
 
-        // The group's trainer still lists and grades the submissions.
         var listed = await owner.GetAsync($"/api/Problems/{s.Contest.ProblemId}/submissions?contestId={s.Contest.ContestId}");
         Assert.Contains(s.Marker, await listed.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync($"/api/Problems/submissions/{s.SubmissionId}/grade", new { grade = 9, feedback = "after archiving" })).StatusCode);
         Assert.Equal(9, await api.WithDbAsync(db => db.ProblemStudents.Where(x => x.Id == s.SubmissionId).Select(x => x.Score).SingleAsync()));
         Assert.Equal(1, (await (await owner.GetAsync($"/Group/{s.Contest.GroupId}/students")).ReadJsonAsync()).GetArrayLength());
 
-        // Archiving the group opened nothing: an outsider still sees none of it.
         var outsider = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
         Assert.DoesNotContain(s.Marker, await (await outsider.GetAsync($"/Contest/{s.Contest.ContestId}/my-problems")).Content.ReadAsStringAsync());
         Assert.False((await outsider.GetAsync($"/Contest/{s.Contest.ContestId}/leaderboard")).IsSuccessStatusCode);
@@ -145,7 +132,6 @@ public class GroupArchiveTests(ApiFixture api)
         }
         Assert.False((await StateAsync(running.Contest.GroupId)).Archived);
 
-        // An ended contest plus an upcoming one in the same group: the upcoming one blocks.
         var mixed = await ArrangeAsync();
         var upcomingId = await api.WithDbAsync(async db =>
         {
@@ -165,8 +151,6 @@ public class GroupArchiveTests(ApiFixture api)
         Assert.Equal("GROUP_HAS_UPCOMING_CONTESTS", await refused.ErrorCodeAsync());
         Assert.False((await StateAsync(mixed.Contest.GroupId)).Archived);
 
-        // Once the upcoming contest is cancelled (before its start) the group can be archived,
-        // and that cancelled contest is left exactly as it is.
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync($"/Contest/{upcomingId}/cancel", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync(Archive(mixed.Contest.GroupId), null)).StatusCode);
         Assert.False(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == upcomingId).Select(c => c.IsDeleted).SingleAsync()));

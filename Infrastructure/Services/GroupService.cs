@@ -11,7 +11,6 @@ namespace MIO.Infrastructure.Services;
 public class GroupService(AppDbContext db, ICurrentUserService currentUser, TimeProvider time, ContestAccessService contestAccess,
     MIO.Infrastructure.Media.MediaService media, StudentStatistics stats) : IGroupService
 {
-    // OD-48: students never receive their trainer's e-mail address.
     private bool ShowTrainerEmail => currentUser.Role != "Student";
 
     public async Task<IEnumerable<GroupResponseDto>> GetAllAsync(bool includeArchived = false)
@@ -28,9 +27,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         if (!isAdmin)
         {
-            // A trainer may only see the groups they own. A user with the Trainer
-            // role but no Trainer profile owns nothing — return an empty list
-            // rather than leaking unowned (TrainerId == null) groups.
             if (trainerId == null)
                 return [];
 
@@ -78,7 +74,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         }
         else if (dto.TrainerId > 0)
         {
-            // Only the profile of an account that is a trainer now can be given a group.
             bool trainerExists = await db.Trainers.AnyAsync(t => t.Id == dto.TrainerId && t.User.RoleID == MIO.Core.Enums.Role.Trainer);
             if (!trainerExists)
                 throw new AppException($"Trainer with ID {dto.TrainerId} not found", StatusCodes.Status404NotFound);
@@ -94,7 +89,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             Name = dto.Name,
             Description = dto.Description,
             TrainerId = trainerId,
-            // BUG-20: dates are UTC dates taken from the injected clock.
             StartDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)
         };
 
@@ -151,13 +145,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         return true;
     }
 
-    /// <summary>
-    /// OD-15, trainer side (owner decision 2026-12-09): an owned group is protected history of
-    /// the trainer's account, so giving a group to a trainer is serialized with that account's
-    /// deletion — the same account lock and per-account write lock, in the same order. The
-    /// trainer is read again under the locks: one deleted meanwhile is reported as not found
-    /// instead of failing the insert. Requires the caller's transaction.
-    /// </summary>
     private async Task LockTrainerAccountAsync(int trainerId)
     {
         var userId = await db.Trainers.Where(t => t.Id == trainerId).Select(t => (int?)t.UserId).FirstOrDefaultAsync();
@@ -180,26 +167,17 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         await EnsureCanManageGroupAsync(id);
 
-        // Deleting a group archives (soft-deletes) the contests assigned to it, so
-        // they disappear from every list while their submissions, grades and
-        // participants stay linked to them. The GroupContest links go with the group.
         var contests = await db.Contests
             .Where(c => !c.IsDeleted && db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id))
             .ToListAsync();
 
         var now = time.GetUtcNow().UtcDateTime;
 
-        // OD-46: a group whose contests have history is never deleted. "History" is any
-        // contest of the group, archived or not, that has ended, or that was cancelled
-        // after its start (or at an unknown time). A running one is reported by the more
-        // specific message below.
         var hasHistory = await db.Contests.AnyAsync(c =>
             db.GroupContests.Any(gc => gc.GroupId == id && gc.ContestId == c.Id) &&
             ((c.Status != MIO.Core.Enums.ContestStatus.Cancelled && c.EndAt <= now) ||
              (c.Status == MIO.Core.Enums.ContestStatus.Cancelled && (c.CancelledAt == null || c.CancelledAt >= c.StartAt))));
 
-        // Deleting the group would archive its contests; a running contest cannot be
-        // archived (it has to be cancelled first), so the group cannot be deleted either.
         if (contests.Any(contest => ContestLifecycle.GetStatus(contest, now) == MIO.Core.Enums.ContestStatus.Running))
             throw new AppException(
                 "CONTEST_RUNNING",
@@ -223,12 +201,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         return true;
     }
 
-    /// <summary>
-    /// Archives a group (OD-46): everything is kept — the group, its members, its trainer,
-    /// its contests and their results — and none of its contests is archived with it.
-    /// Refused while a contest of the group is running, and while it still has an upcoming
-    /// contest (that contest has to be moved or archived first).
-    /// </summary>
     public async Task<bool> ArchiveAsync(int id)
     {
         var group = await db.Groups.FindAsync(id);
@@ -240,8 +212,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         if (group.IsArchived)
             return true;
 
-        // BUG-09 R3: archiving is serialized with adding contests and members to this group
-        // (the group lock); its state and open contests are read again under the lock.
         await using var transaction = await db.Database.BeginTransactionAsync();
         await stats.LockGroupsAsync([id]);
         await db.Entry(group).ReloadAsync();
@@ -283,8 +253,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 StatusCodes.Status409Conflict);
     }
 
-    // ── Students ──────────────────────────────────────────────
-
     public async Task<IEnumerable<GroupStudentDto>> GetStudentsAsync(int groupId)
     {
         bool groupExists = await db.Groups.AnyAsync(g => g.Id == groupId);
@@ -293,9 +261,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         await EnsureCanViewGroupAsync(groupId);
 
-        // P6-D08: a member's group-scoped solved count — distinct problems they submitted to
-        // in the contests currently assigned to this group, cancelled contests excluded and
-        // archived ones included. Never the member's global statistics.
         var solved = await stats.GroupSolvedAsync(groupId);
 
         var members = await db.GroupStudents
@@ -303,9 +268,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Select(gs => new { gs.StudentId, gs.Student.User.UserName, gs.Student.User.FirstName, gs.Student.User.LastName, gs.JoinDate })
             .ToListAsync();
 
-        // 7-D13 (BUG-12): FullName is the real name only for an administrator and for the trainer
-        // of this group (EnsureCanViewGroupAsync admitted no other trainer). A student member sees
-        // classmates by username, as before: real names of peers are never shown to students.
         var realNames = currentUser.Role is "Admin" or "Trainer";
         return members
             .Select(m => new GroupStudentDto(
@@ -338,27 +300,15 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Except(existingStudentIds)
             .ToList();
 
-        // OD-15: a membership is protected history, so adding one is serialized with the
-        // deletion of each student's account (the same per-account write lock, ascending order).
-        // Students are read again under the locks: an account deleted meanwhile is reported as
-        // missing instead of failing the insert.
         await using var transaction = await db.Database.BeginTransactionAsync();
         var affectedUserIds = await db.Students
             .Where(s => newStudentIds.Contains(s.Id))
             .Select(s => s.UserId)
             .ToListAsync();
-        // OD-42: the account lock is the one deactivation, reactivation and deletion take, so a
-        // student's status cannot change between the check below and the insert. All account
-        // locks first, then all upload locks, each in ascending id order — the same order as
-        // account deletion (account, then uploads), so the two cannot deadlock.
         foreach (var userId in affectedUserIds.Distinct().Order())
             await AccountTokenService.LockAccountAsync(db, userId);
         await media.LockAccountWritesAsync(affectedUserIds);
 
-        // BUG-09 R2: one writer per group (after the account and upload locks, as in the global
-        // order). The group's archived state and its current members are read again under the
-        // lock, so a simultaneous request for the same student reports it as already in the
-        // group instead of failing on the unique index, and nobody joins a group being archived.
         await stats.LockGroupsAsync([groupId]);
         await EnsureGroupIsActiveAsync(groupId);
         var joinedMeanwhile = await db.GroupStudents
@@ -371,8 +321,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             newStudentIds = newStudentIds.Except(joinedMeanwhile).ToList();
         }
 
-        // Only profiles of accounts that are students now. A profile left over from an
-        // earlier role (the account is a trainer or admin today) is not a student.
         var students = await db.Students
             .Where(s => newStudentIds.Contains(s.Id) && s.User.RoleID == MIO.Core.Enums.Role.Student)
             .ToListAsync();
@@ -381,8 +329,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Except(students.Select(s => s.Id))
             .ToList();
 
-        // Only accepted students can join a group. If any requested student is still
-        // awaiting approval the whole request is refused and nobody is added.
         var notAccepted = students.Where(s => !s.IsAccepted).Select(s => s.Id).Order().ToList();
         if (notAccepted.Count > 0)
             throw new AppException(
@@ -390,8 +336,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 $"Students who are awaiting approval cannot be added to a group: {string.Join(", ", notAccepted)}.",
                 StatusCodes.Status400BadRequest);
 
-        // OD-42: a deactivated account cannot join a new group until it is reactivated. Existing
-        // memberships and their history are not touched. All-or-nothing, like the rule above.
         var studentUserIds = students.Select(s => s.UserId).ToList();
         var inactiveUserIds = await db.Users
             .Where(u => studentUserIds.Contains(u.Id) && !u.IsActive)
@@ -404,7 +348,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
                 $"Deactivated students cannot be added to a group until they are reactivated: {string.Join(", ", deactivated)}.",
                 StatusCodes.Status400BadRequest);
 
-        var joinDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);   // UTC date (BUG-20)
+        var joinDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
         var groupStudents = students.Select(s => new GroupStudent
         {
             GroupId = groupId,
@@ -426,13 +370,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
     public async Task<bool> RemoveStudentAsync(int groupId, int studentId)
     {
         await EnsureCanManageGroupAsync(groupId);
-        // The roster of an archived group is part of its history.
         await EnsureGroupIsActiveAsync(groupId);
 
-        // Removal ends the student's participation in the group's contests at once. It
-        // waits for any submission of that student that is being written right now, and
-        // every submission after it sees the removal. Nothing else is touched: earlier
-        // submissions, grades and feedback stay exactly as they are.
         await using var transaction = await db.Database.BeginTransactionAsync();
         await contestAccess.AcquireParticipationLockAsync(studentId, exclusive: true);
 
@@ -447,8 +386,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         await transaction.CommitAsync();
         return true;
     }
-
-    // ── Contests ──────────────────────────────────────────────
 
     public async Task<IEnumerable<GroupContestDto>> GetContestsAsync(int groupId)
     {
@@ -483,10 +420,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         await EnsureCanManageGroupAsync(groupId);
 
-        // BUG-09 R3: one transaction under the contest lock (exclusive) and then the group lock
-        // (global order: contest lifecycle → group). Everything below is read under both locks,
-        // so two requests can neither link the same contest twice nor put it into two groups,
-        // and a cancellation, a move or the group's archival cannot slip in between.
         await using var transaction = await db.Database.BeginTransactionAsync();
         await stats.LockContestAsync(contestId, exclusive: true);
         await stats.LockGroupsAsync([groupId]);
@@ -527,10 +460,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         await EnsureContestGroupCanChangeAsync(contestId);
 
-        // A contest always belongs to a group: its group decides who takes part and who
-        // grades. The link is never removed on its own. An upcoming contest is moved to
-        // another group by editing the contest (PUT /Contest/{id} with groupId), which
-        // replaces the link in one step.
         throw new AppException(
             "CONTEST_GROUP_REQUIRED",
             "A contest cannot be removed from its group. Move it to another group by editing the contest, or archive it.",
@@ -543,8 +472,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
         if (studentUserId is null)
             throw new AppException($"Student with ID {studentId} not found", StatusCodes.Status404NotFound);
 
-        // Admin: any student. Student: only themself. Trainer: only what happens in the
-        // groups they lead, and only for a student who is in one of them (OD-44).
         int? onlyGroupsOfTrainer = null;
         if (currentUser.Role == "Student")
         {
@@ -601,14 +528,11 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .Select(s => (int?)s.Id)
             .FirstOrDefaultAsync();
 
-        // A user with no student profile simply belongs to no groups.
         if (studentId is null)
             return [];
 
         var showTrainerEmail = ShowTrainerEmail;
 
-        // A student's group list shows active groups only. Their contests in an archived
-        // group stay reachable through the contest pages.
         return await db.GroupStudents
             .Where(gs => gs.StudentId == studentId && !gs.Group.IsArchived)
             .Select(gs => gs.Group)
@@ -621,10 +545,6 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             .ToListAsync();
     }
 
-    /// <summary>
-    /// The group of a contest decides who takes part in it, so the link can only be
-    /// added or removed while the contest is upcoming — the same rule as editing it.
-    /// </summary>
     private async Task EnsureContestGroupCanChangeAsync(int contestId)
     {
         var contest = await db.Contests

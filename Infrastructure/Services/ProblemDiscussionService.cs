@@ -28,10 +28,6 @@ public class ProblemDiscussionService : IProblemDiscussionService
         _access = access;
     }
 
-    /// <summary>
-    /// A discussion is reachable exactly when its problem is visible to the caller (shared
-    /// rule) and is not hidden from them by a contest they are currently taking part in.
-    /// </summary>
     private async Task EnsureDiscussionAccessibleAsync(int problemId)
     {
         await _access.GetViewableAsync(problemId);
@@ -112,7 +108,6 @@ public class ProblemDiscussionService : IProblemDiscussionService
             parentId = parent.ParentCommentId ?? parent.Id;
         }
 
-        // Serialized with the deletion of the caller's account (OD-75d).
         await using var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId);
         var photoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, null,
             MIO.Core.Entities.MediaAttachKind.Comment, _currentUser.UserId);
@@ -141,8 +136,6 @@ public class ProblemDiscussionService : IProblemDiscussionService
             .Include(c => c.User)
             .FirstOrDefaultAsync(c => c.Id == commentId);
 
-        // Reaching a comment by its id must not get around the rules of its discussion:
-        // a comment on a problem the caller cannot see answers like an unknown comment.
         if (comment == null || !await CanSeeProblemAsync(comment.ProblemId))
             throw new AppException($"Comment {commentId} not found", StatusCodes.Status404NotFound);
 
@@ -155,7 +148,7 @@ public class ProblemDiscussionService : IProblemDiscussionService
         if (string.IsNullOrWhiteSpace(body) && string.IsNullOrWhiteSpace(dto.PhotoFileKey))
             throw new AppException("A message or an image is required", StatusCodes.Status400BadRequest);
 
-        await using var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // OD-75d
+        await using var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId);
         comment.Body = body;
         comment.PhotoFileKey = await _media.ResolveAsync(dto.PhotoFileKey, comment.PhotoFileKey,
             MIO.Core.Entities.MediaAttachKind.Comment, _currentUser.UserId);
@@ -174,9 +167,6 @@ public class ProblemDiscussionService : IProblemDiscussionService
         if (comment == null)
             throw new AppException($"Comment {commentId} not found", StatusCodes.Status404NotFound);
 
-        // Authors may remove their own comment. Anyone else needs moderation rights on
-        // this particular problem: an admin, or a trainer who owns the problem or manages
-        // a contest that contains it. Being a trainer is not enough by itself.
         var isAuthor = comment.UserId == _currentUser.UserId;
         if (!isAuthor && !await _access.CanModerateCommentsAsync(comment.ProblemId))
             throw new AppException(
@@ -184,7 +174,6 @@ public class ProblemDiscussionService : IProblemDiscussionService
                 "You can only delete your own messages, or messages on problems you manage.",
                 StatusCodes.Status403Forbidden);
 
-        // A student cannot act on a discussion that is currently hidden from them.
         await _access.EnsureBankNotRestrictedAsync(comment.ProblemId);
 
         if (comment.ParentCommentId == null)

@@ -9,11 +9,6 @@ using MIO.Infrastructure.Media;
 
 namespace MIO.API.Controllers;
 
-/// <summary>
-/// Phase 5 media endpoints. There is deliberately no endpoint that signs an arbitrary key:
-/// delivery links are only produced inside responses the caller was already allowed to
-/// receive (MediaLinkResultFilter).
-/// </summary>
 [ApiController]
 public class MediaController(
     MediaService media,
@@ -24,15 +19,8 @@ public class MediaController(
     MediaLinkSigner signer,
     TimeProvider time) : ControllerBase
 {
-    /// <summary>
-    /// Uploads an image. purpose=content (problem statements, solutions, comments; default) or
-    /// purpose=profile (the caller's own profile image). Answer: fileKey (store this in the
-    /// record) and a short-lived preview url (never store it).
-    /// </summary>
     [HttpPost("api/Media/images")]
     [Authorize]
-    // No action parameters on purpose: model binding would read the multipart body before
-    // UploadReader can apply the size limits.
     public Task<ActionResult> UploadImage() =>
         UploadAsync(Request.Query["purpose"].ToString().Trim().ToLowerInvariant() switch
         {
@@ -59,11 +47,6 @@ public class MediaController(
         });
     }
 
-    /// <summary>
-    /// Local provider delivery. Anonymous on purpose (an &lt;img&gt; tag cannot send a bearer
-    /// token): the signature proves that the application authorised this file for a caller
-    /// within the last few minutes. Any failure answers 404 without saying why.
-    /// </summary>
     [HttpGet("media/{id}")]
     [AllowAnonymous]
     public async Task<IActionResult> Deliver(string id, [FromQuery] long? exp, [FromQuery] string? sig)
@@ -73,7 +56,6 @@ public class MediaController(
 
         var now = time.GetUtcNow().ToUnixTimeSeconds();
         var remaining = expires - now;
-        // Expired, or further ahead than any link this server issues.
         if (remaining <= 0 || remaining > (long)media.Options.LinkLifetime.TotalSeconds + 60) return NotFound();
 
         var upload = await db.Uploads.AsNoTracking().FirstOrDefaultAsync(u => u.Id == uploadId);
@@ -94,12 +76,10 @@ public class MediaController(
         return PhysicalFile(path, upload.ContentType, enableRangeProcessing: false);
     }
 
-    /// <summary>OD-66: stored references that are not registered uploads (ids and counts only).</summary>
     [HttpGet("api/Media/reports/legacy")]
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult> LegacyReport() => Ok(await reports.LegacyReportAsync());
 
-    /// <summary>OD-69: orphan report. Report only — nothing is cleaned up.</summary>
     [HttpGet("api/Media/reports/orphans")]
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult> OrphanReport([FromQuery] bool checkStorage = false) =>

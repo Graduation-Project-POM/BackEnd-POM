@@ -11,12 +11,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Owner decision 2026-12-09 (1): a trainer who owns groups, contests or problems is never
-/// permanently deleted — the same history rule as for students. The refusal is 409
-/// ACCOUNT_HAS_HISTORY on every deletion endpoint, changes nothing, and deactivation remains
-/// available and keeps every ownership relationship.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class TrainerDeletionProtectionTests(ApiFixture api)
 {
@@ -33,7 +27,6 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
         await db.Contests.CountAsync(c => c.TrainerId == trainerId),
         await db.Problems.CountAsync(p => p.TrainerID == trainerId)));
 
-    /// <summary>Gives the trainer exactly one owned record of the given kind; nothing else.</summary>
     private async Task OwnAsync(TestUser trainer, string kind)
     {
         var other = await api.Data.CreateUserAsync(Role.Trainer);
@@ -51,7 +44,6 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
             case "contest":
             case "cancelled contest":
             case "archived contest":
-                // Group and problem belong to another trainer: only the contest is this trainer's.
                 var contest = await api.Data.CreateContestAsync(other, TimeSpan.FromHours(-3), TimeSpan.FromHours(-2));
                 await api.WithDbAsync(db => db.Contests.Where(c => c.Id == contest.ContestId).ExecuteUpdateAsync(s => s
                     .SetProperty(c => c.TrainerId, trainer.TrainerId)
@@ -116,7 +108,6 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
         Assert.Equal(before, await OwnedAsync(trainer.TrainerId.Value));
         Assert.Equal(trainer.TrainerId, await api.WithDbAsync(db => db.Groups.Where(g => g.Id == contest.GroupId).Select(g => g.TrainerId).SingleAsync()));
         Assert.Equal(HttpStatusCode.Unauthorized, (await trainerClient.GetAsync("/User/me")).StatusCode);
-        // Still refused while deactivated: deactivation is not a step towards deletion.
         await AssertRefusedAsync(await admin.DeleteAsync($"/Trainer/{trainer.TrainerId}"), "after deactivation");
     }
 
@@ -137,7 +128,7 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
     {
         var admin = await AdminAsync();
         var viaTrainer = await api.Data.CreateUserAsync(Role.Trainer);
-        var key = await Media.FileKeyAsync(await api.Data.ClientForAsync(viaTrainer));   // uploads never block (OD-75d)
+        var key = await Media.FileKeyAsync(await api.Data.ClientForAsync(viaTrainer));
         var viaUser = await api.Data.CreateUserAsync(Role.Trainer);
 
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Trainer/{viaTrainer.TrainerId}")).StatusCode);
@@ -154,7 +145,6 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
     [Fact]
     public async Task A_trainer_with_a_full_contest_setup_keeps_group_contest_and_problem_owned()
     {
-        // Ownership is never cleared by a deletion any more.
         var admin = await AdminAsync();
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2));
@@ -182,14 +172,12 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
 
             if ((await create).IsSuccessStatusCode)
             {
-                // The group landed first: the deletion was refused and the group is owned.
                 Assert.True(exists);
                 Assert.Equal("ACCOUNT_HAS_HISTORY", await (await delete).ErrorCodeAsync());
                 Assert.Equal(trainer.TrainerId, Assert.Single(group).TrainerId);
             }
             else
             {
-                // The deletion won: the assignment was refused and created nothing.
                 Assert.Equal(HttpStatusCode.NotFound, (await create).StatusCode);
                 Assert.False(exists);
                 Assert.Empty(group);
@@ -211,11 +199,6 @@ public class TrainerDeletionProtectionTests(ApiFixture api)
     }
 }
 
-/// <summary>
-/// Owner decision 2026-12-09 (2): the student's average grade. Graded contest submissions in
-/// contests that are not cancelled, earned points against maximum points; bank work and
-/// ungraded submissions never count; null (shown as "—") without graded work.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class StudentAverageGradeTests(ApiFixture api)
 {
@@ -225,7 +208,6 @@ public class StudentAverageGradeTests(ApiFixture api)
     private static decimal? Percent(JsonElement me) =>
         me.GetProperty("averageGradePercent").ValueKind == JsonValueKind.Null ? null : me.GetProperty("averageGradePercent").GetDecimal();
 
-    /// <summary>A graded (or ungraded) submission in a new ended contest with a problem of the given points.</summary>
     private async Task<TestContest> SubmitAsync(TestUser trainer, TestUser student, int points, int? score,
         ContestStatus status = ContestStatus.Ended, int? problemId = null)
     {
@@ -240,10 +222,10 @@ public class StudentAverageGradeTests(ApiFixture api)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var student = await api.Data.CreateUserAsync(Role.Student);
-        Assert.Null(Percent(await MeAsync(student)));                       // nothing at all
+        Assert.Null(Percent(await MeAsync(student)));
 
         await api.Data.AddBankSubmissionAsync(await api.Data.CreateProblemAsync(trainer), student, "bank");
-        await SubmitAsync(trainer, student, points: 100, score: null);      // ungraded
+        await SubmitAsync(trainer, student, points: 100, score: null);
 
         var me = await MeAsync(student);
         Assert.Null(Percent(me));
@@ -270,17 +252,15 @@ public class StudentAverageGradeTests(ApiFixture api)
         var student = await api.Data.CreateUserAsync(Role.Student);
         await SubmitAsync(trainer, student, points: 100, score: 80);
         await SubmitAsync(trainer, student, points: 50, score: 0);
-        await SubmitAsync(trainer, student, points: 200, score: null);                                  // ungraded
-        await SubmitAsync(trainer, student, points: 100, score: 100, status: ContestStatus.Cancelled);  // legacy grade in a cancelled contest
+        await SubmitAsync(trainer, student, points: 200, score: null);
+        await SubmitAsync(trainer, student, points: 100, score: 100, status: ContestStatus.Cancelled);
         await api.Data.AddBankSubmissionAsync(await api.Data.CreateProblemAsync(trainer, points: 1000), student, "bank");
 
         var me = await MeAsync(student);
         Assert.Equal(2, me.GetProperty("gradedCount").GetInt32());
         Assert.Equal(80, me.GetProperty("gradedPoints").GetInt32());
         Assert.Equal(150, me.GetProperty("gradedMaxPoints").GetInt32());
-        Assert.Equal(53.3m, Percent(me));                                   // 80 / 150 = 53.33…
-        // (Stored TotalPoints is recomputed by grading writes only; these rows are inserted
-        // directly, so it is not compared here. Both use StudentStatistics.QualifyingGraded.)
+        Assert.Equal(53.3m, Percent(me));
     }
 
     [Fact]
@@ -314,7 +294,7 @@ public class StudentAverageGradeTests(ApiFixture api)
     [InlineData(1, 3, 33.3)]
     [InlineData(2, 3, 66.7)]
     [InlineData(1, 1000, 0.1)]
-    [InlineData(1, 2000, 0.1)]      // 0.05 rounds half away from zero: a non-zero grade never shows 0
+    [InlineData(1, 2000, 0.1)]
     [InlineData(999, 1000, 99.9)]
     [InlineData(1000, 1000, 100.0)]
     public void Percent_is_rounded_to_one_decimal_half_away_from_zero(int earned, int max, double expected)
@@ -328,7 +308,7 @@ public class StudentAverageGradeTests(ApiFixture api)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var student = await api.Data.CreateUserAsync(Role.Student);
-        await SubmitAsync(trainer, student, 100, 70);   // the contest's group makes `trainer` the student's trainer
+        await SubmitAsync(trainer, student, 100, 70);
 
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         var asAdmin = await (await admin.GetAsync($"/Student/{student.StudentId}")).ReadJsonAsync();
@@ -337,7 +317,6 @@ public class StudentAverageGradeTests(ApiFixture api)
         var own = await (await (await api.Data.ClientForAsync(trainer)).GetAsync($"/Student/{student.StudentId}")).ReadJsonAsync();
         Assert.Equal(70.0m, Percent(own));
 
-        // OD-44: a trainer who does not lead the student's groups sees no results.
         var stranger = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         var hidden = await (await stranger.GetAsync($"/Student/{student.StudentId}")).ReadJsonAsync();
         foreach (var field in new[] { "averageGradePercent", "gradedCount", "gradedPoints", "gradedMaxPoints" })
@@ -345,11 +324,6 @@ public class StudentAverageGradeTests(ApiFixture api)
     }
 }
 
-/// <summary>
-/// Owner decision 2026-12-09 (3): every account e-mail is bilingual — Arabic first (right to
-/// left), then English (left to right) — with one link and one token, and the activation
-/// e-mail names the generated user name needed to sign in. No password is ever included.
-/// </summary>
 public class BilingualAccountEmailTests
 {
     private const string Link = "https://app.example.test/x?token=TOKEN123";
@@ -380,12 +354,11 @@ public class BilingualAccountEmailTests
         Assert.True(english > arabic, "English section must follow the Arabic one");
         Assert.Contains("مرحبًا <strong>Sara</strong>", body);
         Assert.Contains("Dear <strong>Sara</strong>", body);
-        Assert.Contains("<meta name=\"viewport\"", body);                   // responsive
+        Assert.Contains("<meta name=\"viewport\"", body);
         Assert.Contains("max-width:600px", body);
-        Assert.DoesNotContain("<img", body);                                // nothing fetched on open
+        Assert.DoesNotContain("<img", body);
         Assert.DoesNotContain("<script", body, StringComparison.OrdinalIgnoreCase);
 
-        // Subject: Arabic first, English text unchanged after it (clients and tests match on it).
         Assert.Matches(new Regex(@"^\p{IsArabic}"), subject);
         Assert.EndsWith("— Palestinian Mathematics Olympiad", subject);
     }
@@ -394,9 +367,6 @@ public class BilingualAccountEmailTests
     [MemberData(nameof(Kinds))]
     public void One_button_link_and_the_same_address_once_as_plain_fallback_text(string kind)
     {
-        // Owner decision 2026-12-09 (e-mail infrastructure) added a fallback text link: the one
-        // button stays the only link (one href); the same address is also written out once as
-        // plain text below it, and once in the plain-text alternative. No other token appears.
         var (_, body) = Render(kind);
         var hrefs = Regex.Matches(body, "href=\"").Count;
         var tokens = Regex.Matches(body, "token=").Count;
@@ -454,7 +424,6 @@ public class BilingualAccountEmailTests
     }
 }
 
-/// <summary>Owner decision 2026-12-09 (3), end to end: the activation e-mail of an account created by an administrator.</summary>
 [Collection(ApiCollection.Name)]
 public class ActivationEmailUserNameTests(ApiFixture api)
 {
@@ -471,14 +440,12 @@ public class ActivationEmailUserNameTests(ApiFixture api)
         var mail = await api.Factory.Email.WaitForAsync(email, "Activate your account");
         Assert.NotNull(mail);
         Assert.Contains(System.Net.WebUtility.HtmlEncode(userName), mail!.Body);
-        // The button and its plain-text fallback carry the same one link.
         Assert.Single(Regex.Matches(mail.Body, "href=\"[^\"]*token="));
         Assert.Single(Regex.Matches(mail.Body, "token=[A-Za-z0-9_\\-]+").Select(m => m.Value).Distinct());
 
         var token = FakeEmailService.TokenIn(mail);
         const string password = "Chosen-By-Lina-2026!";
         Assert.Equal(HttpStatusCode.OK, (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/activate", new { token, newPassword = password })).StatusCode);
-        // The user name from the e-mail is what signs in.
         Assert.Equal(HttpStatusCode.OK, (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/auth", new { userName, password })).StatusCode);
     }
 }

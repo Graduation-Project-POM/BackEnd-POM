@@ -1,6 +1,3 @@
-# Shared helpers for the local verification scripts (dot-source this file).
-# Windows PowerShell 5.1 compatible. Never prints secrets or connection strings, never writes to PMO_Dev,
-# never deletes anything: leftovers are only reported.
 
 $ErrorActionPreference = 'Stop'
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -12,8 +9,6 @@ function Get-PartitionConfig {
     $cfg = Get-Content (Join-Path $PSScriptRoot 'partitions.json') -Raw | ConvertFrom-Json
     $map = @{}
     foreach ($p in $cfg.partitions.PSObject.Properties) { $map[$p.Name] = @($p.Value) }
-    # An entry is a class ("Foo") or one exact test method ("Foo::Bar"). Each entry belongs to one
-    # partition only, and a class is either listed whole or split by method, never both.
     $seen = @{}; $wholeClasses = @{}; $splitClasses = @{}
     foreach ($k in $map.Keys) { foreach ($c in $map[$k]) {
         if ($seen.ContainsKey($c)) { throw "partitions.json: $c is listed in partitions $($seen[$c]) and $k" }
@@ -24,8 +19,6 @@ function Get-PartitionConfig {
     [pscustomobject]@{ Order = @($cfg.order); Classes = $map }
 }
 
-# Class name of a test from its fully qualified display name, e.g.
-# "MIO2.Tests.Foo.Bar(x: 1)" -> "Foo"; nested classes "MIO2.Tests.Outer+Inner.M" -> "Outer+Inner".
 function Get-TestClass([string]$testName) {
     $name = $testName
     $paren = $name.IndexOf('(')
@@ -38,7 +31,6 @@ function Get-TestClass([string]$testName) {
     return $rest.Substring(0, $lastDot)
 }
 
-# Method name of a test ("MIO2.Tests.Foo.Bar(x: 1)" -> "Bar").
 function Get-TestMethod([string]$testName) {
     $name = $testName
     $paren = $name.IndexOf('(')
@@ -54,7 +46,6 @@ function Get-PartitionOf([string]$testName, $config) {
     return '3c'
 }
 
-# Filter term for one entry: a whole class (prefix) or one exact method (all its cases).
 function Get-EntryFilter([string]$entry, [bool]$exclude) {
     if ($entry.Contains('::')) {
         $fqn = "$script:TestNamespace.$($entry.Replace('::', '.'))"
@@ -63,19 +54,16 @@ function Get-EntryFilter([string]$entry, [bool]$exclude) {
     if ($exclude) { return "FullyQualifiedName!~$script:TestNamespace.$entry." } else { return "FullyQualifiedName~$script:TestNamespace.$entry." }
 }
 
-# dotnet test --filter expression selecting exactly one partition.
 function Get-PartitionFilter([string]$partition, $config) {
     if ($config.Classes.ContainsKey($partition)) {
         return ($config.Classes[$partition] | ForEach-Object { Get-EntryFilter $_ $false }) -join '|'
     }
     if ($partition -ne '3c') { throw "unknown partition $partition" }
     $all = @(); foreach ($k in $config.Classes.Keys) { $all += $config.Classes[$k] }
-    # Whole classes first, then single methods.
     $all = @($all | Where-Object { -not $_.Contains('::') }) + @($all | Where-Object { $_.Contains('::') })
     return ($all | ForEach-Object { Get-EntryFilter $_ $true }) -join '&'
 }
 
-# Evidence must live outside the repository (it may contain local paths, timings and database fingerprints).
 function Assert-OutsideRepo([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
     if ($full.StartsWith($script:RepoRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -96,7 +84,6 @@ function Invoke-LocalDbScalar([string]$query) {
     return (($out | Where-Object { "$_".Trim() -ne '' }) | Select-Object -First 1).ToString().Trim()
 }
 
-# Disposable resources created by the test suite. Reported only; this tooling never deletes them.
 function Get-LeftoverResources {
     $media = Join-Path $env:TEMP 'pmo-test-media'
     [pscustomobject]@{

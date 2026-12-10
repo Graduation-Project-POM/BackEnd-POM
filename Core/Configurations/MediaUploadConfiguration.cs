@@ -16,8 +16,6 @@ public class MediaUploadConfiguration : IEntityTypeConfiguration<MediaUpload>
             t.HasCheckConstraint("CK_Uploads_AttachedKind",
                 "[AttachedKind] IS NULL OR [AttachedKind] IN ('Problem', 'ContestSolution', 'BankSolution', 'Comment', 'Profile', 'Gallery')");
             t.HasCheckConstraint("CK_Uploads_SizeBytes", "[SizeBytes] >= 0");
-            // Ownership is the uploader or nothing: it can be cleared, never transferred.
-            // (Immutability and "never restored" are enforced by the application — see OD-75.)
             t.HasCheckConstraint("CK_Uploads_Owner", "[OwnerUserId] IS NULL OR [OwnerUserId] = [UploadedByUserId]");
         });
         builder.HasKey(u => u.Id);
@@ -28,18 +26,12 @@ public class MediaUploadConfiguration : IEntityTypeConfiguration<MediaUpload>
         builder.Property(u => u.ContentType).IsRequired().HasMaxLength(100);
         builder.Property(u => u.AttachedKind).HasMaxLength(30);
 
-        // Current ownership: FK without any cascade. Account deletion clears it explicitly.
         builder.HasOne<User>().WithMany().HasForeignKey(u => u.OwnerUserId).OnDelete(DeleteBehavior.NoAction);
 
         builder.HasIndex(u => u.StorageKey).IsUnique();
-        // Upload quotas count the current owner's recent uploads (also serves the FK).
         builder.HasIndex(u => new { u.OwnerUserId, u.CreatedAt });
-        // Audit lookups by original uploader.
         builder.HasIndex(u => new { u.UploadedByUserId, u.CreatedAt });
 
-        // No tracked change may ever be saved to an existing upload row: every later change
-        // is an explicit, conditional ExecuteUpdate. This blocks DTO mapping or generic entity
-        // updates from transferring or restoring ownership or altering the audit fields.
         foreach (var property in builder.Metadata.GetProperties())
             property.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
     }

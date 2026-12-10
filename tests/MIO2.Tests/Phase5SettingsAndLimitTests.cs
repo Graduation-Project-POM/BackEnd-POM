@@ -14,10 +14,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 5a — system settings (D-02, OD-32) and the bank submission limit (D-01, D-03, OD-21).
-/// Tests that change the limit always put the default (5) back, because the test host is shared.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class SystemSettingsTests(ApiFixture api)
 {
@@ -42,7 +38,6 @@ public class SystemSettingsTests(ApiFixture api)
 
             var all = await (await client.GetAsync("/api/Settings")).ReadJsonAsync();
             Assert.Equal(5, all.GetProperty("problemBank").GetProperty("maxSubmissionsPerStudentPerProblem").GetInt32());
-            // Nothing else is exposed through the settings API.
             Assert.Equal(["problemBank"], all.EnumerateObject().Select(p => p.Name).ToArray());
         }
 
@@ -74,7 +69,6 @@ public class SystemSettingsTests(ApiFixture api)
             Assert.Equal("7", row.Value);
             Assert.Equal(admin.UserId, row.UpdatedByUserId);
 
-            // An administrator who has been deactivated cannot change it any more.
             await api.WithDbAsync(db => db.Users.Where(u => u.Id == admin.UserId).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, false)));
             Assert.Equal(HttpStatusCode.Unauthorized, (await adminClient.PutAsync(Route, Json("{\"maxSubmissionsPerStudentPerProblem\":9}"))).StatusCode);
             Assert.Equal("7", await ValueAsync());
@@ -201,7 +195,6 @@ public class BankSubmissionLimitTests(ApiFixture api)
         Assert.Equal(5, body.GetProperty("details").GetProperty("used").GetInt32());
         Assert.Equal(5, await CountAsync(problemId, student));
 
-        // Another problem and another student are unaffected.
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(Submit(otherProblemId), new { solutionText = "other problem" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await (await api.Data.ClientForAsync(other)).PostAsJsonAsync(Submit(problemId), new { solutionText = "other student" })).StatusCode);
 
@@ -229,7 +222,6 @@ public class BankSubmissionLimitTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(Submit(problemId), new { solutionText = "still sixth" })).StatusCode);
         Assert.Equal(5, await CountAsync(problemId, student));
 
-        // Drafts never count as solved; several published submissions count once (D-04).
         var solved = await api.WithDbAsync(db => db.Students.Where(s => s.Id == student.StudentId).Select(s => s.ProblemSolved).SingleAsync());
         Assert.Equal(1, solved);
     }
@@ -280,7 +272,7 @@ public class BankSubmissionLimitTests(ApiFixture api)
             var after = await api.WithDbAsync(db => db.ProblemBankSubmissions.AsNoTracking()
                 .Where(s => s.ProblemId == problemId).OrderBy(s => s.Id)
                 .Select(s => new { s.Id, s.SolutionText, s.IsPublished, s.SubmittedAt }).ToListAsync());
-            Assert.Equal(before, after);                    // nothing deleted, hidden or changed
+            Assert.Equal(before, after);
             Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(Submit(problemId), new { solutionText = "over" })).StatusCode);
 
             Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/Settings/problem-bank", new { maxSubmissionsPerStudentPerProblem = 6 })).StatusCode);
@@ -302,7 +294,6 @@ public class BankSubmissionLimitTests(ApiFixture api)
         var student = await api.Data.CreateUserAsync(Role.Student);
         var problemId = await api.Data.CreateProblemAsync(trainer);
 
-        // Contest work on the same problem in an ended contest does not use bank slots.
         var ended = await api.Data.CreateContestAsync(trainer, TimeSpan.FromDays(-3), TimeSpan.FromDays(-2), problemId: problemId, students: student);
         await api.Data.AddContestSubmissionAsync(ended, student, "contest answer");
         for (var i = 0; i < 4; i++) await api.Data.AddBankSubmissionAsync(problemId, student, $"s{i}");
@@ -310,8 +301,6 @@ public class BankSubmissionLimitTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(Submit(problemId), new { solutionText = "fifth" })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(Submit(problemId), new { solutionText = "sixth" })).StatusCode);
 
-        // The problem is now in a running contest of the student: the restriction answers first,
-        // and contest submission stays available although the bank limit is reached.
         var running = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), problemId: problemId, students: student);
         var bank = await client.PostAsJsonAsync(Submit(problemId), new { solutionText = "during contest" });
         Assert.Equal(HttpStatusCode.Forbidden, bank.StatusCode);
@@ -381,7 +370,6 @@ public class BankSubmissionLimitTests(ApiFixture api)
     }
 }
 
-/// <summary>M-07 on fresh and populated disposable databases.</summary>
 [Collection(ApiCollection.Name)]
 public class SystemSettingsMigrationTests(ApiFixture api)
 {
@@ -455,26 +443,23 @@ public class SystemSettingsMigrationTests(ApiFixture api)
             await using (var db = new AppDbContext(options))
                 await db.GetService<IMigrator>().MigrateAsync(Settings);
 
-            Assert.Equal(before, Scalar(database, rows));                       // 7 rows over the new default: all kept
+            Assert.Equal(before, Scalar(database, rows));
             Assert.Equal(imagesBefore, Scalar(database, images));
             Assert.Equal(tableBefore, Scalar(database, "SELECT OBJECT_ID('ProblemBankSubmissions')"));
             Assert.Equal("5", Scalar(database, "SELECT [Value] FROM SystemSettings"));
             Assert.Equal("1", Scalar(database, "SELECT COUNT(*) FROM sys.indexes WHERE name = 'IX_ProblemBankSubmissions_StudentId'"));
             Assert.Equal("1", Scalar(database, "SELECT COUNT(*) FROM sys.indexes WHERE name = 'IX_ProblemBankSubmissions_StudentId_ProblemId'"));
-            // The primary key prevents a second row for the same setting.
             Assert.Throws<SqlException>(() => Execute(database,
                 "INSERT INTO SystemSettings ([Key], [Value], UpdatedAt) VALUES (N'ProblemBank.MaxSubmissionsPerStudentPerProblem', N'9', SYSUTCDATETIME())"));
 
-            // Untouched seed: rollback and re-apply are clean.
             await using (var db = new AppDbContext(options))
                 await db.GetService<IMigrator>().MigrateAsync(Previous);
-            Assert.Equal("", Scalar(database, "SELECT OBJECT_ID('SystemSettings')"));   // table gone (NULL)
+            Assert.Equal("", Scalar(database, "SELECT OBJECT_ID('SystemSettings')"));
             Assert.Equal(before, Scalar(database, rows));
             await using (var db = new AppDbContext(options))
                 await db.GetService<IMigrator>().MigrateAsync(Settings);
             Assert.Equal("5", Scalar(database, "SELECT [Value] FROM SystemSettings"));
 
-            // After an administrator change, rollback is refused and nothing is lost.
             Execute(database, "UPDATE SystemSettings SET [Value] = N'8', UpdatedByUserId = (SELECT Id FROM Users)");
             await using (var db = new AppDbContext(options))
                 await Assert.ThrowsAnyAsync<Exception>(() => db.GetService<IMigrator>().MigrateAsync(Previous));

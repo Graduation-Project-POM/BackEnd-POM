@@ -43,16 +43,12 @@ namespace MIO.Infrastructure.Services
         public async Task<CreatedUserResult> CreateUser(CreateUserDTO userDTO)
         {
             EnsureSupportedRole(userDTO.RoleID);
-            // OD-72: an administrator cannot choose another person's profile image.
             var profileImage = NoProfileImageForSomeoneElse(userDTO.ProfileImageUrl);
             userDTO.Email = userDTO.Email?.Trim() ?? string.Empty;
 
             var userName = await ResolveUserName(userDTO);
             var phoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber);
 
-            // Without a password the account gets one nobody knows; its owner chooses the
-            // real one through the activation link. With a password chosen by the
-            // administrator, the owner has to replace it at first sign-in.
             var passwordSupplied = !string.IsNullOrEmpty(userDTO.Password);
             var password = passwordSupplied ? userDTO.Password! : Security.GenerateRandomPassword() + Guid.NewGuid().ToString("N");
 
@@ -62,12 +58,6 @@ namespace MIO.Infrastructure.Services
                 return (h, s);
             });
 
-            // BUG-09 R1: the account and its role profile are created in one transaction, so a
-            // failure never leaves an account without its profile. The checks above cannot stop
-            // two simultaneous requests; the unique indexes do, and the rejection is reported as
-            // the matching conflict (EMAIL_EXISTS, PHONE_EXISTS, USERNAME_EXISTS). A generated
-            // username that another request took a moment ago is generated again under the same
-            // rule (next free suffix), a bounded number of times. Other failures are not conflicts.
             var userNameGenerated = string.IsNullOrWhiteSpace(userDTO.UserName);
             User user;
             for (var attempt = 1; ; attempt++)
@@ -88,8 +78,6 @@ namespace MIO.Infrastructure.Services
                     CreatedAt = _time.GetUtcNow().UtcDateTime,
                     LastUpdatedAt = _time.GetUtcNow().UtcDateTime,
                     RoleID = userDTO.RoleID,
-                    // Created by an administrator, but that proves nothing about the e-mail
-                    // address: the account cannot be used until its owner confirms it.
                     EmailVerifiedAt = null,
                     EmailVerificationExempt = false,
                     MustChangePassword = passwordSupplied
@@ -114,7 +102,7 @@ namespace MIO.Infrastructure.Services
                         throw EmailInUse();
                     if (UniqueViolations.Is(ex, UniqueViolations.UserName) && userNameGenerated && attempt < MaxGeneratedUserNameAttempts)
                     {
-                        userName = await ResolveUserName(userDTO);   // also reports an address taken meanwhile
+                        userName = await ResolveUserName(userDTO);
                         continue;
                     }
                     if (UniqueViolations.Is(ex, UniqueViolations.UserName))
@@ -131,8 +119,6 @@ namespace MIO.Infrastructure.Services
             return new CreatedUserResult { User = user, ActivationLinkSent = !passwordSupplied };
         }
 
-        // Normalized phone number, or null when none was given. Every account's
-        // phone number must be unique; exceptUserId skips the account being edited.
         private async Task<string?> ResolvePhoneNumber(string? phoneNumber, int? exceptUserId = null)
         {
             var normalized = PhoneNumbers.Normalize(phoneNumber);
@@ -151,13 +137,8 @@ namespace MIO.Infrastructure.Services
         private static AppException UserNameInUse() =>
             new("USERNAME_EXISTS", "Username already exists", StatusCodes.Status409Conflict);
 
-        // BUG-09 R1: how often a generated username is generated again after another request
-        // took it at the same moment (each attempt sees the other request's committed name).
         private const int MaxGeneratedUserNameAttempts = 5;
 
-        // SaveChanges for writes that set a phone number. The pre-check above
-        // can't stop two simultaneous requests for the same number; the unique
-        // index does, and this turns that rejection into the same friendly error.
         private async Task SaveUserChangesAsync()
         {
             try
@@ -170,8 +151,6 @@ namespace MIO.Infrastructure.Services
             }
         }
 
-        // Use the supplied username if any (public sign-up); otherwise generate
-        // a unique one from the user's name, e.g. "john.smith", "john.smith2".
         private async Task<string> ResolveUserName(CreateUserDTO userDTO)
         {
             if (await _dbContext.Users.AnyAsync(u => u.Email == userDTO.Email))
@@ -210,16 +189,8 @@ namespace MIO.Infrastructure.Services
             return candidate;
         }
 
-        // Ensure a user with the Student/Trainer role has the matching entity row,
-        // so they appear in GET /Student and GET /Trainer (and can join groups).
-        // accepted: admin-created accounts are accepted immediately; public
-        // self-registrations start pending so an admin approves them.
         private async Task EnsureRoleProfile(User user, bool accepted = true, bool acceptExisting = false)
         {
-            // Only when the ROLE was just changed to this one: a profile left from an earlier
-            // time in the role is used again (it is never deleted), and the administrator's
-            // role change decides its state, as for a new profile. An ordinary edit must
-            // never touch the approval state of an existing profile.
             if (accepted && acceptExisting)
             {
                 if (user.RoleID == Role.Student)
@@ -241,7 +212,7 @@ namespace MIO.Infrastructure.Services
                     SchoolName = "",
                     NationalId = "",
                     IsAccepted = accepted,
-                    JoinYear = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime)   // UTC date (BUG-20)
+                    JoinYear = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime)
                 });
                 await _dbContext.SaveChangesAsync();
             }
@@ -258,38 +229,23 @@ namespace MIO.Infrastructure.Services
             }
         }
 
-        // Public sign-up is for students only. Trainer and admin accounts are
-        // created by an admin, so the public form can never request those roles.
         public async Task<CreatedUserResult> RegisterUser(CreateUserDTO userDTO)
         {
             if (userDTO.RoleID != Role.Student)
                 throw new AppException("INVALID_ROLE", "Only students can sign up", StatusCodes.Status400BadRequest);
 
-            // An anonymous registration has no uploads to refer to. Checked first, before
-            // anything that depends on the e-mail address, so the answer never differs
-            // between a new and an existing address (OD-59).
             if (!string.IsNullOrWhiteSpace(userDTO.ProfileImageUrl))
                 throw MIO.Infrastructure.Media.MediaService.InvalidReference();
 
-            // Public sign-up always supplies its own password; one is never generated
-            // (or returned) here. Password generation exists only for admin-created accounts.
             if (string.IsNullOrWhiteSpace(userDTO.Password))
                 throw new AppException("PASSWORD_REQUIRED", "A password is required to sign up", StatusCodes.Status400BadRequest);
 
             userDTO.Email = userDTO.Email?.Trim() ?? string.Empty;
 
-            // OD-59. Order of the checks is fixed:
-            //  1. A requested username that is taken is reported explicitly — whatever the
-            //     e-mail address and phone number are, so this answer says nothing about them.
-            //  2. An e-mail address or phone number that already belongs to an account gives
-            //     the same answer as a successful registration. No account is created, nothing
-            //     about the existing account changes, and its owner is told by e-mail.
             if (!string.IsNullOrWhiteSpace(userDTO.UserName) &&
                 await _dbContext.Users.AnyAsync(u => u.UserName == userDTO.UserName.Trim()))
                 throw new AppException("USERNAME_EXISTS", "Username already exists", StatusCodes.Status409Conflict);
 
-            // The password is hashed before looking at the e-mail address or phone number,
-            // so both outcomes cost the same expensive step.
             var password = userDTO.Password;
             var (passwordHash, passwordSalt) = await PasswordHashGate.RunAsync(() =>
             {
@@ -316,8 +272,6 @@ namespace MIO.Infrastructure.Services
             }
             catch (AppException ex) when (ex.ErrorCode == "EMAIL_EXISTS")
             {
-                // Another request registered this address a moment ago, after the check
-                // above. Same generic answer; this must never surface as "address taken".
                 return new CreatedUserResult { User = null, ActivationLinkSent = false };
             }
             var phoneNumber = normalizedPhone;
@@ -344,25 +298,17 @@ namespace MIO.Infrastructure.Services
                     RoleID = userDTO.RoleID
                 };
 
-                // BUG-09 R1: the account and its (pending) profile are created together or not at all.
                 await using var transaction = await _dbContext.Database.BeginTransactionAsync();
                 try
                 {
                     _dbContext.Users.Add(user);
                     await _dbContext.SaveChangesAsync();
-                    // Public registration → first the address has to be confirmed, then an admin
-                    // approves on the Approvals page.
                     await EnsureRoleProfile(user, accepted: false);
                     await transaction.CommitAsync();
                     break;
                 }
                 catch (DbUpdateException ex) when (UniqueViolations.Any(ex))
                 {
-                    // Two requests for the same address, phone number or name at the same moment:
-                    // the unique indexes let exactly one through. The other one gets the generic
-                    // answer as well — except a generated username that another request took a
-                    // moment ago, which is generated again (bounded). Only uniqueness conflicts are
-                    // treated this way; any other failure is not hidden behind the generic answer.
                     await transaction.RollbackAsync();
                     _dbContext.ChangeTracker.Clear();
                     if (UniqueViolations.Is(ex, UniqueViolations.UserName) && userNameGenerated && attempt < MaxGeneratedUserNameAttempts)
@@ -386,27 +332,16 @@ namespace MIO.Infrastructure.Services
 
         public async Task<User?> GetUserService(AuthenticationRequest request)
         {
-            // Surrounding whitespace never matters; letter case is ignored by the database.
             var userName = (request.UserName ?? string.Empty).Trim();
             var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.UserName == userName);
 
-            // An unknown name costs the same password hash as a known one, so the time
-            // the answer takes does not reveal which names exist.
             var (hash, salt) = user != null ? (user.PasswordHash, user.PasswordSalt) : await DecoyPassword.Value;
             var passwordMatches = await PasswordHashGate.RunAsync(() => Security.VerifyPasswordHash(request.Password, hash, salt));
 
-            // OD-63: an account that has never confirmed its e-mail address answers exactly
-            // like a wrong name or password — same status, code and text, and it is counted
-            // as a failed attempt by the caller like any other. Otherwise anyone could
-            // register with someone's address and then sign in with the name and password
-            // they chose, to see whether an account was created.
             var neverVerified = user != null && user.EmailVerifiedAt == null && !user.EmailVerificationExempt;
             if (user == null || !passwordMatches || neverVerified)
                 throw new AppException("INVALID_CREDENTIALS", SignInFailedMessage, StatusCodes.Status401Unauthorized);
 
-            // Only after the password is proven: deactivated, pending and incomplete accounts
-            // are refused (one rule, see AccountAccess). A student or trainer without the
-            // matching accepted profile is not let in.
             var denial = await AccountAccess.DenialAsync(_dbContext, user, StatusCodes.Status403Forbidden);
             if (denial != null)
                 throw denial;
@@ -414,8 +349,6 @@ namespace MIO.Infrastructure.Services
             return user;
         }
 
-        // A real hash of a random password nobody knows; used only to spend the same time.
-        // Computed once, inside the hashing gate (PERF-04).
         private static readonly Lazy<Task<(byte[] Hash, byte[] Salt)>> DecoyPassword = new(() =>
             PasswordHashGate.RunAsync(() =>
             {
@@ -423,11 +356,6 @@ namespace MIO.Infrastructure.Services
                 return (hash, salt);
             }));
 
-        /// <summary>
-        /// The signed-in user changes their own password. The current password must be
-        /// given. Every other session of the account is ended; the one making the change
-        /// stays signed in.
-        /// </summary>
         public async Task ChangeOwnPasswordAsync(string currentPassword, string newPassword, Guid? keepSessionId)
         {
             var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == _currentUser.UserId)
@@ -517,13 +445,6 @@ namespace MIO.Infrastructure.Services
             return userResponse;
         }
 
-        /// <summary>
-        /// Completes the statistics of student blocks from the one definition in
-        /// <see cref="StudentStatistics"/>: expects TotalSolved and TotalPoints taken from the
-        /// stored counters, adds the Bank/Contest breakdown, the aliases and the rank (0 when
-        /// outside the ranking pool). A constant number of queries for any number of blocks.
-        /// These responses go to an administrator or to the account itself only.
-        /// </summary>
         private async Task FillStudentStatisticsAsync(IReadOnlyCollection<BasicStudentDTO> blocks)
         {
             var ids = blocks.Select(b => b.Id).ToList();
@@ -540,9 +461,6 @@ namespace MIO.Infrastructure.Services
             }
         }
 
-        // Student sign-up requests with their approval state, newest first. Each row
-        // carries the role-profile id (used by the accept endpoints and profile
-        // pages) and the user id (used by reject, which deletes the user).
         public async Task<IEnumerable<ApprovalResponseDTO>> GetApprovalsService()
         {
             var students = await _dbContext.Students
@@ -564,8 +482,6 @@ namespace MIO.Infrastructure.Services
                 })
                 .ToListAsync();
 
-            // Trainers are created by an admin (already accepted), so only list
-            // any still-pending trainer requests left from older self sign-ups.
             var trainers = await _dbContext.Trainers
                 .Where(t => !t.IsAccepted && t.User.RoleID == Role.Trainer)
                 .Select(t => new ApprovalResponseDTO
@@ -646,10 +562,7 @@ namespace MIO.Infrastructure.Services
             if (userDTO.RoleID.HasValue)
                 EnsureSupportedRole(userDTO.RoleID.Value);
 
-            // One transaction: the profile fields, the role, the new role's profile and the
-            // revocation of the old sign-in either all apply or none does.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
-            // Same lock as "using an e-mailed link", so the two never deadlock on the account.
             await AccountTokenService.LockAccountAsync(_dbContext, id);
 
             var existingUser = await ApplyProfileUpdate(id, userDTO);
@@ -662,8 +575,6 @@ namespace MIO.Infrastructure.Services
             if (roleChanged)
                 await EnsureRoleCanChangeAsync(existingUser);
 
-            // An administrator account is being demoted or deactivated: at least one other
-            // effective administrator has to remain (OD-53).
             if (existingUser.RoleID == Role.Admin && (roleChanged || deactivated))
                 await EnsureAnotherEffectiveAdminRemainsAsync(existingUser.Id);
 
@@ -682,14 +593,11 @@ namespace MIO.Infrastructure.Services
                 });
                 existingUser.PasswordHash = passwordHash;
                 existingUser.PasswordSalt = passwordSalt;
-                // The administrator knows this password, so its owner has to replace it.
                 existingUser.MustChangePassword = true;
             }
 
             await SaveUserChangesAsync();
 
-            // End every session so the new password / role / status takes effect at once:
-            // the open sessions' access tokens stop working on their next request.
             if (passwordChanged || roleChanged || deactivated)
                 await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
                     _dbContext, existingUser.Id,
@@ -706,16 +614,6 @@ namespace MIO.Infrastructure.Services
             return existingUser;
         }
 
-        /// <summary>
-        /// OD-53. An "effective" administrator can actually sign in and act: the role is
-        /// Admin, the account is active, and its e-mail address is verified or exempt.
-        /// Demoting, deactivating or deleting an administrator is refused unless another
-        /// effective administrator remains afterwards.
-        ///
-        /// Must be called inside a transaction. All such operations take the same exclusive
-        /// lock first, so two administrators removing each other at the same moment are
-        /// handled one after the other and the second one is refused.
-        /// </summary>
         private async Task EnsureAnotherEffectiveAdminRemainsAsync(int adminBeingRemovedId)
         {
             await _dbContext.Database.ExecuteSqlRawAsync(@"
@@ -735,8 +633,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                     "This is the last administrator who can sign in. Make another account an administrator first.",
                     StatusCodes.Status409Conflict);
 
-            // The request was authorized when it arrived. While it waited for the lock the
-            // acting administrator may have been demoted or deactivated by someone else.
             var actorStillAdmin = await _dbContext.Users.AnyAsync(u =>
                 u.Id == _currentUser.UserId && u.RoleID == Role.Admin && u.IsActive);
             if (!actorStillAdmin)
@@ -749,11 +645,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                 throw new AppException("INVALID_ROLE", "The role is not one of the supported roles.", StatusCodes.Status400BadRequest);
         }
 
-        /// <summary>
-        /// A role can change only while nothing depends on the current one (OD-30). Nothing
-        /// is deleted or detached to make a change possible; the request is refused instead.
-        /// See ROLE_CHANGE_DEPENDENCY_MATRIX.md.
-        /// </summary>
         private async Task EnsureRoleCanChangeAsync(User user)
         {
             var blockers = new List<string>();
@@ -788,7 +679,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                     StatusCodes.Status409Conflict);
         }
 
-        // Profile fields shared by the admin edit and PUT /User/me. Not saved yet.
         private async Task<User> ApplyProfileUpdate(int id, UpdateUserDTO userDTO)
         {
             var existingUser = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == id);
@@ -808,21 +698,10 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                 await _dbContext.Users.AnyAsync(u => u.Email == userDTO.Email && u.Id != id))
                 throw new AppException("EMAIL_EXISTS", $"Email '{userDTO.Email}' is already in use", StatusCodes.Status409Conflict);
 
-            // A new address has not been proven by anyone. A verified account goes back to
-            // "awaiting verification" (and gets a link at the new address after saving);
-            // an exempt legacy account stays exempt, as before.
             var newEmail = (userDTO.Email ?? string.Empty).Trim();
             _emailChanged = !string.Equals(existingUser.Email, newEmail, StringComparison.OrdinalIgnoreCase);
             if (_emailChanged)
             {
-                // OD-57: the address of an account in use (verified or exempt) is never
-                // replaced by a profile edit. It changes only through "request → confirm at the
-                // new address" (POST /User/me/email-change, POST /User/{id}/email-change).
-                //
-                // OD-64: an account that has never proven its address (awaiting verification
-                // or activation) has nothing to protect: an administrator may correct a
-                // mistyped address. The corrected address is not verified by this, and the
-                // link is sent again to it.
                 var neverProven = existingUser.EmailVerifiedAt == null && !existingUser.EmailVerificationExempt;
                 if (!(neverProven && _currentUser.Role == "Admin"))
                     throw new AppException(
@@ -830,10 +709,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                         "The e-mail address cannot be changed here. Use the e-mail change request instead.",
                         StatusCodes.Status409Conflict);
 
-                // The correction is applied only if the account is STILL unproven at this
-                // moment. If its owner confirms the old address at the same time, one of the
-                // two wins cleanly: either this statement changes nothing and the correction
-                // is refused, or the old link no longer matches the address.
                 int corrected;
                 try
                 {
@@ -851,7 +726,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                         "The e-mail address cannot be changed here. Use the e-mail change request instead.",
                         StatusCodes.Status409Conflict);
 
-                // Recorded with ids only: no address and no token.
                 _logger.LogInformation(
                     "Administrator {AdminId} corrected the unconfirmed e-mail address of account {UserId}.",
                     _currentUser.UserId, id);
@@ -865,7 +739,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             existingUser.PhoneNumber = await ResolvePhoneNumber(userDTO.PhoneNumber, id);
             existingUser.Gender = userDTO.Gender;
             existingUser.ProfileImageUrl = await ResolveProfileImageAsync(id, userDTO.ProfileImageUrl, existingUser.ProfileImageUrl);
-            // The admin form has no bio field; null means "keep", "" clears it.
             if (userDTO.Bio != null)
                 existingUser.Bio = userDTO.Bio;
             existingUser.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
@@ -873,13 +746,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             return existingUser;
         }
 
-        /// <summary>
-        /// Profile image rules (OD-27, OD-72). null keeps the current image; "" clears it (the
-        /// file itself is never deleted); the current value or a link of it keeps it. Only
-        /// the account owner may set a new image, using an upload of their own with the
-        /// profile purpose. An administrator may clear another person's image but not
-        /// replace it. Nobody else reaches this (only administrators edit other accounts).
-        /// </summary>
         private async Task<string> ResolveProfileImageAsync(int targetUserId, string? submitted, string current)
         {
             if (submitted == null) return current;
@@ -897,10 +763,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
         private static string NoProfileImageForSomeoneElse(string? submitted) =>
             string.IsNullOrWhiteSpace(submitted) ? string.Empty : throw NoProfileImageReplacement();
 
-        /// <summary>
-        /// OD-57, step 1 for the owner: asks for a change of their own address. The current
-        /// password has to be given again. Nothing changes until the new address is confirmed.
-        /// </summary>
         public async Task RequestOwnEmailChangeAsync(string? newEmail, string? currentPassword)
         {
             var user = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId)
@@ -916,15 +778,11 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
 
         private bool _emailChanged;
 
-        // After an address change is saved: links sent to the old address are cancelled,
-        // and an account that now needs verification is sent a link at the new one.
         private async Task AfterProfileSavedAsync(User user)
         {
             if (!_emailChanged) return;
             _emailChanged = false;
 
-            // Only reached for an account that never proved its address (see ApplyProfileUpdate).
-            // The link it was waiting for is sent again, of the same kind, to the corrected address.
             var awaitedActivation = await _dbContext.UserTokens
                 .Where(t => t.UserId == user.Id && t.Purpose != UserTokenPurpose.PasswordReset)
                 .OrderByDescending(t => t.Id)
@@ -935,7 +793,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
                 .Where(t => t.UserId == user.Id && t.UsedAt == null && t.RevokedAt == null)
                 .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)_time.GetUtcNow().UtcDateTime));
 
-            // A deactivated account is corrected too, but gets no new link while deactivated.
             if (!user.IsActive)
                 return;
 
@@ -951,7 +808,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
         public async Task<User?> UpdateCurrentUserService(UpdateUserDTO userDTO)
         {
             User user;
-            // Serialized with the deletion of this account (OD-75d): no half-applied profile write.
             await using (var transaction = await _media.BeginOwnerWriteAsync(_currentUser.UserId))
             {
                 user = await ApplyProfileUpdate(_currentUser.UserId, userDTO);
@@ -962,25 +818,6 @@ IF @result < 0 THROW 51000, 'Could not acquire the administrators lock.', 1;");
             return user;
         }
 
-        /// <summary>
-        /// OD-15 Option A (approved), BR-09 / D-06. An account is never permanently deleted while
-        /// any of its records is protected history, whatever the state of the contest or group
-        /// (running, ended, cancelled, archived) and whatever the account's current role (also
-        /// under a student profile left from an earlier role):
-        /// contest submissions and solutions with their grades and feedback (ProblemStudents),
-        /// contest participation including legacy rows (ContestStudents), problem-bank
-        /// submissions including drafts (ProblemBankSubmissions), comments and replies written by
-        /// the account (ProblemComments) and group memberships (GroupStudents).
-        /// Trainer side (owner decision 2026-12-09, same rule for trainers and students): groups,
-        /// contests and problems owned by a trainer profile of the account — archived groups,
-        /// cancelled or archived contests, soft-deleted problems and problem versions included,
-        /// also under a trainer profile left from an earlier role. Such an account is deactivated
-        /// instead; ownership is never cleared.
-        /// The check runs inside the deletion transaction, under the account lock and the
-        /// per-account write lock that every creator of such records also takes; the range locks
-        /// additionally keep any other writer from inserting a row before the commit. A refused
-        /// deletion has changed nothing. Uploads and gallery records never block (OD-75d, OD-77).
-        /// </summary>
         private async Task EnsureNoProtectedHistoryAsync(int userId)
         {
             var hasHistory = await _dbContext.Database.SqlQuery<int>($@"
@@ -1018,12 +855,8 @@ THEN 1 ELSE 0 END AS [Value]").SingleAsync();
             if (id == _currentUser.UserId)
                 throw new AppException("CANNOT_DELETE_SELF", "You can't delete your own account", StatusCodes.Status400BadRequest);
 
-            // Users, Trainers, Students, comments, gallery rows and uploads use NO ACTION
-            // foreign keys, so dependents must be cleared first, all-or-nothing.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
             await AccountTokenService.LockAccountAsync(_dbContext, id);
-            // Same lock as upload creation for this account: an upload either finishes before
-            // the deletion (and is then disowned below) or starts after it and is refused.
             await _media.LockUserUploadsAsync(id);
 
             if (existingUser.RoleID == Role.Admin)
@@ -1031,36 +864,20 @@ THEN 1 ELSE 0 END AS [Value]").SingleAsync();
 
             await EnsureNoProtectedHistoryAsync(id);
 
-            // Trainer profile(s): only empty ones reach this point (no groups, contests or problems
-            // — checked above under lock). Ownership is never cleared any more; the foreign keys
-            // are NO ACTION/RESTRICT, so a row the check had missed aborts the whole transaction.
             await _dbContext.Trainers.Where(t => t.UserId == id).ExecuteDeleteAsync();
 
-            // Student profile(s): only empty ones reach this point (no submissions, participation,
-            // bank submissions or memberships — checked above under lock), so nothing cascades.
-            // Nothing protected is deleted explicitly any more: bank submissions and comments
-            // keep NO ACTION foreign keys, so a row the check had missed would abort the whole
-            // transaction instead of being erased.
             await _dbContext.Students.Where(st => st.UserId == id).ExecuteDeleteAsync();
 
-            // OD-77: gallery records survive their administrator's account. Only the live
-            // relationship is cleared; AddedByUserId, publication state and audit stay.
             await _dbContext.Gallery.Where(g => g.UploadedByID == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(g => g.UploadedByID, (int?)null));
 
-            // OD-75: upload records and files are kept; current ownership is cleared (never
-            // transferred). UploadedByUserId keeps who uploaded them, for audit only.
             await _dbContext.Uploads.Where(u => u.OwnerUserId == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(u => u.OwnerUserId, (int?)null));
 
-            // Link tokens have no cascade on purpose; they are removed here, explicitly.
             await _dbContext.UserTokens.Where(t => t.UserId == id).ExecuteDeleteAsync();
             await _dbContext.Users.Where(u => u.Id == id).ExecuteDeleteAsync();
             await transaction.CommitAsync();
 
-            // The bulk deletes bypass the change tracker; drop any stale copies
-            // (callers like DeleteStudentService load the profile first) so a
-            // later SaveChanges on this context doesn't act on deleted rows.
             foreach (var entry in _dbContext.ChangeTracker.Entries().ToList())
             {
                 if (entry.Entity is User u && u.Id == id ||

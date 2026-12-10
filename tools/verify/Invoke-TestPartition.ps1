@@ -45,7 +45,7 @@ while (-not $p.HasExited) {
     Start-Sleep -Seconds 5
 }
 $p.WaitForExit(); $sw.Stop()
-Start-Sleep -Seconds 3   # let the test host terminate completely
+Start-Sleep -Seconds 3
 & dotnet build-server shutdown 2>&1 | Out-Null
 $after = Get-RepoState
 $record = [pscustomobject]@{

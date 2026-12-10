@@ -13,8 +13,6 @@ public class UserTokenConfiguration : IEntityTypeConfiguration<UserToken>
             "[Purpose] IN ('EmailVerification', 'AccountActivation', 'PasswordReset', 'EmailChange')"));
         builder.HasKey(t => t.Id);
 
-        // No cascade: deleting an account removes its tokens explicitly, in the same
-        // transaction, so nothing disappears as a side effect.
         builder.HasOne(t => t.User)
             .WithMany()
             .HasForeignKey(t => t.UserId)

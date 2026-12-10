@@ -14,7 +14,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>SEC-15 (first part): a signed-in user changes their own password.</summary>
 [Collection(ApiCollection.Name)]
 public class PasswordChangeTests(ApiFixture api)
 {
@@ -52,16 +51,13 @@ public class PasswordChangeTests(ApiFixture api)
         Assert.DoesNotContain(NewPassword, text);
         Assert.DoesNotContain(TestSecrets.UserPassword, text);
 
-        // Stored only as a new hash.
         var row = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.UserId));
         Assert.NotEqual(hashBefore, row.PasswordHash);
         Assert.DoesNotContain(NewPassword, System.Text.Encoding.UTF8.GetString(row.PasswordHash));
 
-        // Old password is dead, new one works.
         Assert.Equal(HttpStatusCode.Unauthorized, (await api.Data.LoginRawAsync(user.UserName, TestSecrets.UserPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await api.Data.LoginRawAsync(user.UserName, NewPassword)).StatusCode);
 
-        // The device that made the change stays signed in; the other one is out at once.
         Assert.Equal(HttpStatusCode.OK, (await With(here.Access).GetAsync("/User/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken = here.Refresh })).StatusCode);
         var other = await With(elsewhere.Access).GetAsync("/User/me");
@@ -92,14 +88,12 @@ public class PasswordChangeTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await api.Data.AnonymousClient().PutAsJsonAsync("/User/me/password", new { currentPassword = TestSecrets.UserPassword, newPassword = NewPassword })).StatusCode);
 
-        // Password and both sessions are as before.
         Assert.Equal(HttpStatusCode.OK, (await api.Data.LoginRawAsync(user.UserName, TestSecrets.UserPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await api.Data.LoginRawAsync(user.UserName, NewPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await With(elsewhere.Access).GetAsync("/User/me")).StatusCode);
     }
 }
 
-/// <summary>BUG-15, SEC-17: the acceptance e-mail.</summary>
 [Collection(ApiCollection.Name)]
 public class ApprovalEmailTests(ApiFixture api)
 {
@@ -118,7 +112,6 @@ public class ApprovalEmailTests(ApiFixture api)
         Assert.True(first.IsSuccessStatusCode);
         Assert.True(second.IsSuccessStatusCode);
         Assert.True(await IsAcceptedAsync(student));
-        // Delivered from the e-mail outbox after the answer (approved 2026-12-09): wait for it, then make sure no second one follows.
         Assert.NotNull(await api.Factory.Email.WaitForAsync(student.Email, "Accepted in PMO"));
         await Task.Delay(500);
         Assert.Equal(1, api.Factory.Email.CountTo(student.Email));
@@ -153,10 +146,8 @@ public class ApprovalEmailTests(ApiFixture api)
         Assert.True(response.IsSuccessStatusCode, $"accept -> {(int)response.StatusCode}");
         Assert.True(await IsAcceptedAsync(student));
         Assert.Equal(0, api.Factory.Email.CountTo(student.Email));
-        // Nobody else was affected by the failure or by the retry.
         Assert.False(await IsAcceptedAsync(other));
 
-        // A retry is not a new transition: still accepted, and still no second attempt to mail.
         Assert.True((await admin.PatchAsync($"/Student/{student.StudentId}/accept", null)).IsSuccessStatusCode);
         Assert.True(await IsAcceptedAsync(student));
         Assert.Equal(0, api.Factory.Email.CountTo(student.Email));
@@ -190,7 +181,6 @@ public class ApprovalEmailTests(ApiFixture api)
     }
 }
 
-/// <summary>A separate host with its own low limits and its own disposable database.</summary>
 public sealed class LimitedHost : IAsyncDisposable
 {
     private sealed class Factory(IDictionary<string, string?> overrides) : PmoApiFactory
@@ -235,7 +225,6 @@ public sealed class LimitedHost : IAsyncDisposable
     }
 }
 
-/// <summary>OD-36: layered, configurable limits for sign-in and registration.</summary>
 [Collection(ApiCollection.Name)]
 public class LoginAndRegistrationLimitTests(ApiFixture api)
 {
@@ -257,7 +246,6 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         var victim = await host.Data.CreateUserAsync(Role.Student);
         var neighbour = await host.Data.CreateUserAsync(Role.Student);
 
-        // Letter case and surrounding spaces do not open a fresh allowance.
         foreach (var spelling in new[] { victim.UserName, victim.UserName.ToUpperInvariant(), "  " + victim.UserName + " " })
         {
             var attempt = await host.LoginAsync(spelling, Wrong);
@@ -265,14 +253,11 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
             Assert.Equal("INVALID_CREDENTIALS", await attempt.ErrorCodeAsync());
         }
 
-        // Paused now — even the correct password is not checked.
         await AssertLimitedAsync(await host.LoginAsync(victim.UserName, TestSecrets.UserPassword));
         await AssertLimitedAsync(await host.LoginAsync(victim.UserName.ToUpperInvariant(), Wrong));
 
-        // Someone else on the same network signs in normally.
         Assert.Equal(HttpStatusCode.OK, (await host.LoginAsync(neighbour.UserName, TestSecrets.UserPassword)).StatusCode);
 
-        // The pause ends by itself after the window; nothing is locked permanently.
         using (host.Api.Clock.Travel(TimeSpan.FromMinutes(15) + TimeSpan.FromSeconds(5)))
             Assert.Equal(HttpStatusCode.OK, (await host.LoginAsync(victim.UserName, TestSecrets.UserPassword)).StatusCode);
     }
@@ -322,19 +307,15 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         for (var i = 0; i < 4; i++) users.Add(await host.Data.CreateUserAsync(Role.Student));
         var signedIn = await (await host.LoginAsync(users[3].UserName, TestSecrets.UserPassword)).ReadJsonAsync();
 
-        // Three wrong guesses on different accounts, each pretending to come from elsewhere.
         for (var i = 0; i < 3; i++)
             Assert.Equal(HttpStatusCode.Unauthorized, (await host.LoginAsync(users[i].UserName, Wrong, forwardedFor: $"203.0.113.{i + 1}")).StatusCode);
 
-        // A valid sign-in from the same address neither is blocked nor wipes the count.
         Assert.Equal(HttpStatusCode.OK, (await host.LoginAsync(users[3].UserName, TestSecrets.UserPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.LoginAsync(users[0].UserName, Wrong, forwardedFor: "198.51.100.7")).StatusCode);
 
-        // Fifth failure is not even evaluated, for any account and any claimed address.
         await AssertLimitedAsync(await host.LoginAsync(users[1].UserName, Wrong, forwardedFor: "198.51.100.99"));
         await AssertLimitedAsync(await host.LoginAsync(users[2].UserName, TestSecrets.UserPassword));
 
-        // People who are already signed in keep renewing: renewal has its own budget.
         var refresh = await host.Api.CreateApiClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken = signedIn.GetProperty("refreshToken").GetString() });
         Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
     }
@@ -370,11 +351,9 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         var third = await client.PostAsJsonAsync("/User/register", Body($"{local}@Example.Test"));
 
         Assert.True(first.IsSuccessStatusCode, $"first -> {(int)first.StatusCode}");
-        // The second attempt is for an address that now has an account: generic answer (OD-59).
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         await AssertLimitedAsync(third);
 
-        // Another applicant on the same network is not affected.
         Assert.True((await client.PostAsJsonAsync("/User/register", Body($"other{local}@example.test"))).IsSuccessStatusCode);
         Assert.Equal(2, await CountUsersAsync(host));
     }
@@ -406,7 +385,6 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         var clock = new TestClock();
         var throttle = new AccountThrottle(new AttemptLimiter(clock), new ConfigurationBuilder().Build(), NullLogger<AccountThrottle>.Instance);
 
-        // 10 wrong passwords per account in 15 minutes.
         for (var i = 0; i < 10; i++)
         {
             throttle.EnsurePasswordCheckAllowed("account", $"address-{i}", countAttempt: false);
@@ -416,7 +394,6 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         Assert.Equal(429, limited.StatusCode);
         Assert.InRange(limited.RetryAfterSeconds ?? 0, 1, 15 * 60);
 
-        // 50 wrong passwords per address in 15 minutes.
         for (var i = 0; i < 50; i++)
         {
             throttle.EnsurePasswordCheckAllowed($"someone-{i}", "school", countAttempt: false);
@@ -424,12 +401,10 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         }
         Assert.Throws<AppException>(() => throttle.EnsurePasswordCheckAllowed("newcomer", "school", countAttempt: false));
 
-        // 3 registrations per e-mail address per hour.
         for (var i = 0; i < 3; i++) throttle.EnsureRegistrationAllowedForEmail(" Person@Example.test ");
         Assert.Throws<AppException>(() => throttle.EnsureRegistrationAllowedForEmail("person@example.TEST"));
         throttle.EnsureRegistrationAllowedForEmail("someone.else@example.test");
 
-        // Everything recovers when its window has passed.
         using (clock.Travel(TimeSpan.FromMinutes(61)))
         {
             throttle.EnsurePasswordCheckAllowed("account", "school", countAttempt: false);
@@ -449,12 +424,12 @@ public class LoginAndRegistrationLimitTests(ApiFixture api)
         {
             Assert.True(limiter.TryConsume("k", 2, window, out _));
             Assert.False(limiter.TryConsume("k", 2, window, out var wait));
-            Assert.InRange(wait.TotalMinutes, 5.9, 6.01);       // until the first event leaves the window
+            Assert.InRange(wait.TotalMinutes, 5.9, 6.01);
             Assert.True(limiter.TryConsume("other", 2, window, out _));
         }
         using (clock.Travel(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1)))
         {
-            Assert.True(limiter.TryConsume("k", 2, window, out _)); // first event expired, second still counts
+            Assert.True(limiter.TryConsume("k", 2, window, out _));
             Assert.False(limiter.TryConsume("k", 2, window, out _));
         }
     }

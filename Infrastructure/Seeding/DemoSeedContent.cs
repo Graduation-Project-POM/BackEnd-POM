@@ -2,10 +2,6 @@
 
 namespace MIO.Infrastructure.Seeding;
 
-// Arabic demo content for the local demo database (see DemoDataSeeder).
-// Every problem's answer and every graded solution below was checked by hand;
-// scores match the feedback given for each solution variant.
-
 internal sealed record SeedUser(
     string Key, string First, string Middle, string Last, string UserName,
     string Phone, Gender Gender, string? Bio, int CreatedDaysAgo)
@@ -21,15 +17,10 @@ internal sealed record SeedStudent(
 internal sealed record SeedGroup(
     string Key, string Name, string Description, string TrainerKey, int StartDaysAgo, string[] StudentKeys);
 
-/// <summary>A solution a student can submit. Score/Feedback are used only once the contest has ended.</summary>
 internal sealed record SeedVariant(string Text, int Score, string Feedback);
 
 internal sealed record SeedExample(string Input, string Output, string? Explanation);
 
-/// <summary>
-/// Variants: [0] full solution, [1] full solution written differently (minor issue),
-/// [2] partial solution, [3] weak attempt. Bank problems carry their model solution(s) instead.
-/// </summary>
 internal sealed record SeedProblem(
     string Key, string Title, string Topic, Difficulty Difficulty, string Statement, string? Constraints,
     SeedExample[] Examples, string TrainerKey, SeedVariant[] Variants, bool Published = true);
@@ -45,8 +36,6 @@ internal sealed record SeedComment(string Key, string ProblemKey, string AuthorK
 internal static class DemoSeedContent
 {
     public const string DemoPassword = "waed1234";
-
-    // ───────────────────────────── Users ─────────────────────────────
 
     public static readonly SeedUser[] Admins =
     [
@@ -81,17 +70,12 @@ internal static class DemoSeedContent
         S("s05", "كريم", "نادر", "عبد الهادي", "kareem.abdulhadi", 5, Gender.Male, G11, "البيرة", "مدرسة البيرة الثانوية للبنين", 2024),
     ];
 
-    // ───────────────────────────── Groups ─────────────────────────────
-    // Student order = strongest first; contest results are derived from it.
-
     public static readonly SeedGroup[] Groups =
     [
         new("g1", "نخبة الجبر — رام الله",
             "مجموعة تدريبية لطلاب الصفين العاشر والحادي عشر في رام الله والبيرة، تركّز على المعادلات وعلاقات فييتا والمعادلات الدالية والمتباينات الكلاسيكية استعدادًا للتصفيات الوطنية.",
             "t1", 75, ["s01", "s02", "s05", "s03", "s04"]),
     ];
-
-    // ───────────────────────────── Contests ─────────────────────────────
 
     public static readonly SeedContest[] Contests =
     [
@@ -102,8 +86,6 @@ internal static class DemoSeedContent
             "تحدٍّ مفتوح لمدة ستة أيام في متباينة الوسطين الحسابي والهندسي وتطبيقاتها. يُصحَّح بعد انتهاء التحدي.",
             "g1", Difficulty.Hard, -2, 7, 4, 19, ["p5_1", "p5_2", "p5_3"]),
     ];
-
-    // ───────────────────────────── Contest problems ─────────────────────────────
 
     public static readonly SeedProblem[] ContestProblems =
     [
@@ -187,9 +169,6 @@ internal static class DemoSeedContent
             ]),
     ];
 
-    // ───────────────────────────── Problem bank ─────────────────────────────
-    // Variants hold the model solution(s) students publish to the bank.
-
     public static readonly SeedProblem[] BankProblems =
     [
         new("b01", "مجموع الأعداد الفردية", "المتتاليات", Difficulty.Easy,
@@ -228,8 +207,6 @@ internal static class DemoSeedContent
         new("b11", "s05", 0, true, 4),
         new("b12", "s01", 0, true, 3),
     ];
-
-    // ───────────────────────────── Discussions (bank problems) ─────────────────────────────
 
     public static readonly SeedComment[] Comments =
     [

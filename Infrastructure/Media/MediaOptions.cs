@@ -4,54 +4,33 @@ using MIO.Core.Entities;
 
 namespace MIO.Infrastructure.Media;
 
-/// <summary>
-/// Media configuration (section "Media"). Every value has an approved or documented default
-/// and is validated at start-up (see Validate); an invalid value stops the application.
-/// </summary>
 public sealed class MediaOptions
 {
-    /// <summary>"Local" (default) or "S3". Never switched automatically: there is no fallback.</summary>
     public string Provider { get; init; } = MediaProvider.Local;
 
-    /// <summary>Private root for the Local provider; outside wwwroot. Relative paths are taken from the content root.</summary>
     public string LocalRoot { get; init; } = Path.Combine("App_Data", "private-media");
 
-    /// <summary>Prefix for private objects in the bucket (OD-70). Must not be a public media prefix.</summary>
     public string S3PrivatePrefix { get; init; } = "private/media/";
 
-    /// <summary>
-    /// OD-70: the S3 provider stays disabled until the owner has verified that the private
-    /// prefix is not publicly readable (AWS_PRIVATE_PREFIX_OWNER_CHECKLIST.md) and sets this to true.
-    /// </summary>
     public bool S3PrivatePrefixVerified { get; init; }
 
-    /// <summary>OD-71: lifetime of a delivery link, minutes (default 5; 1–60).</summary>
     public int SignedLinkMinutes { get; init; } = 5;
 
-    /// <summary>OD-76: lifetime of a direct (S3) gallery upload link; 10 minutes, configurable.</summary>
     public int DirectUploadMinutes { get; init; } = 10;
 
-    /// <summary>OD-68: maximum image size in bytes (default 5 MB).</summary>
     public long MaxImageBytes { get; init; } = 5 * 1024 * 1024;
 
-    /// <summary>OD-68: uploads per user per hour / per day (defaults 30 / 200).</summary>
     public int UploadsPerHour { get; init; } = 30;
     public int UploadsPerDay { get; init; } = 200;
 
-    /// <summary>Existing gallery video limit (200 MB), kept as it was.</summary>
     public long MaxVideoBytes { get; init; } = 200L * 1024 * 1024;
 
-    // Resource limits for image structure (decompression-bomb protection). The server never
-    // decodes pixels; these bound what browsers are asked to decode. OD-73 / OD-73a (approved):
-    // 4096 x 4096, 16,000,000 pixels per image or frame, 100 frames, 32,000,000 decoded pixels
-    // in total over all frames.
     public int MaxImageWidth { get; init; } = 4096;
     public int MaxImageHeight { get; init; } = 4096;
     public long MaxImagePixels { get; init; } = 16_000_000;
     public int MaxAnimationFrames { get; init; } = 100;
     public long MaxAnimationTotalPixels { get; init; } = 32_000_000;
 
-    /// <summary>Optional dedicated key for local delivery links; derived from the JWT key when absent.</summary>
     public string? SigningKey { get; init; }
 
     public TimeSpan LinkLifetime => TimeSpan.FromMinutes(SignedLinkMinutes);
@@ -81,14 +60,12 @@ public sealed class MediaOptions
         };
     }
 
-    // An unparsable value becomes -1, which Validate reports.
     private static int Int(IConfigurationSection s, string key, int fallback) =>
         s[key] is not { Length: > 0 } t ? fallback : int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out var i) ? i : -1;
 
     private static long Long(IConfigurationSection s, string key, long fallback) =>
         s[key] is not { Length: > 0 } t ? fallback : long.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out var i) ? i : -1;
 
-    /// <summary>Problems with this configuration; empty when it is usable.</summary>
     public IReadOnlyList<string> Validate(bool s3Configured)
     {
         var errors = new List<string>();

@@ -56,7 +56,6 @@ namespace MIO.API.Controllers
 
         [HttpGet]
         [Route("{id}")]
-        // Profile viewing is open to any authenticated user (View Profile feature).
         [Authorize]
         public async Task<ActionResult> GetStudentById(int id)
         {

@@ -7,6 +7,5 @@ public record UpdateGroupDto(
     string Name,
     [MaxLength(2000)]
     string? Description,
-    // Admins only: reassigns the group to this trainer when set.
     int? TrainerId = null
 );

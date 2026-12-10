@@ -12,17 +12,9 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// OD-15 Option A (approved): an account with protected history — contest submissions (graded
-/// or not), contest participation (also legacy), bank submissions (also drafts), comments,
-/// replies, group memberships — is never permanently deleted, whatever the state of the
-/// contest or group; the refusal is 409 ACCOUNT_HAS_HISTORY, changes nothing and does not
-/// deactivate. Accounts without such history stay deletable; uploads and gallery never block.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class AccountDeletionPolicyTests(ApiFixture api)
 {
-    /// <summary>Every row tied to the account, with full contents (CHECKSUM over all columns).</summary>
     private async Task<string> SnapshotAsync(int userId)
     {
         var connectionString = await api.WithDbAsync(db => Task.FromResult(db.Database.GetConnectionString()!));
@@ -90,7 +82,7 @@ public class AccountDeletionPolicyTests(ApiFixture api)
         var student = await api.Data.CreateUserAsync(Role.Student);
         var studentClient = await api.Data.ClientForAsync(student);
         var problemId = await api.Data.CreateProblemAsync(trainer);
-        var key = await Media.FileKeyAsync(studentClient);   // uploads alone never block; must survive a refusal unchanged
+        var key = await Media.FileKeyAsync(studentClient);
 
         async Task GroupAsync(bool archived)
         {
@@ -151,7 +143,6 @@ public class AccountDeletionPolicyTests(ApiFixture api)
         await AssertRefusedAsync(await admin.DeleteAsync($"/Student/{student.StudentId}"), "/Student");
         Assert.Equal(before, await SnapshotAsync(student.UserId));
 
-        // Not deactivated, still signed in, upload still owned and usable.
         Assert.True(await api.WithDbAsync(db => db.Users.Where(u => u.Id == student.UserId).Select(u => u.IsActive).SingleAsync()));
         Assert.Equal(HttpStatusCode.OK, (await studentClient.GetAsync("/User/me")).StatusCode);
         Assert.Equal(student.UserId, (await Owned.UploadRowAsync(api, key)).OwnerUserId);
@@ -187,8 +178,6 @@ public class AccountDeletionPolicyTests(ApiFixture api)
         var viaUser = await api.Data.CreateUserAsync(Role.Student);
         var key = await Media.FileKeyAsync(await api.Data.ClientForAsync(viaUser));
         var viaStudent = await api.Data.CreateUserAsync(Role.Student);
-        // A trainer who owns groups, contests or problems is not deletable any more (owner
-        // decision 2026-12-09, tested in Phase8DecisionTests); this one only has an upload.
         var viaTrainer = await api.Data.CreateUserAsync(Role.Trainer);
         var trainerKey = await Media.FileKeyAsync(await api.Data.ClientForAsync(viaTrainer));
         var galleryAdmin = await api.Data.CreateUserAsync(Role.Admin);
@@ -317,11 +306,6 @@ public class AccountDeletionPolicyTests(ApiFixture api)
     }
 }
 
-/// <summary>
-/// AWS-D6: with the production policy, direct uploads are unavailable whatever the provider
-/// or configuration: no link is issued, no pending direct upload is completed, nothing is
-/// stored; uploads through the application keep working.
-/// </summary>
 public class DirectUploadFailClosedTests
 {
     private sealed class VerifiedS3Factory : PmoApiFactory
@@ -334,7 +318,6 @@ public class DirectUploadFailClosedTests
             ["AWS:SecretKey"] = "test-secret",
             ["AWS:BucketName"] = "test-bucket",
             ["AWS:Region"] = "eu-north-1",
-            // Plausible switches an operator might try: none of them exists or has any effect.
             ["Media:DirectUploadsEnabled"] = "true",
             ["Media:EnableDirectUploads"] = "true",
             ["Media:DirectUploadMinutes"] = "10",
@@ -383,7 +366,6 @@ public class DirectUploadFailClosedTests
         var (factory, _, admin, adminUser) = await StartAsync();
         try
         {
-            // A link issued before direct uploads were disabled, and an object uploaded through it.
             var id = Guid.NewGuid();
             var finalKey = $"private/media/gallery/2026/12/{id:N}.png";
             var stagingKey = $"private/media/staging/{id:N}.png";
@@ -408,7 +390,7 @@ public class DirectUploadFailClosedTests
             Assert.Equal("GALLERY_DIRECT_UPLOAD_DISABLED", await response.ErrorCodeAsync());
             Assert.Equal(0, reads);
             Assert.False(factory.S3.Objects.ContainsKey(finalKey));
-            Assert.True(factory.S3.Objects.ContainsKey(stagingKey));           // retained, never deleted (AWS-D7)
+            Assert.True(factory.S3.Objects.ContainsKey(stagingKey));
 
             using var check = factory.Services.CreateScope();
             var context = check.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -430,7 +412,7 @@ public class DirectUploadFailClosedTests
         var (factory, _, admin, adminUser) = await StartAsync();
         try
         {
-            var mediated = await Media.FileKeyAsync(admin, "/Gallery/upload");          // finalized, no staging object
+            var mediated = await Media.FileKeyAsync(admin, "/Gallery/upload");
             var pending = Guid.NewGuid();
             var expired = Guid.NewGuid();
             using (var scope = factory.Services.CreateScope())
@@ -445,7 +427,7 @@ public class DirectUploadFailClosedTests
                     });
                 await db.SaveChangesAsync();
             }
-            factory.S3.Objects[$"private/media/staging/{expired:N}.png"] = (TestImages.Png(), "image/png");   // uploaded, never completed
+            factory.S3.Objects[$"private/media/staging/{expired:N}.png"] = (TestImages.Png(), "image/png");
             var objectsBefore = factory.S3.Objects.Keys.OrderBy(k => k).ToList();
 
             var report = await admin.GetAsync("/api/Media/reports/orphans?checkStorage=true");
@@ -462,10 +444,10 @@ public class DirectUploadFailClosedTests
             Assert.Equal(1, objects.GetProperty("staging").GetProperty("absent").GetInt32());
             Assert.Contains("not an inventory", objects.GetProperty("description").GetString());
             var text = await report.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("private/media", text);                              // no storage keys or links
+            Assert.DoesNotContain("private/media", text);
             Assert.DoesNotContain(FakeS3Service.BaseUrl, text);
 
-            Assert.Equal(objectsBefore, factory.S3.Objects.Keys.OrderBy(k => k).ToList());   // report only, nothing deleted
+            Assert.Equal(objectsBefore, factory.S3.Objects.Keys.OrderBy(k => k).ToList());
             Assert.NotNull(mediated);
         }
         finally
@@ -496,7 +478,6 @@ public class DirectUploadFailClosedTests
     }
 }
 
-/// <summary>AWS-D6 with the default (local) provider: the same stable refusal.</summary>
 [Collection(ApiCollection.Name)]
 public class DirectUploadLocalProviderTests(ApiFixture api)
 {

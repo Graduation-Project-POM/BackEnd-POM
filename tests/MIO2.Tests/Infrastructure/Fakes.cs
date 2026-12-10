@@ -4,14 +4,12 @@ using MIO.Core.Interfaces;
 
 namespace MIO2.Tests.Infrastructure;
 
-/// <summary>Records emails instead of sending them. No SMTP connection is ever made.</summary>
 public sealed class FakeEmailService : IEmailService
 {
     public sealed record SentEmail(string To, string Subject, string Body);
 
     public ConcurrentQueue<SentEmail> Sent { get; } = new();
 
-    /// <summary>The next N sends throw, as a mail server outage would. Nothing is recorded for them.</summary>
     public int FailuresToSimulate;
 
     public Task<bool> SendEmailAsync(string toEmail, string subject, string body)
@@ -30,10 +28,6 @@ public sealed class FakeEmailService : IEmailService
 
     public int CountTo(string email) => Sent.Count(e => e.To == email);
 
-    /// <summary>
-    /// Account e-mails are sent after the response, so tests wait for them. Returns the
-    /// newest matching message, or null if none arrives in time.
-    /// </summary>
     public async Task<SentEmail?> WaitForAsync(string to, string subjectContains, int expectedCount = 1, int timeoutMs = 5000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
@@ -47,7 +41,6 @@ public sealed class FakeEmailService : IEmailService
         }
     }
 
-    /// <summary>The single-use token inside the link of an account e-mail.</summary>
     public static string TokenIn(SentEmail email)
     {
         var match = System.Text.RegularExpressions.Regex.Match(email.Body, @"[?&]token=([A-Za-z0-9_\-]+)");
@@ -55,7 +48,6 @@ public sealed class FakeEmailService : IEmailService
     }
 }
 
-/// <summary>Collects everything the application logs, so tests can check what is (not) written.</summary>
 public sealed class CapturingLoggerProvider : Microsoft.Extensions.Logging.ILoggerProvider
 {
     public ConcurrentQueue<string> Lines { get; } = new();
@@ -72,7 +64,6 @@ public sealed class CapturingLoggerProvider : Microsoft.Extensions.Logging.ILogg
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
             TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            // The rendered message, the structured values and the full exception text.
             var values = state is IEnumerable<KeyValuePair<string, object?>> pairs
                 ? string.Join(" ", pairs.Select(p => $"{p.Key}={p.Value}"))
                 : string.Empty;
@@ -81,14 +72,12 @@ public sealed class CapturingLoggerProvider : Microsoft.Extensions.Logging.ILogg
     }
 }
 
-/// <summary>In-memory stand-in for private S3 storage. No AWS call is ever made.</summary>
 public sealed class FakeS3Service : IS3Service
 {
     public const string BaseUrl = "https://fake-s3.test/";
 
     public ConcurrentDictionary<string, (byte[] Content, string ContentType)> Objects { get; } = new();
 
-    /// <summary>When true every operation fails like an unavailable provider.</summary>
     public bool Fail { get; set; }
 
     public bool IsConfigured => true;
@@ -113,7 +102,6 @@ public sealed class FakeS3Service : IS3Service
         return $"{BaseUrl}{key}?X-Fake-Expires={(int)lifetime.TotalSeconds}&X-Fake-Signature=read";
     }
 
-    /// <summary>Every key an upload link was issued for, with its lifetime.</summary>
     public ConcurrentQueue<(string Key, TimeSpan Lifetime)> UploadLinks { get; } = new();
 
     public string CreateSignedUploadUrl(string key, string contentType, TimeSpan lifetime)
@@ -129,8 +117,6 @@ public sealed class FakeS3Service : IS3Service
         return Task.FromResult(Objects.TryGetValue(key, out var o) ? new S3ObjectInfo(o.Content.LongLength, o.ContentType) : null);
     }
 
-    /// <summary>Called right after an object was read: lets a test replace the object between
-    /// the backend's read and anything the backend does next (time-of-check/time-of-use).</summary>
     public Action<string>? AfterRead { get; set; }
 
     public Task<byte[]> ReadObjectPrefixAsync(string key, int count)
@@ -143,11 +129,6 @@ public sealed class FakeS3Service : IS3Service
     }
 }
 
-/// <summary>
-/// Test-only stand-in for a future direct-upload mechanism whose size limit is enforced before
-/// storage (AWS-D6). Used only by the fake-S3 hosts that exercise the staging, verification and
-/// replacement protections; the application itself never registers it.
-/// </summary>
 public sealed class EnforcedDirectUploadPolicyForTests : MIO.Infrastructure.Media.IDirectUploadPolicy
 {
     public bool PreStorageSizeLimitEnforced => true;

@@ -3,11 +3,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MIO.Infrastructure.Services
 {
-    /// <summary>
-    /// BUG-09: recognises a save that failed because a unique index rejected it (SQL Server
-    /// errors 2601/2627), and which index it was. Any other database failure is not a
-    /// uniqueness conflict and must not be reported as one.
-    /// </summary>
     public static class UniqueViolations
     {
         public const string UserEmail = "IX_Users_Email";

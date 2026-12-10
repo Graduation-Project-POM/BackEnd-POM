@@ -9,13 +9,8 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// SEC-20: the real e-mail sender with the updated MailKit/MimeKit. Nothing leaves the machine:
-/// the "server" is an in-process listener on the loopback address that never accepts a message.
-/// </summary>
 public class EmailLibraryCompatibilityTests
 {
-    /// <summary>A loopback SMTP endpoint that offers no STARTTLS and records every command it receives.</summary>
     private sealed class LoopbackSmtp : IAsyncDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -51,7 +46,7 @@ public class EmailLibraryCompatibilityTests
                                 else await writer.WriteLineAsync("502 not implemented");
                             }
                         }
-                        catch { /* client closed */ }
+                        catch { }
                     }
                 }
             });
@@ -77,7 +72,7 @@ public class EmailLibraryCompatibilityTests
 
         var sent = await Sender(server.Port).SendEmailAsync("student@example.test", "Subject", "<p>Body</p>");
 
-        Assert.False(sent);                                                    // failure is reported, not thrown
+        Assert.False(sent);
         Assert.Equal(1, server.Connections);
         lock (server.Commands)
         {
@@ -87,7 +82,7 @@ public class EmailLibraryCompatibilityTests
     }
 
     [Theory]
-    [InlineData("\"victim\r\nRCPT TO:<attacker@example.test>\"@example.test")]   // GHSA-g7hc-96xr-gvvx shape
+    [InlineData("\"victim\r\nRCPT TO:<attacker@example.test>\"@example.test")]
     [InlineData("\"a\nDATA\"@example.test")]
     public async Task A_recipient_carrying_line_breaks_is_rejected_before_any_connection(string recipient)
     {

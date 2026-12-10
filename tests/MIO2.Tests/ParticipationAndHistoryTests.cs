@@ -10,7 +10,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>Helpers shared by the WP-3b test classes.</summary>
 public abstract class ParticipationTestBase(ApiFixture api)
 {
     protected ApiFixture Api { get; } = api;
@@ -32,7 +31,6 @@ public abstract class ParticipationTestBase(ApiFixture api)
     protected Task SetGroupTrainerAsync(int groupId, TestUser trainer) => Api.WithDbAsync(db =>
         db.Groups.Where(g => g.Id == groupId).ExecuteUpdateAsync(u => u.SetProperty(g => g.TrainerId, trainer.TrainerId)));
 
-    /// <summary>Adds a second (contest-only) problem to an existing contest and returns its id.</summary>
     protected async Task<int> AddSecondProblemAsync(TestUser trainer, TestContest contest)
     {
         var problemId = await Api.Data.CreateProblemAsync(trainer, bankProblem: false);
@@ -55,7 +53,6 @@ public abstract class ParticipationTestBase(ApiFixture api)
         db.GroupStudents.CountAsync(gs => gs.GroupId == groupId && gs.StudentId == student.StudentId));
 }
 
-/// <summary>BR-04 / D-20: taking part comes only from current group membership.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestEligibilityTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -88,7 +85,6 @@ public class ContestEligibilityTests(ApiFixture api) : ParticipationTestBase(api
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/Contest/{contest.ContestId}/my-problems")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/Contest/{contest.ContestId}/leaderboard")).StatusCode);
 
-        // The record is preserved; nobody was added to a group; nothing was submitted.
         Assert.Equal(1, await Api.WithDbAsync(db => db.ContestStudents.CountAsync(cs => cs.ContestId == contest.ContestId && cs.StudentId == enrolledOnly.StudentId)));
         Assert.Equal(0, await MembershipCountAsync(contest.GroupId, enrolledOnly));
         Assert.False(await Api.WithDbAsync(db => db.ProblemStudents.AnyAsync(ps => ps.ContestId == contest.ContestId)));
@@ -153,7 +149,6 @@ public class ContestEligibilityTests(ApiFixture api) : ParticipationTestBase(api
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var student = await Api.Data.CreateUserAsync(Role.Student);
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);
-        // The contest is (as existing data may be) assigned to a second group as well, and the student is in both.
         var secondGroup = await Api.Data.CreateGroupAsync(trainer, student);
         await Api.WithDbAsync(async db =>
         {
@@ -173,7 +168,6 @@ public class ContestEligibilityTests(ApiFixture api) : ParticipationTestBase(api
     }
 }
 
-/// <summary>OD-24: a participant is a student who submitted; counted once; never lost by removal.</summary>
 [Collection(ApiCollection.Name)]
 public class HistoricalParticipantTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -208,24 +202,19 @@ public class HistoricalParticipantTests(ApiFixture api) : ParticipationTestBase(
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: [.. students]);
         var secondProblem = await AddSecondProblemAsync(trainer, contest);
 
-        // Four members, nobody has submitted: no participants.
         AssertAll(0, await ReadCountsAsync(trainer, contest));
 
-        // The first submission makes a participant.
         var first = await Api.Data.ClientForAsync(students[0]);
         await first.PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit", Solution(contest.ContestId, "a"));
         AssertAll(1, await ReadCountsAsync(trainer, contest));
 
-        // More work by the same student (a resubmission and a second problem) still counts once.
         await first.PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit", Solution(contest.ContestId, "a again"));
         await first.PostAsJsonAsync($"/api/Problems/{secondProblem}/submit", Solution(contest.ContestId, "b"));
         AssertAll(1, await ReadCountsAsync(trainer, contest));
 
-        // A second student.
         await (await Api.Data.ClientForAsync(students[1])).PostAsJsonAsync($"/api/Problems/{secondProblem}/submit", Solution(contest.ContestId, "c"));
         AssertAll(2, await ReadCountsAsync(trainer, contest));
 
-        // A legacy enrollment without any submission adds nobody.
         var enrolledOnly = await Api.Data.CreateUserAsync(Role.Student);
         await AddLegacyEnrollmentAsync(contest.ContestId, enrolledOnly);
         await AddLegacyEnrollmentAsync(contest.ContestId, students[3]);
@@ -261,8 +250,6 @@ public class HistoricalParticipantTests(ApiFixture api) : ParticipationTestBase(
     [Fact]
     public async Task Withdrawing_the_only_submission_ends_the_participation()
     {
-        // OD-38 (approved): participation is derived from the submissions that exist now,
-        // so withdrawing the only one during the contest removes the student from every count.
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var student = await Api.Data.CreateUserAsync(Role.Student);
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);
@@ -277,7 +264,6 @@ public class HistoricalParticipantTests(ApiFixture api) : ParticipationTestBase(
     }
 }
 
-/// <summary>BR-23, D-05, D-06, OD-23: removing a student from the group.</summary>
 [Collection(ApiCollection.Name)]
 public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -317,13 +303,11 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.Feedback, "kept feedback")));
         var client = await Api.Data.ClientForAsync(alice);
 
-        // While she is a member she sees the whole contest.
         Assert.Equal(2, (await (await client.GetAsync($"/Contest/{contest.ContestId}/my-problems")).ReadJsonAsync()).GetArrayLength());
 
         Assert.Equal(HttpStatusCode.OK,
             (await RemoveFromGroupAsync(await Api.Data.ClientForAsync(trainer), contest.GroupId, alice)).StatusCode);
 
-        // ── No participation any more ────────────────────────────────────────
         var newSubmission = await client.PostAsJsonAsync($"/api/Problems/{secondProblem}/submit", Solution(contest.ContestId, "new"));
         var edit = await client.PostAsJsonAsync($"/api/Problems/{firstProblem}/submit", Solution(contest.ContestId, "edited"));
         var withdraw = await client.DeleteAsync($"/api/Problems/submissions/{aliceSubmission}");
@@ -334,7 +318,6 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
             Assert.Equal("NOT_CONTEST_PARTICIPANT", await response.ErrorCodeAsync());
         }
 
-        // ── No leaderboard, no group content, no other problems ──────────────
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/Contest/{contest.ContestId}/leaderboard")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/Group/{contest.GroupId}/students")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/Group/{contest.GroupId}/contests")).StatusCode);
@@ -342,7 +325,6 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/Problems/{secondProblem}/my-drafts")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/Problems/{secondProblem}")).StatusCode);
 
-        // ── Her own history: the problem she submitted to, her solution, grade and feedback ──
         var history = await client.GetAsync($"/Contest/{contest.ContestId}/my-problems");
         Assert.Equal(HttpStatusCode.OK, history.StatusCode);
         var rows = await history.ReadJsonAsync();
@@ -356,17 +338,15 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
         {
             var text = await (await client.GetAsync(route)).Content.ReadAsStringAsync();
             Assert.Contains(aliceMarker, text);
-            Assert.DoesNotContain(bobMarker, text); // never another student's work
+            Assert.DoesNotContain(bobMarker, text);
         }
 
-        // ── Nothing was deleted or changed ───────────────────────────────────
         var stored = await Api.WithDbAsync(db => db.ProblemStudents.Where(s => s.ContestId == contest.ContestId).OrderBy(s => s.Id).ToListAsync());
         Assert.Equal(2, stored.Count);
         Assert.Equal(aliceMarker, stored.Single(s => s.Id == aliceSubmission).SubmittedSolutionText);
         Assert.Equal("kept feedback", stored.Single(s => s.Id == aliceSubmission).Feedback);
         Assert.True(stored.Single(s => s.Id == aliceSubmission).IsPublished);
 
-        // The remaining member is unaffected.
         Assert.Equal(HttpStatusCode.OK,
             (await (await Api.Data.ClientForAsync(bob)).PostAsJsonAsync($"/api/Problems/{secondProblem}/submit", Solution(contest.ContestId, "bob goes on"))).StatusCode);
     }
@@ -396,7 +376,6 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
             var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);
             var client = await Api.Data.ClientForAsync(student);
             var route = $"/api/Problems/{contest.ProblemId}/submit";
-            // The submission already exists, so the parallel requests below are edits of one row.
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(route, Solution(contest.ContestId, "before"))).StatusCode);
 
             var edits = Enumerable.Range(0, 6)
@@ -408,8 +387,6 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
             Assert.Equal(HttpStatusCode.OK, (await removal).StatusCode);
             foreach (var edit in edits)
             {
-                // Decided before the removal: accepted. Decided after it: refused. Nothing else —
-                // in particular no server error and no deadlock.
                 var response = await edit;
                 Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Forbidden,
                     $"round {round}: unexpected {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
@@ -417,7 +394,6 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
                     Assert.Equal("NOT_CONTEST_PARTICIPANT", await response.ErrorCodeAsync());
             }
 
-            // Once the removal has been answered, nothing gets through any more.
             var after = await client.PostAsJsonAsync(route, Solution(contest.ContestId, "after"));
             Assert.Equal("NOT_CONTEST_PARTICIPANT", await after.ErrorCodeAsync());
             var rows = await Api.WithDbAsync(db => db.ProblemStudents
@@ -428,13 +404,11 @@ public class StudentRemovalTests(ApiFixture api) : ParticipationTestBase(api)
     }
 }
 
-/// <summary>BR-05, D-07: who may grade, independent of the student's membership.</summary>
 [Collection(ApiCollection.Name)]
 public class GradingAuthorizationTests(ApiFixture api) : ParticipationTestBase(api)
 {
     private sealed record Scenario(TestUser Creator, TestUser GroupTrainer, TestUser Student, TestContest Contest, int SubmissionId);
 
-    /// <summary>A contest created by one trainer, in a group led by another.</summary>
     private async Task<Scenario> ArrangeAsync(int startsInHours, int endsInHours)
     {
         var creator = await Api.Data.CreateUserAsync(Role.Trainer);
@@ -479,7 +453,6 @@ public class GradingAuthorizationTests(ApiFixture api) : ParticipationTestBase(a
         Assert.Equal(HttpStatusCode.Forbidden, refusedGrade.StatusCode);
         Assert.Equal(40, await Api.WithDbAsync(db => db.ProblemStudents.Where(x => x.Id == s.SubmissionId).Select(x => x.Score).SingleAsync()));
 
-        // A student can never grade.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await (await Api.Data.ClientForAsync(s.Student)).PutAsJsonAsync(Grade(s.SubmissionId), new { grade = 100 })).StatusCode);
     }
@@ -526,7 +499,6 @@ public class GradingAuthorizationTests(ApiFixture api) : ParticipationTestBase(a
         Assert.Equal("for removed", stored[removedSubmission].Feedback);
         Assert.Equal(40, stored[deactivatedSubmission].Score);
 
-        // The removed student can read the grade and feedback they received.
         var own = await (await (await Api.Data.ClientForAsync(removed)).GetAsync("/api/Problems/my/submissions")).Content.ReadAsStringAsync();
         Assert.Contains("for removed", own);
     }
@@ -547,7 +519,6 @@ public class GradingAuthorizationTests(ApiFixture api) : ParticipationTestBase(a
     }
 }
 
-/// <summary>BR-13: students awaiting approval cannot be put into a group.</summary>
 [Collection(ApiCollection.Name)]
 public class GroupMembershipTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -590,8 +561,8 @@ public class GroupMembershipTests(ApiFixture api) : ParticipationTestBase(api)
             Assert.Contains(pending.StudentId.ToString()!, await response.Content.ReadAsStringAsync());
         }
         Assert.Equal(0, await MembershipCountAsync(groupId, pending));
-        Assert.Equal(0, await MembershipCountAsync(groupId, accepted)); // the batch is refused as a whole
-        Assert.Equal(1, await MembershipCountAsync(groupId, existing)); // existing memberships untouched
+        Assert.Equal(0, await MembershipCountAsync(groupId, accepted));
+        Assert.Equal(1, await MembershipCountAsync(groupId, existing));
     }
 
     [Fact]
@@ -609,7 +580,6 @@ public class GroupMembershipTests(ApiFixture api) : ParticipationTestBase(api)
     }
 }
 
-/// <summary>Archiving: not while running; allowed and non-destructive for cancelled contests.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestArchiveTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -630,7 +600,6 @@ public class ContestArchiveTests(ApiFixture api) : ParticipationTestBase(api)
             Assert.Equal(HttpStatusCode.Conflict, direct.StatusCode);
             Assert.Equal("CONTEST_RUNNING", await direct.ErrorCodeAsync());
 
-            // Deleting the group would archive its contests: refused as well.
             var viaGroup = await caller.DeleteAsync($"/Group/{contest.GroupId}");
             Assert.Equal(HttpStatusCode.Conflict, viaGroup.StatusCode);
             Assert.Equal("CONTEST_RUNNING", await viaGroup.ErrorCodeAsync());
@@ -641,15 +610,14 @@ public class ContestArchiveTests(ApiFixture api) : ParticipationTestBase(api)
         Assert.Equal(1, await MembershipCountAsync(contest.GroupId, student));
         Assert.Equal(1, await Api.WithDbAsync(db => db.ProblemStudents.CountAsync(ps => ps.ContestId == contest.ContestId)));
 
-        // The approved way to stop it is to cancel it; then it can be archived.
         var manager = await Api.Data.ClientForAsync(trainer);
         Assert.Equal(HttpStatusCode.OK, (await manager.PostAsync($"/Contest/{contest.ContestId}/cancel", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await manager.DeleteAsync($"/Contest/{contest.ContestId}")).StatusCode);
     }
 
     [Theory]
-    [InlineData(1, 2)]    // upcoming
-    [InlineData(-3, -1)]  // ended
+    [InlineData(1, 2)]
+    [InlineData(-3, -1)]
     public async Task Upcoming_and_ended_contests_are_archived_as_before(int startsInHours, int endsInHours)
     {
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
@@ -674,14 +642,12 @@ public class ContestArchiveTests(ApiFixture api) : ParticipationTestBase(api)
         await manager.PostAsync($"/Contest/{contest.ContestId}/cancel", null);
         var cancelled = await LoadAsync(contest.ContestId);
 
-        // Editing a cancelled contest is refused; an unrelated trainer cannot archive it.
         Assert.Equal("CONTEST_CANCELLED", await (await manager.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { title = "x" })).ErrorCodeAsync());
         Assert.Equal(HttpStatusCode.Forbidden,
             (await (await Api.Data.ClientForAsync(await Api.Data.CreateUserAsync(Role.Trainer))).DeleteAsync($"/Contest/{contest.ContestId}")).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await manager.DeleteAsync($"/Contest/{contest.ContestId}")).StatusCode);
 
-        // Non-destructive: the row, its cancellation and all work are still there.
         var archived = await LoadAsync(contest.ContestId);
         Assert.True(archived.IsDeleted);
         Assert.Equal(ContestStatus.Cancelled, archived.Status);
@@ -692,7 +658,6 @@ public class ContestArchiveTests(ApiFixture api) : ParticipationTestBase(api)
         Assert.Equal(55, submission.Score);
         Assert.Equal("kept", submission.Feedback);
 
-        // Hidden from the listings; no way to edit, cancel again or reactivate.
         var list = await (await manager.GetAsync("/Contest")).ReadJsonAsync();
         Assert.DoesNotContain(list.EnumerateArray(), c => c.GetProperty("id").GetInt32() == contest.ContestId);
         Assert.Equal(HttpStatusCode.NotFound, (await manager.GetAsync($"/Contest/{contest.ContestId}")).StatusCode);
@@ -703,7 +668,6 @@ public class ContestArchiveTests(ApiFixture api) : ParticipationTestBase(api)
         Assert.Equal(ContestStatus.Cancelled, after.Status);
         Assert.Equal(cancelled.CancelledAt, after.CancelledAt);
 
-        // The student keeps their own record of it.
         var own = await (await (await Api.Data.ClientForAsync(student)).GetAsync("/api/Problems/my/submissions")).Content.ReadAsStringAsync();
         Assert.Contains(marker, own);
     }

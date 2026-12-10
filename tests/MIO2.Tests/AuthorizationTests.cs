@@ -5,7 +5,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>Role and ownership checks as they behave today.</summary>
 [Collection(ApiCollection.Name)]
 public class AuthorizationTests(ApiFixture api)
 {

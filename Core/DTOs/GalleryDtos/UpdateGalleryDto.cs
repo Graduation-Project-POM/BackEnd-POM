@@ -2,7 +2,6 @@ using System.ComponentModel.DataAnnotations;
 
 namespace MIO.Core.DTOs.GalleryDtos
 {
-    /// <summary>PUT /Gallery/{id}: the editable text of a gallery record (OD-74).</summary>
     public class UpdateGalleryDto
     {
         [MaxLength(200)]
@@ -12,7 +11,6 @@ namespace MIO.Core.DTOs.GalleryDtos
         public string? Description { get; set; }
     }
 
-    /// <summary>PATCH /Gallery/{id}/publication.</summary>
     public class GalleryPublicationDto
     {
         [Required]

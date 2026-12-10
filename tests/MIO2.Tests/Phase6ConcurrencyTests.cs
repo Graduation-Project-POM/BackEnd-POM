@@ -11,12 +11,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// One disposable database for the Phase 6 races, with READ_COMMITTED_SNAPSHOT on like
-/// PMO_Dev (the shared test database has it off, so both modes are exercised). Every write in
-/// it goes through the API, so after each race every stored counter of the whole database
-/// must equal a fresh recomputation by the independent oracle.
-/// </summary>
 public sealed class RaceHost : IAsyncLifetime
 {
     public PmoApiFactory Factory { get; } = new();
@@ -55,7 +49,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
 
     private static readonly HttpStatusCode[] NoServerError = [];
 
-    /// <summary>Starts every operation at the same moment and waits for all of them.</summary>
     private static async Task<HttpResponseMessage[]> RaceAsync(params Func<Task<HttpResponseMessage>>[] operations)
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -70,7 +63,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         Assert.True(allowed.Contains(response.StatusCode), $"{what}: unexpected {(int)response.StatusCode} {body}");
     }
 
-    /// <summary>After each race: every stored counter is fresh and no application lock is left.</summary>
     private async Task AssertConsistentAsync(string context)
     {
         (await P6.OracleAsync(F)).AssertAllStoredCounters(context);
@@ -83,7 +75,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
 
     private async Task<HttpClient> AdminAsync() => await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin));
 
-    // 1. Two bank submissions for the same student and problem.
     [Fact]
     public async Task Race01_two_bank_submissions_same_student_and_problem()
     {
@@ -101,7 +92,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 2. Bank submission and publication.  3. Publication and hiding.  4. Publication and deletion.
     [Fact]
     public async Task Race02_03_04_bank_submission_publication_hiding_and_deletion()
     {
@@ -126,7 +116,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 5. Two submissions affecting the same problem counter.
     [Fact]
     public async Task Race05_two_students_change_the_same_problem_counter()
     {
@@ -140,12 +129,11 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
                 () => a.PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = "a" }),
                 () => b.PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = "b" }));
             foreach (var x in r) await AssertAllowedAsync(x, "bank-submit", HttpStatusCode.OK);
-            Assert.Equal(2, await P6.SolvedCountAsync(F, problem));   // no lost update
+            Assert.Equal(2, await P6.SolvedCountAsync(F, problem));
             await AssertConsistentAsync($"race05 #{i}");
         }
     }
 
-    // 6. Contest submission and withdrawal.
     [Fact]
     public async Task Race06_contest_submission_and_withdrawal()
     {
@@ -170,7 +158,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 7. Contest submission and cancellation (Case A / Case B).
     [Fact]
     public async Task Race07_contest_submission_and_cancellation()
     {
@@ -188,15 +175,14 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertAllowedAsync(r[1], "cancel", HttpStatusCode.OK);
             await AssertAllowedAsync(r[0], "submit", HttpStatusCode.OK, HttpStatusCode.Conflict);
             var stored = await P6.Db(F, db => db.ProblemStudents.CountAsync(ps => ps.ContestId == contest.ContestId));
-            if (r[0].StatusCode == HttpStatusCode.OK) { caseA++; Assert.Equal(1, stored); }               // kept as history
+            if (r[0].StatusCode == HttpStatusCode.OK) { caseA++; Assert.Equal(1, stored); }
             else { caseB++; Assert.Equal("CONTEST_CANCELLED", await r[0].ErrorCodeAsync()); Assert.Equal(0, stored); }
-            Assert.Equal(0, await P6.SolvedCountAsync(F, contest.ProblemId));                              // either way: no contribution
+            Assert.Equal(0, await P6.SolvedCountAsync(F, contest.ProblemId));
             await AssertConsistentAsync($"race07 #{i}");
         }
         Assert.Equal(Repetitions, caseA + caseB);
     }
 
-    // 8. Contest submission and grading.  9. Grading and cancellation.
     [Fact]
     public async Task Race08_09_submission_grading_and_cancellation_of_the_same_student()
     {
@@ -218,7 +204,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
                 () => student.PostAsJsonAsync($"/api/Problems/{second}/submit", new { solutionText = "x", contestId = running.ContestId }),
                 () => trainer.PutAsJsonAsync($"/api/Problems/submissions/{toGrade}/grade", new { grade = i % 50 }),
                 () => trainer.PostAsync($"/Contest/{running.ContestId}/cancel", null),
-                // Same contest: an ended contest cannot be cancelled, grading proceeds.
                 () => trainer.PostAsync($"/Contest/{ended.ContestId}/cancel", null));
             await AssertAllowedAsync(r[0], "submit", HttpStatusCode.OK, HttpStatusCode.Conflict);
             await AssertAllowedAsync(r[1], "grade", HttpStatusCode.OK);
@@ -228,7 +213,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 10. Concurrent grading updates.
     [Fact]
     public async Task Race10_concurrent_grading_of_one_submission()
     {
@@ -251,7 +235,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 11. Two cancellation requests.  12. Cancellation affecting several students and problems.
     [Fact]
     public async Task Race11_12_double_cancellation_while_several_students_submit()
     {
@@ -291,7 +274,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 13. Problem deletion and an eligible submission.
     [Fact]
     public async Task Race13_problem_deletion_and_bank_submission()
     {
@@ -308,14 +290,13 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertAllowedAsync(r[1], "delete", HttpStatusCode.OK, HttpStatusCode.NoContent);
             await AssertAllowedAsync(r[0], "submit", HttpStatusCode.OK, HttpStatusCode.NotFound);
             var row = await P6.Db(F, db => db.Problems.Where(p => p.ID == problem).Select(p => new { p.IsDeleted }).SingleOrDefaultAsync());
-            if (r[0].StatusCode == HttpStatusCode.OK) { kept++; Assert.NotNull(row); Assert.True(row!.IsDeleted); }   // kept, soft-deleted
+            if (r[0].StatusCode == HttpStatusCode.OK) { kept++; Assert.NotNull(row); Assert.True(row!.IsDeleted); }
             else { removed++; Assert.Equal(0, await P6.Db(F, db => db.ProblemBankSubmissions.CountAsync(b => b.ProblemId == problem))); }
             await AssertConsistentAsync($"race13 #{i}");
         }
         Assert.Equal(Repetitions, kept + removed);
     }
 
-    // 14. Account deletion and submission creation.  15. Deactivation and submission creation.
     [Fact]
     public async Task Race14_15_account_deletion_or_deactivation_and_submission()
     {
@@ -342,12 +323,11 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             if (!deactivate && r[1].StatusCode == HttpStatusCode.OK)
                 Assert.Equal(0, await P6.Db(F, db => db.ProblemBankSubmissions.CountAsync(b => b.ProblemId == problem)));
             if (!deactivate && r[0].StatusCode == HttpStatusCode.OK)
-                Assert.Equal(HttpStatusCode.Conflict, r[1].StatusCode);   // history blocks deletion
+                Assert.Equal(HttpStatusCode.Conflict, r[1].StatusCode);
             await AssertConsistentAsync($"race14-15 #{i}");
         }
     }
 
-    // 16. Deactivation and group membership creation.  17. Role change and statistics access.
     [Fact]
     public async Task Race16_17_deactivation_membership_and_role_change_with_statistics_reads()
     {
@@ -381,7 +361,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
     }
 
-    // 18. Counter repair and concurrent writes.
     [Fact]
     public async Task Race18_counter_repair_alongside_normal_writes()
     {
@@ -396,7 +375,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         {
             var problem = await Data.CreateProblemAsync(trainer);
             await P6.BankSubmitAsync(clients[0], problem);
-            // Wrong values the repair has to fix while other writes go on.
             var ids = users.Select(u => u.StudentId!.Value).ToList();
             await P6.Db(F, db => db.Students.Where(s => ids.Contains(s.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.ProblemSolved, 999)));
             await P6.Db(F, db => db.Problems.Where(p => p.ID == problem).ExecuteUpdateAsync(u => u.SetProperty(p => p.SolvedCount, 999)));
@@ -408,14 +386,12 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
                 () => clients[2].PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = "y" }));
             foreach (var x in r) await AssertAllowedAsync(x, "bank-submit", HttpStatusCode.OK);
             Assert.True(await repair is CounterReconciliation.ExitOk or CounterReconciliation.ExitRepairFailed, output.ToString());
-            // A repair that raced a write may report a value that changed under it; a second run settles it.
             if (await repair != CounterReconciliation.ExitOk)
                 Assert.Equal(CounterReconciliation.ExitOk, await CounterReconciliation.RunAsync(args, new StringWriter()));
             await AssertConsistentAsync($"race18 #{i}");
         }
     }
 
-    // 19. Several operations taking overlapping student and problem locks.
     [Fact]
     public async Task Race19_overlapping_student_and_problem_locks()
     {
@@ -456,7 +432,6 @@ public class Phase6ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
     }
 }
 
-/// <summary>Race 20: a statistics lock that cannot be acquired in time rolls the change back.</summary>
 public class Phase6LockTimeoutTests
 {
     private sealed class ShortTimeoutFactory : PmoApiFactory
@@ -503,7 +478,6 @@ public class Phase6LockTimeoutTests
                     await transaction.RollbackAsync();
                 }
 
-                // Nothing was written, and the refused request left no lock behind.
                 Assert.Equal(0, await P6.Db(factory, db => db.ProblemBankSubmissions.CountAsync(b => b.ProblemId == problem)));
                 Assert.Equal(HttpStatusCode.OK, (await student.PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = "x" })).StatusCode);
                 (await P6.OracleAsync(factory)).AssertAllStoredCounters($"timeout #{i}");

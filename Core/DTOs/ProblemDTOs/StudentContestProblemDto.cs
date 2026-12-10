@@ -2,9 +2,6 @@
 
 namespace MIO.Core.DTOs.ProblemDTOs;
 
-// A contest problem together with the current student's submission + grade
-// (if any). Powers the student's contest view: solve while running, read-only
-// results/marks after it ends.
 public class StudentContestProblemDto
 {
     public int ProblemId { get; set; }

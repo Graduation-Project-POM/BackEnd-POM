@@ -10,12 +10,6 @@ using MIO.Core.Settings;
 
 namespace MIO.Infrastructure.Services
 {
-    /// <summary>
-    /// One delivery attempt through one provider: Brevo's HTTPS API, SMTP (STARTTLS on 587 or
-    /// TLS on 465, never unencrypted), or a pickup folder for local tests. Every outcome is
-    /// classified (sent / certainly not sent / unknown / refused) so the outbox can decide what is
-    /// safe to do next. Nothing logged here contains an address, a link, the content or a secret.
-    /// </summary>
     public class EmailService : IEmailService
     {
         public const string BrevoHttpClient = "brevo";
@@ -49,7 +43,6 @@ namespace MIO.Infrastructure.Services
 
         public async Task<EmailDeliveryResult> DeliverAsync(OutgoingEmail message, string provider, CancellationToken cancellationToken)
         {
-            // A recipient that does not parse (e.g. one carrying line breaks) is refused before any connection.
             if (!MailboxAddress.TryParse(message.To, out var recipient) || recipient.Address.Contains('\r') || recipient.Address.Contains('\n'))
                 return EmailDeliveryResult.Rejected(provider, "invalid-recipient");
             if (string.IsNullOrWhiteSpace(_settings.SenderEmail) && provider != EmailSettings.ProviderPickup)
@@ -76,12 +69,9 @@ namespace MIO.Infrastructure.Services
             }
         }
 
-        // Bilingual like every account e-mail (AccountEmails.Accepted).
         public string AcceptedInMIOSubject() => AccountEmails.Accepted(string.Empty).Subject;
 
         public string AcceptedInMIOBody(string StudentName) => AccountEmails.Accepted(StudentName).Body;
-
-        // ── MIME (pickup and SMTP) ──────────────────────────────────────────────
 
         private MimeMessage BuildMime(OutgoingEmail message, MailboxAddress recipient)
         {
@@ -90,7 +80,6 @@ namespace MIO.Infrastructure.Services
             if (MailboxAddress.TryParse(_settings.ReplyTo, out var replyTo)) mime.ReplyTo.Add(replyTo);
             mime.To.Add(recipient);
             mime.Subject = message.Subject;
-            // Automatic, transactional: auto-responders should not answer it.
             mime.Headers.Add("Auto-Submitted", "auto-generated");
             mime.Body = new BodyBuilder { HtmlBody = message.Html, TextBody = message.Text }.ToMessageBody();
             return mime;
@@ -109,8 +98,6 @@ namespace MIO.Infrastructure.Services
             return EmailDeliveryResult.Delivered(EmailSettings.ProviderPickup, mime.MessageId);
         }
 
-        // ── SMTP ─────────────────────────────────────────────────────────────────
-
         private async Task<EmailDeliveryResult> SmtpAsync(OutgoingEmail message, MailboxAddress recipient, CancellationToken cancellationToken)
         {
             const string p = EmailSettings.ProviderSmtp;
@@ -121,7 +108,7 @@ namespace MIO.Infrastructure.Services
             var mime = BuildMime(message, recipient);
             var security = string.Equals(_settings.Smtp.Security, "SslOnConnect", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(_settings.Smtp.Host)
                 ? SecureSocketOptions.SslOnConnect
-                : SecureSocketOptions.StartTls;   // the encryption is required, never optional
+                : SecureSocketOptions.StartTls;
 
             using var smtp = new SmtpClient { Timeout = Math.Max(5, _settings.Smtp.TimeoutSeconds) * 1000 };
             try
@@ -135,32 +122,27 @@ namespace MIO.Infrastructure.Services
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                // Nothing was handed over before the session was established.
                 return EmailDeliveryResult.NotSent(p, "smtp-connect:" + ex.GetType().Name);
             }
 
             try
             {
                 var response = await smtp.SendAsync(mime, cancellationToken);
-                try { await smtp.DisconnectAsync(true, CancellationToken.None); } catch { /* already accepted */ }
+                try { await smtp.DisconnectAsync(true, CancellationToken.None); } catch { }
                 return EmailDeliveryResult.Delivered(p, Trim(response, 200));
             }
             catch (SmtpCommandException ex) when (ex.ErrorCode is SmtpErrorCode.RecipientNotAccepted or SmtpErrorCode.SenderNotAccepted or SmtpErrorCode.MessageNotAccepted)
             {
                 var code = (int)ex.StatusCode;
-                // The server answered with a refusal: certainly not delivered. 5xx is final, 4xx temporary.
                 return code >= 500
                     ? EmailDeliveryResult.Rejected(p, $"smtp-{ex.ErrorCode}-{code}")
                     : EmailDeliveryResult.NotSent(p, $"smtp-{ex.ErrorCode}-{code}");
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                // The message may have reached the server: unknown.
                 return EmailDeliveryResult.Ambiguous(p, "smtp-send:" + ex.GetType().Name);
             }
         }
-
-        // ── Brevo HTTPS API ──────────────────────────────────────────────────────
 
         private static readonly HttpClient SharedClient = new();
 
@@ -220,13 +202,11 @@ namespace MIO.Infrastructure.Services
                 var retryAfter = RetryAfterOf(response);
                 return status switch
                 {
-                    // Refused before anything was queued: certainly not sent.
                     401 => EmailDeliveryResult.NotSent(p, "brevo-401-unauthorized", TimeSpan.FromMinutes(15)),
                     402 => EmailDeliveryResult.NotSent(p, "brevo-402-quota", retryAfter ?? TimeSpan.FromHours(1)),
                     403 => EmailDeliveryResult.NotSent(p, "brevo-403-forbidden", TimeSpan.FromMinutes(15)),
                     429 => EmailDeliveryResult.NotSent(p, "brevo-429-rate-limited", retryAfter ?? TimeSpan.FromMinutes(1)),
                     400 or 404 or 413 or 422 => EmailDeliveryResult.Rejected(p, $"brevo-{status}"),
-                    // A server error may or may not have queued the message.
                     _ => EmailDeliveryResult.Ambiguous(p, $"brevo-{status}"),
                 };
             }

@@ -20,18 +20,14 @@ public class GroupController : ControllerBase
         _currentUser = currentUser;
     }
 
-    // GET /group
     [HttpGet]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult<IEnumerable<GroupResponseDto>>> GetAll([FromQuery] bool includeArchived = false)
     {
-        // Archived groups are left out unless asked for.
         var groups = await _groupService.GetAllAsync(includeArchived);
         return Ok(groups);
     }
 
-    // POST /group/5/archive — closes a group and keeps everything in it. This is how a
-    // group whose contests have results is retired; such a group can never be deleted.
     [HttpPost("{id:int}/archive")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> Archive(int id)
@@ -40,7 +36,6 @@ public class GroupController : ControllerBase
         return Ok(new { message = "Group archived" });
     }
 
-    // GET /group/my — groups the logged-in student is a member of.
     [HttpGet("my")]
     [Authorize(Roles = "Student")]
     public async Task<ActionResult<IEnumerable<GroupResponseDto>>> GetMyGroups()
@@ -49,7 +44,6 @@ public class GroupController : ControllerBase
         return Ok(groups);
     }
 
-    // GET /group/5
     [HttpGet("{id:int}")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult<GroupResponseDto>> GetById(int id)
@@ -58,7 +52,6 @@ public class GroupController : ControllerBase
         return Ok(group);
     }
 
-    // POST /group
     [HttpPost]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> Create(CreateGroupDto dto)
@@ -71,7 +64,6 @@ public class GroupController : ControllerBase
         });
     }
 
-    // PUT /group/5
     [HttpPut("{id}")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> Update(int id, UpdateGroupDto dto)
@@ -80,7 +72,6 @@ public class GroupController : ControllerBase
         return Ok(new { message = "Group updated successfully" });
     }
 
-    // DELETE /group/5
     [HttpDelete("{id}")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> Delete(int id)
@@ -89,12 +80,8 @@ public class GroupController : ControllerBase
         return Ok(new { message = "Group deleted successfully" });
     }
 
-    // ── Students ──────────────────────────────────────────────
-
-    // GET /group/5/students — members of the group may view its roster.
     [HttpGet("{id}/students")]
     [Authorize(Policy = "GroupMemberOrAdminOrTrainer")]
-    // 7-D13: the content depends on the caller's role (real names vs usernames); never cached.
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<IEnumerable<GroupStudentDto>>> GetStudents(int id)
     {
@@ -102,7 +89,6 @@ public class GroupController : ControllerBase
         return Ok(students);
     }
 
-    // POST /group/5/students
     [HttpPost("{id}/students")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> AddStudents(int id, AddStudentsToGroupDto dto)
@@ -112,7 +98,6 @@ public class GroupController : ControllerBase
     }
 
     
-    // DELETE /group/5/students/3
     [HttpDelete("{id}/students/{studentId}")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> RemoveStudent(int id, int studentId)
@@ -121,9 +106,6 @@ public class GroupController : ControllerBase
         return Ok(new { message = "Student removed from group successfully" });
     }
 
-    // ── Contests ─────────────────────────────────────────────
-
-    // GET /group/5/contests
     [HttpGet("{id}/contests")]
     [Authorize(Policy = "GroupMemberOrAdminOrTrainer")]
     public async Task<ActionResult<IEnumerable<GroupContestDto>>> GetContests(int id)
@@ -133,7 +115,6 @@ public class GroupController : ControllerBase
     }
 
     
-    // POST /group/5/contests
     [HttpPost("{id}/contests")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> AddContest(int id, AddContestToGroupDto dto)
@@ -142,7 +123,6 @@ public class GroupController : ControllerBase
         return Ok(new { message = "Contest added to group successfully" });
     }
 
-    // DELETE /group/5/contests/2
     [HttpDelete("{id}/contests/{contestId}")]
     [Authorize(Roles = "Admin,Trainer")]
     public async Task<ActionResult> RemoveContest(int id, int contestId)
@@ -151,10 +131,7 @@ public class GroupController : ControllerBase
         return Ok(new { message = "Contest removed from group successfully" });
     }
 
-    // GET /group/student/3/contests
     [HttpGet("student/{studentId}/contests")]
-    // Who may ask for which student is decided in the service (admin; the student
-    // themself; a trainer for students of their own groups).
     [Authorize(Roles = "Admin,Trainer,Student")]
     public async Task<ActionResult<IEnumerable<GroupContestDto>>> GetContestsForStudent(int studentId)
     {

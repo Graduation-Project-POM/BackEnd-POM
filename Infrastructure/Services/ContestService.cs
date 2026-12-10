@@ -41,18 +41,14 @@ public class ContestService:IContestService
             .Select(t => (int?)t.Id)
             .FirstOrDefaultAsync();
 
-        // Trainers own the contests they create; admins may also create (no owner).
         if (trainerId == null && !isAdmin)
         {
             throw new AppException($"You must be a Trainer to create a contest", StatusCodes.Status403Forbidden);
         }
 
-        // A contest must be assigned to a group on creation.
         if (createContestDTO.GroupId <= 0)
             throw new AppException("GROUP_REQUIRED", "A contest must be assigned to a group.", StatusCodes.Status400BadRequest);
 
-        // BUG-09 R3: the group is read and the contest linked under the group lock, so a
-        // simultaneous archival of the group cannot leave an archived group with a new contest.
         await using var transaction = await _dbContext.Database.BeginTransactionAsync();
         await _stats.LockGroupsAsync([createContestDTO.GroupId]);
 
@@ -64,8 +60,6 @@ public class ContestService:IContestService
         if (group.IsArchived)
             throw new AppException("GROUP_ARCHIVED", "This group is archived and can no longer be changed.", StatusCodes.Status409Conflict);
 
-        // Role-based enforcement: a trainer may only assign a contest to a group
-        // they own. Admins may assign to any group.
         if (!isAdmin && group.TrainerId != trainerId)
             throw new AppException("You can only assign contests to your own groups.", StatusCodes.Status403Forbidden);
 
@@ -73,7 +67,6 @@ public class ContestService:IContestService
         var endAt = createContestDTO.EndAt ?? default;
         EnsureValidDates(startAt, endAt);
 
-        // Unknown, deleted or (for a trainer) unavailable problems are rejected, not ignored.
         var problems = await ResolveAttachableProblemsAsync(createContestDTO.ProblemIds, [], isAdmin, trainerId);
 
         var contest = new Contest
@@ -81,7 +74,6 @@ public class ContestService:IContestService
             Title = createContestDTO.Title,
             Description = createContestDTO.Description,
             TrainerId = trainerId,
-            // The state is derived from the dates; a client-supplied status is ignored.
             Status = ContestStatus.Upcoming,
             Difficulty = createContestDTO.Difficulty,
             Problems = problems,
@@ -89,8 +81,6 @@ public class ContestService:IContestService
             EndAt = endAt
         };
 
-        // Create the contest and link it to the group in one transaction so the
-        // contest always appears inside its assigned group.
         _dbContext.Contests.Add(contest);
         _dbContext.GroupContests.Add(new GroupContest { Group = group, Contest = contest, AddDate = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime) });
         await _dbContext.SaveChangesAsync();
@@ -100,11 +90,6 @@ public class ContestService:IContestService
     }
     
 
-    /// <summary>
-    /// Direct enrollment is retired: taking part in a contest comes only from membership
-    /// of a group the contest is assigned to. Existing enrollment rows are kept as history
-    /// and grant nothing; no new ones are created.
-    /// </summary>
     public Task<AddStudentsToContestResponseDTO> AddStudentToContest(int contestId, AddStudentsToContestDTO dto) =>
         throw new AppException(
             "DIRECT_ENROLLMENT_RETIRED",
@@ -123,8 +108,6 @@ public class ContestService:IContestService
 
         var query = _dbContext.Contests.Where(c => !c.IsDeleted);
 
-        // A trainer sees only contests that belong to a group they own
-        // (linked via GroupContest → Group.TrainerId). Admins see all contests.
         if (!isAdmin)
             query = query.Where(c => _dbContext.GroupContests
                 .Any(gc => gc.ContestId == c.Id && gc.Group.TrainerId == trainerId));
@@ -200,15 +183,6 @@ public class ContestService:IContestService
     }
 
 
-    /// <summary>
-    /// P6-D07: one row per actual participant (a student with a submission in the contest)
-    /// and per legacy enrollment row. ProblemSolved and Score are always computed from the
-    /// contest's own submissions — the legacy ContestStudents counters are kept in the
-    /// database but are never returned as results. A legacy row without a submission is
-    /// listed with zero values and IsParticipant = false; it makes nobody a participant.
-    /// The values are the contest's own historical results, so a cancelled contest still
-    /// shows them here (they do not count in any global statistic).
-    /// </summary>
     public async Task<ContestsStudentsResponseDTO> GetContestsStudents(int contestId)
     {
         if (!await _dbContext.Contests.AnyAsync(c => c.Id == contestId && !c.IsDeleted))
@@ -253,11 +227,6 @@ public class ContestService:IContestService
         };
     }
 
-    /// <summary>
-    /// Each participant's result in one contest, from its own submissions: distinct problems
-    /// submitted and the sum of their grades. Every submission of the contest counts, also to
-    /// a problem removed from the contest later (P6-D10). One grouped query.
-    /// </summary>
     private async Task<Dictionary<int, (int Solved, int Points)>> ContestResultsAsync(int contestId) =>
         (await _dbContext.ProblemStudents
             .Where(ps => ps.ContestId == contestId)
@@ -278,8 +247,6 @@ public class ContestService:IContestService
         if (!exists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
-        // Only an admin or the trainer who created a problem may edit it; other
-        // trainers who can see the contest get read-only access.
         var isAdmin = _currentUser.Role == "Admin";
         int? myTrainerId = null;
         if (_currentUser.Role == "Trainer")
@@ -323,20 +290,11 @@ public class ContestService:IContestService
         if (!contestExists)
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
 
-        // Two different entitlements:
-        //  - eligible now (member of the contest's group): the whole contest;
-        //  - not eligible any more, but took part earlier: only their own history, i.e.
-        //    the problems they submitted to, with their own submission, grade and feedback.
         var eligible = await _access.IsEligibleAsync(contestId, studentId.Value);
         var ownHistoryOnly = !eligible && await _access.HasParticipatedAsync(contestId, studentId.Value);
         if (!eligible && !ownHistoryOnly)
             throw new AppException("You are not enrolled in a group for this contest", StatusCodes.Status403Forbidden);
 
-        // Statements become visible to students when the contest starts (UTC, start
-        // inclusive) and stay available afterwards. Before that nothing is returned.
-        // A contest cancelled before it started never shows its statements; one cancelled
-        // after it started stays available for review. A cancelled contest without a
-        // recorded cancellation time is treated conservatively (not shown).
         var timing = await _dbContext.Contests
             .Where(c => c.Id == contestId)
             .Select(c => new { c.Status, c.StartAt, c.CancelledAt })
@@ -352,7 +310,6 @@ public class ContestService:IContestService
             .ToListAsync();
 
         var problemIds = problems.Select(p => p.ID).ToList();
-        // Only this contest's submissions: the same problem may also appear in other contests.
         var subs = await _dbContext.ProblemStudents
             .Where(ps => ps.ContestId == contestId && ps.StudentId == studentId && problemIds.Contains(ps.ProblemId))
             .ToListAsync();
@@ -398,9 +355,6 @@ public class ContestService:IContestService
             throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
         var cancelled = ContestLifecycle.IsCancelled(contest.Status);
 
-        // Who may look at the leaderboard is a question of its own: a student who is
-        // eligible for the contest right now, or staff who manage it. Having taken part
-        // earlier is not enough — a student removed from the group loses this view.
         if (_access.IsStudent)
         {
             var studentId = await _dbContext.Students
@@ -416,18 +370,10 @@ public class ContestService:IContestService
             throw new AppException("You are not authorized to view this leaderboard", StatusCodes.Status403Forbidden);
         }
 
-        // P6-D13: a contest cancelled after its start keeps its leaderboard as a read-only
-        // historical result for the same viewers. One cancelled before it started (or at an
-        // unknown time) shows students nothing, like its statements.
         if (_access.IsStudent && cancelled &&
             !ContestLifecycle.WasCancelledAfterStart(contest.Status, contest.StartAt, contest.CancelledAt))
             return new List<ContestLeaderboardEntryDTO>();
 
-        // The leaderboard lists the contest's participants: every student who submitted
-        // at least one solution in it, once each. Members who never submitted are not
-        // listed; a participant who was later removed from the group or deactivated is.
-        // Scores come from the contest's own submissions (all of them, P6-D10) — never from
-        // the legacy ContestStudents counters, and never filtered by the global ranking pool.
         var results = await ContestResultsAsync(contestId);
         if (results.Count == 0)
             return new List<ContestLeaderboardEntryDTO>();
@@ -440,7 +386,6 @@ public class ContestService:IContestService
             .Select(s => new { s.StudentId, s.FirstName, s.LastName, Score = results[s.StudentId].Points })
             .ToList();
 
-        // Ties share a rank; names (then id) only fix the order in which tied rows are shown.
         var rows = participants
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.FirstName)
@@ -455,7 +400,6 @@ public class ContestService:IContestService
         foreach (var r in rows)
         {
             seen++;
-            // Standard "1224" ranking: ties share the higher rank.
             if (lastScore == null || r.Score != lastScore)
             {
                 rank = seen;
@@ -487,10 +431,6 @@ public class ContestService:IContestService
         if (trainerId == null && !isAdmin)
             throw new AppException("You must be a Trainer to update a contest", StatusCodes.Status403Forbidden);
 
-        // BUG-09 R4: the whole edit is one transaction under the contest lock (exclusive), the
-        // same lock cancellation, linking to a group and every submission take. The contest, its
-        // state, problems and group are read under the lock, so a simultaneous edit, move or
-        // cancellation cannot interleave, and a failure at any point leaves nothing changed.
         await using var transaction = await _dbContext.Database.BeginTransactionAsync();
         await _stats.LockContestAsync(contestId, exclusive: true);
 
@@ -504,31 +444,23 @@ public class ContestService:IContestService
         if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
             throw new AppException("You are not authorized to update this contest", StatusCodes.Status403Forbidden);
 
-        // Judged on the contest as stored, before this request changes anything.
         var state = ContestLifecycle.GetStatus(contest, _time.GetUtcNow().UtcDateTime);
 
-        // Cancellation is terminal: nothing can be changed, and it cannot be undone.
         if (state == ContestStatus.Cancelled)
             throw ContestCancelled();
 
-        // Once a contest has ended it is read-only — no field (title, description,
-        // dates, problems) may be changed by anyone, including admins.
         if (state == ContestStatus.Ended)
             throw new AppException(
                 "CONTEST_ENDED",
                 "This contest has ended and can no longer be edited.",
                 StatusCodes.Status403Forbidden);
 
-        // The state is derived from the dates. The only state a user can set is
-        // "cancelled", and that has its own action.
         if (dto.Status == ContestStatus.Cancelled)
             throw new AppException(
                 "USE_CANCEL_ACTION",
                 "A contest is cancelled with the cancel action, not by editing its status.",
                 StatusCodes.Status400BadRequest);
 
-        // 7-D5 (BUG-18): an omitted or null title keeps the current one; an empty or
-        // whitespace-only title is refused instead of being silently ignored.
         if (dto.Title != null && string.IsNullOrWhiteSpace(dto.Title))
             throw new AppException(
                 "TITLE_REQUIRED",
@@ -542,8 +474,6 @@ public class ContestService:IContestService
             await transaction.CommitAsync();
             return await BuildContestDtoAsync(contest);
         }
-
-        // ── Upcoming: everything may still change ─────────────────────────────
 
         ApplyTitleAndDescription(contest, dto);
 
@@ -559,9 +489,6 @@ public class ContestService:IContestService
         if (dto.StartAt.HasValue || dto.EndAt.HasValue)
             EnsureValidDates(contest.StartAt, contest.EndAt);
 
-        // Move the contest to another group. A contest belongs to exactly one group,
-        // so the old link is replaced. Participants are derived from the group's
-        // members, so they follow the contest to its new group.
         if (dto.GroupId.HasValue && dto.GroupId.Value > 0)
         {
             var newGroup = await _dbContext.Groups.FirstOrDefaultAsync(g => g.Id == dto.GroupId.Value);
@@ -580,9 +507,6 @@ public class ContestService:IContestService
 
             if (links.Count != 1 || links[0].GroupId != newGroup.Id)
             {
-                // BUG-09 R3/R4: a move takes the locks of the old and the new group (ascending, after
-                // the contest lock) and checks the target's archived state again under them, so it
-                // is serialized with that group's archival and with other links to it.
                 await _stats.LockGroupsAsync(links.Select(l => l.GroupId).Append(newGroup.Id));
                 if (await _dbContext.Groups.AnyAsync(g => g.Id == newGroup.Id && g.IsArchived))
                     throw new AppException("GROUP_ARCHIVED", "This group is archived and can no longer be changed.", StatusCodes.Status409Conflict);
@@ -598,12 +522,9 @@ public class ContestService:IContestService
         List<int> removedProblemIds = [];
         if (dto.ProblemIds != null)
         {
-            // Problems already in the contest stay as they are; only additions are checked.
             var alreadyAttached = contest.Problems.Select(p => p.ID).ToList();
             var problems = await ResolveAttachableProblemsAsync(dto.ProblemIds, alreadyAttached, isAdmin, trainerId);
 
-            // Soft-deleted problems are invisible to the editor, so they never appear in
-            // the requested list; keep their links so their submissions keep counting.
             var keptDeleted = contest.Problems.Where(p => p.IsDeleted).ToList();
 
             removedProblemIds = contest.Problems
@@ -615,24 +536,14 @@ public class ContestService:IContestService
             contest.Problems = problems.Concat(keptDeleted).ToList();
         }
 
-        // A change to the problem list moves no statistic (P6-D10): submissions belong to
-        // their contest, and a problem removed later keeps counting. (The former per-row
-        // recomputation of the legacy ContestStudents counters is gone; see PERF-03.)
         await _dbContext.SaveChangesAsync();
 
-        // Problems created inside a contest (not bank problems) only exist for
-        // that contest. Once unlinked they are unreachable from the UI but would
-        // still hold their title, blocking a new problem with the same name.
         await DeleteOrphanedContestProblemsAsync(removedProblemIds);
 
         await transaction.CommitAsync();
         return await BuildContestDtoAsync(contest);
     }
 
-    /// <summary>
-    /// 7-D5 (BUG-18): title — omitted/null keeps it (an empty one was refused above);
-    /// description — omitted/null keeps it, an explicit empty (or whitespace-only) value clears it.
-    /// </summary>
     private static void ApplyTitleAndDescription(Contest contest, UpdateContestDTO dto)
     {
         if (dto.Title != null)
@@ -642,11 +553,6 @@ public class ContestService:IContestService
             contest.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description;
     }
 
-    /// <summary>
-    /// While a contest is running only its title, its description and a later end time
-    /// may change. A request may repeat the current values of the other fields (clients
-    /// send the whole form); any real change to them is refused and nothing is saved.
-    /// </summary>
     private async Task ApplyRunningContestChangesAsync(Contest contest, UpdateContestDTO dto)
     {
         var locked = new List<string>();
@@ -690,11 +596,6 @@ public class ContestService:IContestService
             contest.EndAt = dto.EndAt.Value;
     }
 
-    /// <summary>
-    /// Cancels an upcoming or running contest. Cancellation is permanent: it cannot be
-    /// undone, and the contest accepts no further submissions, changes or grading.
-    /// Existing submissions, grades and feedback are left untouched.
-    /// </summary>
     public async Task<ContestDTO> CancelContest(int contestId)
     {
         var isAdmin = _currentUser.Role == "Admin";
@@ -719,23 +620,15 @@ public class ContestService:IContestService
 
         EnsureCancellable(contest);
 
-        // P6-D03/D04 and §24: the cancellation and the removal of the contest's contribution
-        // to every statistic happen in one transaction. The contest lock (exclusive) waits for
-        // submissions, withdrawals and gradings in progress in this contest and keeps new ones
-        // out until the cancellation is committed, after which they see it cancelled.
         await using (var transaction = await _dbContext.Database.BeginTransactionAsync())
         {
             await _stats.LockContestAsync(contestId, exclusive: true);
 
-            // Re-read under the lock: a concurrent cancellation, archival or end may have won.
             await _dbContext.Entry(contest).ReloadAsync();
             if (_dbContext.Entry(contest).State == EntityState.Detached || contest.IsDeleted)
                 throw new AppException($"Contest with ID {contestId} not found", StatusCodes.Status404NotFound);
             EnsureCancellable(contest);
 
-            // Everyone and everything the contest's submissions count for — taken from the
-            // submissions themselves, not from the current problem list (a submission may be
-            // to a problem removed from the contest later). Stable under the contest lock.
             var studentIds = await _dbContext.ProblemStudents
                 .Where(ps => ps.ContestId == contestId).Select(ps => ps.StudentId).Distinct().ToListAsync();
             var problemIds = await _dbContext.ProblemStudents
@@ -746,7 +639,6 @@ public class ContestService:IContestService
             contest.CancelledAt = _time.GetUtcNow().UtcDateTime;
             await _dbContext.SaveChangesAsync();
 
-            // Submissions, grades and feedback stay untouched; only the counters change.
             await _stats.RecomputeAsync(studentIds, problemIds);
             await transaction.CommitAsync();
         }
@@ -809,8 +701,6 @@ public class ContestService:IContestService
         if (trainerId == null && !isAdmin)
             throw new AppException("You must be a Trainer to delete a contest", StatusCodes.Status403Forbidden);
 
-        // BUG-09 R4: archival is serialized with edits, moves, cancellation and linking to a
-        // group (contest lock, exclusive); the contest is read under the lock.
         await using var transaction = await _dbContext.Database.BeginTransactionAsync();
         await _stats.LockContestAsync(contestId, exclusive: true);
 
@@ -823,46 +713,31 @@ public class ContestService:IContestService
         if (!isAdmin && !await CanTrainerManageContestAsync(contestId, contest.TrainerId, trainerId))
             throw new AppException("You are not authorized to delete this contest", StatusCodes.Status403Forbidden);
 
-        // A running contest is stopped by cancelling it, never by archiving it. Upcoming,
-        // ended and cancelled contests can be archived as before.
         if (ContestLifecycle.GetStatus(contest, _time.GetUtcNow().UtcDateTime) == ContestStatus.Running)
             throw new AppException(
                 "CONTEST_RUNNING",
                 "A running contest cannot be archived. If it has to be stopped, cancel it.",
                 StatusCodes.Status409Conflict);
 
-        // Archive (soft-delete) instead of removing the row: the contest disappears
-        // from every list (queries exclude IsDeleted), but its submissions, grades,
-        // participants and problem links stay intact and linked to it.
         contest.IsDeleted = true;
         contest.DeletedAt = _time.GetUtcNow().UtcDateTime;
         await _dbContext.SaveChangesAsync();
         await transaction.CommitAsync();
     }
 
-    /// <summary>
-    /// Deletes contest-only problems (IsBankProblem = false) from the given ids
-    /// that are no longer attached to any contest.
-    /// </summary>
     private async Task DeleteOrphanedContestProblemsAsync(IReadOnlyCollection<int> problemIds)
     {
         if (problemIds.Count == 0) return;
 
-        // p.Contests includes archived contests, so a problem still linked to one is
-        // not an orphan. Problems with any submission are kept so no student work or
-        // grade is ever deleted with them.
         var orphans = await _dbContext.Problems
             .Where(p => problemIds.Contains(p.ID) && !p.IsBankProblem && !p.Contests.Any() &&
                         !_dbContext.ProblemStudents.Any(ps => ps.ProblemId == p.ID) &&
                         !_dbContext.ProblemBankSubmissions.Any(b => b.ProblemId == p.ID) &&
-                        // The root of a version lineage is kept for its versions.
                         !_dbContext.Problems.Any(v => v.OriginProblemId == p.ID))
             .ToListAsync();
 
         if (orphans.Count == 0) return;
 
-        // Only problems without any submission are removed, so no counter can change
-        // (BUG-21: the former recomputation of "affected students" here never found anyone).
         _dbContext.Problems.RemoveRange(orphans);
         await _dbContext.SaveChangesAsync();
     }
@@ -882,11 +757,6 @@ public class ContestService:IContestService
                 StatusCodes.Status400BadRequest);
     }
 
-    /// <summary>
-    /// Loads the problems requested for a contest. Ids that do not exist, are deleted, or
-    /// (for a trainer) are neither the trainer's own nor published bank problems are
-    /// rejected together in one error. Problems already attached are left untouched.
-    /// </summary>
     private async Task<List<Problem>> ResolveAttachableProblemsAsync(
         IEnumerable<int> requestedIds, IReadOnlyCollection<int> alreadyAttachedIds, bool isAdmin, int? trainerId)
     {

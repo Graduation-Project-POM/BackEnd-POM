@@ -24,7 +24,7 @@ public class MigrationTests(ApiFixture api)
             (await db.Database.GetAppliedMigrationsAsync()).ToList(),
             (await db.Database.GetPendingMigrationsAsync()).ToList()));
 
-        Assert.Equal(58, all.Count); // 54 up to M-10, plus M-07, M-08 and M-12 (Phase 5, approved), plus AddEmailOutbox (approved 2026-12-09)
+        Assert.Equal(58, all.Count);
         Assert.Equal(all, applied);
         Assert.Empty(pending);
     }
@@ -55,7 +55,6 @@ public class DependencyInjectionTests(ApiFixture api)
             Assert.NotNull(ActivatorUtilities.CreateInstance(scope.ServiceProvider, controller));
     }
 
-    /// <summary>BUG-01 (fixed in Phase 5, OD-16 repair): the gallery service is registered.</summary>
     [Fact]
     public void BUG01_fixed_gallery_controller_and_service_can_be_created()
     {
@@ -81,9 +80,6 @@ public class StartupTaskTests(ApiFixture api)
     [Fact]
     public async Task Startup_never_creates_an_administrator_even_with_the_former_seed_settings()
     {
-        // ARCH-06 (7-D7 B): start-up writes nothing. The first administrator is created only by the
-        // seed-admin command (Phase7SeedAdminCliTests covers: no fallback password, short password
-        // refused, creation and sign-in, never reset or duplicated).
         var admins = await api.WithDbAsync(db => db.Users.CountAsync(u => u.UserName == AdminBootstrap.AdminUserName));
         var users = await api.WithDbAsync(db => db.Users.CountAsync());
 
@@ -100,8 +96,6 @@ public class StartupTaskTests(ApiFixture api)
     [Fact]
     public async Task Startup_never_creates_a_profile_for_an_incomplete_account()
     {
-        // Until Phase 4 a start-up task created an accepted profile for such accounts.
-        // Now start-up only reports them; an administrator has to complete them.
         var student = await api.Data.CreateUserAsync(Role.Student, withProfile: false);
         var trainer = await api.Data.CreateUserAsync(Role.Trainer, withProfile: false);
 

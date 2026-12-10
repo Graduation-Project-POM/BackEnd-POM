@@ -14,10 +14,8 @@ public sealed record TestUser(int UserId, string UserName, string Email, Role Ro
 
 public sealed record TestContest(int ContestId, int GroupId, int ProblemId);
 
-/// <summary>Creates synthetic data directly in the test database and signs users in.</summary>
 public sealed class TestData(PmoApiFactory factory)
 {
-    // Argon2 is deliberately slow; hash the shared test password once per run.
     private static readonly Lazy<(byte[] Hash, byte[] Salt)> PasswordHash = new(() =>
     {
         Security.CreatePasswordHash(TestSecrets.UserPassword, out var hash, out var salt);
@@ -35,8 +33,6 @@ public sealed class TestData(PmoApiFactory factory)
         return await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
-    /// <param name="verified">The synthetic owner "confirmed" the address (the normal case for a usable account).</param>
-    /// <param name="exempt">A legacy account from before verification existed: usable, never verified.</param>
     public async Task<TestUser> CreateUserAsync(Role role, bool accepted = true, bool active = true, bool withProfile = true,
         bool verified = true, bool exempt = false)
     {
@@ -90,7 +86,7 @@ public sealed class TestData(PmoApiFactory factory)
 
     public Task<int> CreateGroupAsync(TestUser? trainer, params TestUser[] students) => Db(async db =>
     {
-        var today = DateOnly.FromDateTime(factory.Clock.UtcNow);   // entities have no date initializers (BUG-20)
+        var today = DateOnly.FromDateTime(factory.Clock.UtcNow);
         var group = new Group { Name = Unique("group"), TrainerId = trainer?.TrainerId, StartDate = today };
         db.Groups.Add(group);
         await db.SaveChangesAsync();
@@ -126,7 +122,6 @@ public sealed class TestData(PmoApiFactory factory)
             return problem.ID;
         });
 
-    /// <summary>A contest owned by <paramref name="trainer"/>, linked to a new group of the given students.</summary>
     public async Task<TestContest> CreateContestAsync(
         TestUser trainer, TimeSpan startsIn, TimeSpan endsIn,
         ContestStatus status = ContestStatus.Upcoming, int? problemId = null, params TestUser[] students)
@@ -181,8 +176,6 @@ public sealed class TestData(PmoApiFactory factory)
             return submission.Id;
         });
 
-    // ── Signing in ────────────────────────────────────────────────────────
-
     public async Task<HttpResponseMessage> LoginRawAsync(string userName, string password)
     {
         var client = factory.CreateApiClient();
@@ -198,7 +191,6 @@ public sealed class TestData(PmoApiFactory factory)
         return await response.ReadJsonAsync();
     }
 
-    /// <summary>An HTTP client signed in as the user (through the real login endpoint).</summary>
     public async Task<HttpClient> ClientForAsync(TestUser user)
     {
         var login = await LoginAsync(user);
@@ -220,7 +212,6 @@ public static class HttpTestExtensions
         return document.RootElement.Clone();
     }
 
-    /// <summary>The API error code ({ status, code, message }), or null when the body has none.</summary>
     public static async Task<string?> ErrorCodeAsync(this HttpResponseMessage response)
     {
         var text = await response.Content.ReadAsStringAsync();
@@ -239,7 +230,6 @@ public static class HttpTestExtensions
     }
 }
 
-/// <summary>Marks a test that pins behaviour the audit classified as a defect.</summary>
 public static class KnownDefect
 {
     public const string Trait = "KnownDefect";

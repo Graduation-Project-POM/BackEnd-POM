@@ -13,23 +13,16 @@ namespace MIO.Infrastructure.Services
             
             var newSalt = RandomNumberGenerator.GetBytes(16);
 
-            // Bounded by PasswordHashGate on every path (PERF-04).
             hash = PasswordHashGate.Hash(() => new Argon2id(Encoding.UTF8.GetBytes(password))
             {
                 Salt = newSalt,
-                DegreeOfParallelism = 4, // CPU threads
-                MemorySize = 65536,      // 64 MB
-                Iterations = 4           // time cost
-            }.GetBytes(32)); // 256-bit hash
+                DegreeOfParallelism = 4,
+                MemorySize = 65536,
+                Iterations = 4
+            }.GetBytes(32));
             salt = newSalt;
         }
 
-        // Random password for accounts created without one. Cryptographically
-        // random (RandomNumberGenerator), 16 characters, and always contains an
-        // upper-case letter, a lower-case letter, a digit and a symbol, so it
-        // satisfies the password rules (min. 8 characters) with room to spare.
-        // Look-alike characters (O/0, l/1/I) are left out so it can be read
-        // aloud or copied by hand.
         public static string GenerateRandomPassword(int length = 16)
         {
             const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -46,7 +39,6 @@ namespace MIO.Infrastructure.Services
             for (var i = 4; i < length; i++)
                 chars[i] = all[RandomNumberGenerator.GetInt32(all.Length)];
 
-            // Fisher–Yates shuffle so the guaranteed classes aren't always first.
             for (var i = length - 1; i > 0; i--)
             {
                 var j = RandomNumberGenerator.GetInt32(i + 1);
@@ -58,7 +50,6 @@ namespace MIO.Infrastructure.Services
 
         public static bool VerifyPasswordHash(string password, byte[] storedHash, byte[] storedSalt)
         {
-            // Bounded by PasswordHashGate on every path (PERF-04).
             var computedHash = PasswordHashGate.Hash(() => new Argon2id(Encoding.UTF8.GetBytes(password))
             {
                 Salt = storedSalt,

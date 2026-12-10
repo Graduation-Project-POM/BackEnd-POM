@@ -9,16 +9,9 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 7C/D: PERF-04 (every password hash is bounded by the hashing gate) and the request
-/// contract of fields that are required only implicitly (regression introduced by 7B ARCH-10,
-/// fixed in 7C/D: an omitted value is rejected with 400 again).
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class Phase7HardeningTests(ApiFixture api)
 {
-    // ── Implicitly required request fields ───────────────────────────────────────────
-
     private static async Task<HashSet<string>> ValidationErrorFieldsAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -47,7 +40,6 @@ public class Phase7HardeningTests(ApiFixture api)
         Assert.Contains("ProfileImageUrl", await ValidationErrorFieldsAsync(omitted));
         Assert.Equal(before, await api.WithDbAsync(db => db.Users.CountAsync()));
 
-        // An empty value stays accepted, as before.
         var empty = await admin.PostAsJsonAsync("/User", new
         {
             firstName = "Synthetic", lastName = "Person", email = $"{Guid.NewGuid():N}@example.test", profileImageUrl = "", roleID = 2,
@@ -65,13 +57,9 @@ public class Phase7HardeningTests(ApiFixture api)
         })));
     }
 
-    // ── PERF-04: hashing bound ───────────────────────────────────────────────────────
-
     [Fact]
     public async Task Direct_hash_calls_outside_the_gate_never_exceed_the_bound()
     {
-        // Twice as many callers as slots, none of them using PasswordHashGate.RunAsync: the bound
-        // must hold for every path that reaches Security (admin create, admin set-password, seeding).
         var callers = Enumerable.Range(0, PasswordHashGate.Limit * 2).Select(i => Task.Run(() =>
         {
             Security.CreatePasswordHash($"Synthetic-Passw0rd-{i}", out var hash, out var salt);

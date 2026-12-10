@@ -9,11 +9,6 @@ using Xunit.Abstractions;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 6 (§37): seeded random histories written through the API, then every stored
-/// counter and every returned statistic compared with the independent oracle. The seeds are
-/// fixed and printed, so any failure can be replayed exactly.
-/// </summary>
 public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassFixture<CliHost>
 {
     private PmoApiFactory F => host.Factory;
@@ -26,7 +21,7 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
         public required TestContest Info;
         public List<int> Problems = [];
         public List<TestUser> Members = [];
-        public string State = "running";   // running, ended, cancelled, archived
+        public string State = "running";
     }
 
     [Theory]
@@ -65,18 +60,17 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
             var client = clients[sid];
             switch (random.Next(10))
             {
-                case 0 or 1:   // bank solution, sometimes a draft
+                case 0 or 1:
                 {
                     var problem = bankProblems[random.Next(bankProblems.Count)];
                     var draft = random.Next(3) == 0;
                     var r = await client.PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = $"s{step}", saveAsDraft = draft });
-                    // Refused while the problem is in one of the student's running contests.
                     await Expect(r, "bank-submit", HttpStatusCode.OK, HttpStatusCode.Conflict, HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
                     if (r.StatusCode == HttpStatusCode.OK)
                         bankRows.Add(((await r.ReadJsonAsync()).GetProperty("id").GetInt32(), sid, !draft));
                     break;
                 }
-                case 2:   // publish / hide / delete a bank solution
+                case 2:
                 {
                     var mine = bankRows.Where(b => b.Student == sid).ToList();
                     if (mine.Count == 0) break;
@@ -95,10 +89,9 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
                     }
                     break;
                 }
-                case 3 when contests.Count(c => c.State == "running") < 3:   // a new running contest
+                case 3 when contests.Count(c => c.State == "running") < 3:
                 {
                     var members = students.Where(_ => random.Next(2) == 0).DefaultIfEmpty(student).ToArray();
-                    // Sometimes it reuses a bank problem (same problem in bank and contest).
                     int? reuse = random.Next(3) == 0 ? bankProblems[random.Next(bankProblems.Count)] : null;
                     var info = await Data.CreateContestAsync(trainerUser, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), ContestStatus.Upcoming, reuse, members);
                     var contest = new Contest { Info = info, Problems = [info.ProblemId], Members = [.. members] };
@@ -111,7 +104,7 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
                     contests.Add(contest);
                     break;
                 }
-                case 4 or 5:   // contest submission
+                case 4 or 5:
                 {
                     var open = contests.Where(c => c.State == "running" && c.Members.Any(m => m.StudentId == sid)).ToList();
                     if (open.Count == 0) break;
@@ -123,9 +116,8 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
                         submissions.Add(((await r.ReadJsonAsync()).GetProperty("submissionId").GetInt32(), contest, sid));
                     break;
                 }
-                case 6:   // withdrawal
+                case 6:
                 {
-                    // Only current members may withdraw (a removed member keeps the history only).
                     var mine = submissions.Where(s => s.Student == sid && s.Contest.State == "running" &&
                                                       s.Contest.Members.Any(m => m.StudentId == sid)).ToList();
                     if (mine.Count == 0) break;
@@ -134,7 +126,7 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
                     submissions.Remove(s);
                     break;
                 }
-                case 7:   // end, cancel or archive a contest
+                case 7:
                 {
                     if (contests.Count == 0) break;
                     var contest = contests[random.Next(contests.Count)];
@@ -156,7 +148,7 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
                     }
                     break;
                 }
-                case 8:   // grading
+                case 8:
                 {
                     var gradable = submissions.Where(s => s.Contest.State == "ended").ToList();
                     if (gradable.Count == 0) break;
@@ -165,7 +157,7 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
                     await Expect(await trainer.PutAsJsonAsync($"/api/Problems/submissions/{s.Id}/grade", new { grade, feedback = "f" }), "grade", HttpStatusCode.OK);
                     break;
                 }
-                case 9:   // remove a student from a contest's group (results stay)
+                case 9:
                 {
                     var contest = contests.Where(c => c.Members.Count > 1).OrderBy(_ => random.Next()).FirstOrDefault();
                     if (contest == null) break;
@@ -179,7 +171,6 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
         }
         output.WriteLine("operations: " + string.Join(", ", ops.OrderBy(o => o.Key).Select(o => $"{o.Key}={o.Value}")));
 
-        // End every running contest so no problem is bank-restricted when the lists are compared.
         foreach (var c in contests.Where(c => c.State == "running")) { await P6.EndAsync(F, c.Info.ContestId); c.State = "ended"; }
 
         var oracle = await P6.OracleAsync(F);
@@ -208,7 +199,6 @@ public class Phase6OracleTests(CliHost host, ITestOutputHelper output) : IClassF
             Assert.True(expected.SequenceEqual(listed), $"seed {seed} student {sid} my-solutions: expected [{string.Join(",", expected)}] got [{string.Join(",", listed)}]");
         }
 
-        // Group statistics and contest results.
         foreach (var c in contests)
         {
             var members = await P6.GetJsonAsync(admin, $"/Group/{c.Info.GroupId}/students");

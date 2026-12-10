@@ -12,16 +12,13 @@ public class ProblemStudent
     public int StudentId { get; set; }
     public Student Student { get; set; } = null!;
 
-    // The contest this submission was made in. A problem can be reused in several
-    // contests, so the submission, its grade and its leaderboard score belong to
-    // exactly one of them.
     public int ContestId { get; set; }
     public Contest Contest { get; set; } = null!;
 
     public string? SubmittedSolutionText { get; set; }
     public string? SubmittedSolutionPhotoKey { get; set; }
 
-    public DateTime SubmittedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
+    public DateTime SubmittedAt { get; set; }
 
     public int? Score { get; set; }
     public string? Feedback { get; set; }

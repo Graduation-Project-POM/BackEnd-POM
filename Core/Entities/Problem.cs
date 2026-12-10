@@ -28,9 +28,9 @@ public class Problem
     [MaxLength(500)]
     public string? PhotoFileKey { get; set; }
     [Required]
-    public DateTime CreatedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
+    public DateTime CreatedAt { get; set; }
     [Required]
-    public DateTime? UpdatedAt { get; set; }   // set from TimeProvider by the service (BUG-20)
+    public DateTime? UpdatedAt { get; set; }
 
     public bool IsPublished { get; set; }
 
@@ -52,20 +52,9 @@ public class Problem
     public ICollection<Contest> Contests { get; set; } = [];
     public ICollection<ProblemStudent> ProblemStudents { get; set; } = [];
 
-    // Soft delete: a problem that has submissions is never hard-deleted (that would
-    // cascade away student work and grades). It is hidden from problem lists and
-    // closed to new submissions, but its submissions, grades and contest results stay.
     public bool IsDeleted { get; set; }
     public DateTime? DeletedAt { get; set; }
 
-    // ── Version lineage ────────────────────────────────────────────────────
-    // A problem whose content is frozen (it was used in a contest) is changed by
-    // creating a new version: a separate problem row with its own id.
-    //   - The first problem of a lineage is its root: OriginProblemId = null, VersionNumber = 1.
-    //   - Every later version points at that root (never at another version) and has
-    //     VersionNumber 2, 3, … unique within the lineage.
-    // Lineage is informational: each version is a distinct problem for submissions,
-    // contests and statistics.
     public int? OriginProblemId { get; set; }
     public Problem? OriginProblem { get; set; }
     public int VersionNumber { get; set; } = 1;

@@ -10,27 +10,17 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 7A: BUG-10 (length caps, 7-D4), BUG-12 (roster names, 7-D13), BUG-14 (retired
-/// creation endpoints, 7-D2), BUG-18 (contest title/description semantics, 7-D5) and BUG-20
-/// (dates from the application clock).
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class Phase7ContractTests(ApiFixture api)
 {
     private PmoApiFactory F => api.Factory;
     private TestData Data => api.Data;
 
-    // ── BUG-10: length caps ──────────────────────────────────────────────────────────
-
-    /// <summary>A text of exactly <paramref name="length"/> UTF-16 units (what nvarchar(n) counts).</summary>
     private static string Text(int length, string kind) => kind switch
     {
         "latin" => new string('x', length),
         "arabic" => new string('ع', length),
-        // Surrogate pairs: each emoji counts as two units, for the cap as for the column.
         "emoji" => string.Concat(Enumerable.Repeat("😀", length / 2)) + (length % 2 == 1 ? "x" : ""),
-        // Mathematical alphanumerics (outside the BMP) mixed with BMP math operators.
         "math" => string.Concat(Enumerable.Repeat("𝑥∑", length / 3)) + new string('+', length % 3),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
@@ -104,7 +94,7 @@ public class Phase7ContractTests(ApiFixture api)
                 var user = await Data.CreateUserAsync(Role.Student);
                 var contest = await P6.RunningContestAsync(Data, trainerUser, user);
                 var submission = await Data.AddContestSubmissionAsync(contest, user, "answer");
-                await P6.EndAsync(F, contest.ContestId);             // grading starts after the end
+                await P6.EndAsync(F, contest.ContestId);
                 return new Target(
                     v => trainer.PutAsJsonAsync($"/api/Problems/submissions/{submission}/grade", new { grade = 50, feedback = v }),
                     () => api.WithDbAsync(db => db.ProblemStudents.Where(s => s.Id == submission).Select(s => s.Feedback).SingleAsync()));
@@ -148,7 +138,7 @@ public class Phase7ContractTests(ApiFixture api)
             var value = Text(length, kind);
             var response = await target.Send(value);
             Assert.True(response.IsSuccessStatusCode, $"{field} {kind} {length}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
-            Assert.Equal(value, await target.Read());          // no truncation, no change of the text
+            Assert.Equal(value, await target.Read());
         }
 
         foreach (var kind in new[] { "latin", "arabic", "emoji", "math" })
@@ -157,7 +147,7 @@ public class Phase7ContractTests(ApiFixture api)
             var before = await target.Read();
             var response = await target.Send(Text(max + 1, kind));
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            Assert.Equal(before, await target.Read());          // nothing written
+            Assert.Equal(before, await target.Read());
         }
     }
 
@@ -182,7 +172,6 @@ public class Phase7ContractTests(ApiFixture api)
     {
         var trainerUser = await Data.CreateUserAsync(Role.Trainer);
         var trainer = await Data.ClientForAsync(trainerUser);
-        // The overhead of one example around its input, with the serializer the service uses.
         var overhead = JsonSerializer.Serialize(new List<ProblemExampleDto> { new() { Input = "", Output = "" } }).Length;
         Assert.Equal(20_000, ProblemService.MaxSerializedExamplesLength);
 
@@ -206,7 +195,6 @@ public class Phase7ContractTests(ApiFixture api)
         Assert.Equal("EXAMPLES_TOO_LONG", await over.Response.ErrorCodeAsync());
         Assert.Null(over.Stored);
 
-        // Creation is checked the same way, before anything is written.
         var count = await api.WithDbAsync(db => db.Problems.CountAsync());
         var created = await trainer.PostAsJsonAsync("/api/Problems", new
         {
@@ -234,9 +222,6 @@ public class Phase7ContractTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/User", Body(Text(101, "latin"), tooLong, null))).StatusCode);
         Assert.Equal(0, await api.WithDbAsync(db => db.Users.CountAsync(u => u.UserName == tooLong)));
 
-        // Public registration: an overlong field is a validation error (400), never the silent
-        // "accepted" answer, and it is decided from the request alone, so it reveals nothing
-        // about existing accounts.
         var anonymous = Data.AnonymousClient();
         var reg = "p7reg" + Guid.NewGuid().ToString("N")[..10];
         var refused = await anonymous.PostAsJsonAsync("/User/register", Body(Text(101, "latin"), reg, TestSecrets.UserPassword));
@@ -302,13 +287,11 @@ public class Phase7ContractTests(ApiFixture api)
                 var response = await trainer.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { title = value, description = "x" });
                 Assert.False(response.IsSuccessStatusCode, $"{contest.ContestId} '{value}'");
                 Assert.True((int)response.StatusCode < 500);
-                Assert.NotEqual("TITLE_REQUIRED", await response.ErrorCodeAsync());   // the state decides first
+                Assert.NotEqual("TITLE_REQUIRED", await response.ErrorCodeAsync());
                 Assert.Equal(title, await api.WithDbAsync(db => db.Contests.Where(c => c.Id == contest.ContestId).Select(c => c.Title).SingleAsync()));
             }
         }
     }
-
-    // ── BUG-12: roster names (7-D13) ───────────────────────────────────────────────────
 
     [Fact]
     public async Task Roster_shows_real_names_to_the_admin_and_the_groups_trainer_and_usernames_to_students()
@@ -331,7 +314,6 @@ public class Phase7ContractTests(ApiFixture api)
 
         Assert.Equal(realName, await RosterAsync(await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin))));
         Assert.Equal(realName, await RosterAsync(await Data.ClientForAsync(trainer)));
-        // A student of the group, asking right after the trainer: usernames only, nothing cached.
         Assert.Equal(userName, await RosterAsync(await Data.ClientForAsync(a)));
         Assert.Equal(realName, await RosterAsync(await Data.ClientForAsync(trainer)));
 
@@ -339,8 +321,6 @@ public class Phase7ContractTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Forbidden, (await (await Data.ClientForAsync(await Data.CreateUserAsync(Role.Student))).GetAsync($"/Group/{group}/students")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Data.AnonymousClient().GetAsync($"/Group/{group}/students")).StatusCode);
     }
-
-    // ── BUG-14: retired creation endpoints (7-D2) ─────────────────────────────────────
 
     [Fact]
     public async Task Post_Student_and_post_Trainer_no_longer_exist_and_accounts_are_still_created_through_User()
@@ -369,8 +349,6 @@ public class Phase7ContractTests(ApiFixture api)
         }
     }
 
-    // ── BUG-18: contest title and description (7-D5) ───────────────────────────────────
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -388,16 +366,13 @@ public class Phase7ContractTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync(route, new { title = "Named", description = "Described" })).StatusCode);
         Assert.Equal(("Named", "Described"), await StateAsync());
 
-        // Omitted or null: both kept.
         Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync(route, new { })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync(route, new { title = (string?)null, description = (string?)null })).StatusCode);
         Assert.Equal(("Named", "Described"), await StateAsync());
 
-        // An explicit empty description clears it.
         Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync(route, new { description = "" })).StatusCode);
         Assert.Equal(("Named", (string?)null), await StateAsync());
 
-        // An empty or whitespace-only title is refused, and nothing else of that edit is applied.
         foreach (var blank in new[] { "", "   " })
         {
             var refused = await trainer.PutAsJsonAsync(route, new { title = blank, description = "Not applied" });
@@ -406,8 +381,6 @@ public class Phase7ContractTests(ApiFixture api)
             Assert.Equal(("Named", (string?)null), await StateAsync());
         }
     }
-
-    // ── BUG-20: dates come from the application clock ─────────────────────────────────
 
     [Fact]
     public async Task Created_dates_come_from_the_application_clock_in_UTC()
@@ -442,7 +415,7 @@ public class Phase7ContractTests(ApiFixture api)
         Assert.Contains(await api.WithDbAsync(db => db.Students.Where(s => s.User.UserName == account).Select(s => s.JoinYear).SingleAsync()), days);
         var stamps = await api.WithDbAsync(db => db.Problems.Where(p => p.ID == problemId).Select(p => new { p.CreatedAt, p.UpdatedAt }).SingleAsync());
         Assert.Equal(stamps.CreatedAt, stamps.UpdatedAt);
-        Assert.InRange(stamps.CreatedAt, from, to);         // 400 days ahead: not the machine's clock
+        Assert.InRange(stamps.CreatedAt, from, to);
 
         var link = await trainer.PutAsJsonAsync($"/Contest/{(await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(1), TimeSpan.FromDays(2))).ContestId}", new { groupId });
         Assert.Equal(HttpStatusCode.OK, link.StatusCode);

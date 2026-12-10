@@ -19,7 +19,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>Shared helpers for the Phase 5b media tests.</summary>
 public static class Media
 {
     public const string ContentRoute = "/api/Problems/upload-image";
@@ -42,7 +41,6 @@ public static class Media
     public static Guid Id(string fileKey) => Guid.ParseExact(fileKey, "N");
 }
 
-/// <summary>Phase 5b — upload validation (OD-68), private local storage (OD-70), quotas.</summary>
 [Collection(ApiCollection.Name)]
 public class MediaUploadTests(ApiFixture api)
 {
@@ -78,8 +76,6 @@ public class MediaUploadTests(ApiFixture api)
         Assert.Equal(bytes.Length, row.SizeBytes);
         Assert.Null(row.AttachedKind);
         Assert.NotNull(row.VerifiedAt);
-        // Never derived from the client name: the key is server-generated (folder/yyyy/MM/<32 hex><ext>).
-        // (A plain substring check was flaky: a random name ending in "a" contains "a.webp".)
         Assert.Matches(@"^[A-Za-z0-9_-]+/\d{4}/\d{2}/[0-9a-f]{32}\.(png|jpg|gif|webp)$", row.StorageKey);
         Assert.DoesNotContain("/" + name, row.StorageKey);
         var path = Path.Combine(api.Factory.MediaRoot, row.StorageKey.Replace('/', Path.DirectorySeparatorChar));
@@ -176,7 +172,6 @@ public class MediaUploadTests(ApiFixture api)
     }
 }
 
-/// <summary>Local storage failure: 503 with a generic message, no record, no fallback.</summary>
 public class LocalStorageFailureTests
 {
     private sealed class BrokenRootFactory : PmoApiFactory
@@ -185,7 +180,6 @@ public class LocalStorageFailureTests
 
         protected override IDictionary<string, string?> Overrides => new Dictionary<string, string?>
         {
-            // A file where the private root should be: every write fails.
             ["Media:LocalRoot"] = BlockingFile,
         };
     }
@@ -211,7 +205,7 @@ public class LocalStorageFailureTests
             var text = await response.Content.ReadAsStringAsync();
             Assert.DoesNotContain("pmo-test-media", text);
             Assert.DoesNotContain("blocked-", text);
-            Assert.Empty(factory.S3.Objects);                                    // no fallback to S3
+            Assert.Empty(factory.S3.Objects);
             using var check = factory.Services.CreateScope();
             Assert.Equal(0, await check.ServiceProvider.GetRequiredService<AppDbContext>().Uploads.CountAsync());
         }
@@ -224,7 +218,6 @@ public class LocalStorageFailureTests
     }
 }
 
-/// <summary>OD-68 quotas: 30 per hour and 200 per day per user, configurable; attempts and stored files.</summary>
 public class MediaQuotaTests
 {
     private sealed class LowQuotaFactory : PmoApiFactory
@@ -269,14 +262,14 @@ public class MediaQuotaTests
             Assert.Equal(HttpStatusCode.TooManyRequests, fourth.StatusCode);
             Assert.Equal("UPLOAD_RATE_LIMITED", await fourth.ErrorCodeAsync());
             Assert.NotNull(fourth.Headers.RetryAfter);
-            Assert.Equal(HttpStatusCode.OK, (await Media.UploadAsync(bob, TestImages.Png())).StatusCode);   // per user
+            Assert.Equal(HttpStatusCode.OK, (await Media.UploadAsync(bob, TestImages.Png())).StatusCode);
 
             using (factory.Clock.Travel(TimeSpan.FromMinutes(61)))
             {
-                alice = await data.ClientForAsync(aliceUser);                   // the earlier sign-in has expired
+                alice = await data.ClientForAsync(aliceUser);
                 Assert.Equal(HttpStatusCode.OK, (await Media.UploadAsync(alice, TestImages.Png())).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await Media.UploadAsync(alice, TestImages.Png())).StatusCode);
-                var daily = await Media.UploadAsync(alice, TestImages.Png());       // 6th attempt in 24 h
+                var daily = await Media.UploadAsync(alice, TestImages.Png());
                 Assert.Equal(HttpStatusCode.TooManyRequests, daily.StatusCode);
             }
         }
@@ -290,7 +283,6 @@ public class MediaQuotaTests
         try
         {
             var user = await data.CreateUserAsync(Role.Student);
-            // Two uploads stored "before a restart": the in-memory counter knows nothing about them.
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -317,7 +309,6 @@ public class MediaQuotaTests
     }
 }
 
-/// <summary>Start-up validation of the media settings (OD-68, OD-70, OD-71).</summary>
 public class MediaConfigurationTests
 {
     private sealed class Env(string name) : IHostEnvironment
@@ -351,12 +342,12 @@ public class MediaConfigurationTests
         Assert.Equal(5 * 1024 * 1024, options.MaxImageBytes);
         Assert.Equal(30, options.UploadsPerHour);
         Assert.Equal(200, options.UploadsPerDay);
-        Assert.Equal(4096, options.MaxImageWidth);                 // OD-73
+        Assert.Equal(4096, options.MaxImageWidth);
         Assert.Equal(4096, options.MaxImageHeight);
         Assert.Equal(16_000_000, options.MaxImagePixels);
         Assert.Equal(100, options.MaxAnimationFrames);
-        Assert.Equal(32_000_000, options.MaxAnimationTotalPixels); // OD-73a
-        Assert.Equal(10, options.DirectUploadMinutes);              // OD-76
+        Assert.Equal(32_000_000, options.MaxAnimationTotalPixels);
+        Assert.Equal(10, options.DirectUploadMinutes);
         Assert.False(options.S3PrivatePrefixVerified);
         StartupConfigurationValidator.Validate(Config(), new Env("Testing"));
     }
@@ -406,7 +397,6 @@ public class MediaConfigurationTests
     }
 }
 
-/// <summary>Signed delivery (OD-19, OD-71) of the local provider.</summary>
 [Collection(ApiCollection.Name)]
 public class MediaDeliveryTests(ApiFixture api)
 {
@@ -456,10 +446,10 @@ public class MediaDeliveryTests(ApiFixture api)
 
         var cases = new[]
         {
-            $"/media/{otherKey}?{query}",                                          // signature of another file
-            $"/media/{key}?exp={long.Parse(parts["exp"]) + 60}&sig={parts["sig"]}", // extended expiry
-            $"/media/{key}?exp={parts["exp"]}&sig={parts["sig"][..^2]}AA",          // altered signature
-            $"/media/{key}?exp={parts["exp"]}",                                     // no signature
+            $"/media/{otherKey}?{query}",
+            $"/media/{key}?exp={long.Parse(parts["exp"]) + 60}&sig={parts["sig"]}",
+            $"/media/{key}?exp={parts["exp"]}&sig={parts["sig"][..^2]}AA",
+            $"/media/{key}?exp={parts["exp"]}",
             $"/media/{key}",
             $"/media/{key}?exp={DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds()}&sig={parts["sig"]}",
             $"/media/..%2F..%2Fappsettings.json?{query}",
@@ -484,7 +474,6 @@ public class MediaDeliveryTests(ApiFixture api)
     }
 }
 
-/// <summary>Reference validation and resource authorization on every write and read path.</summary>
 [Collection(ApiCollection.Name)]
 public class MediaReferenceTests(ApiFixture api)
 {
@@ -556,14 +545,12 @@ public class MediaReferenceTests(ApiFixture api)
         var view = await trainer.GetAsync($"/api/Problems/{id}");
         Assert.Contains("no-store", view.Headers.CacheControl!.ToString());
         var dto = await view.ReadJsonAsync();
-        Assert.Equal(key, (await LoadAsync(id)).PhotoFileKey);                    // the key, never a URL
+        Assert.Equal(key, (await LoadAsync(id)).PhotoFileKey);
         Assert.StartsWith($"/media/{key}?", dto.GetProperty("photoUrl").GetString());
         Assert.Equal(MediaAttachKind.Problem, await api.WithDbAsync(db => db.Uploads.Where(u => u.Id == Media.Id(key)).Select(u => u.AttachedKind).SingleAsync()));
 
-        // The same file cannot be reused as a comment image (a different kind of record).
         var comment = await trainer.PostAsJsonAsync($"/api/Problems/{id}/discussion", new { body = "hi", photoFileKey = key });
         Assert.Equal("INVALID_MEDIA_REFERENCE", await comment.ErrorCodeAsync());
-        // A profile upload is not a content image.
         var profileKey = await Media.FileKeyAsync(trainer, Media.ProfileRoute);
         Assert.Equal("INVALID_MEDIA_REFERENCE", await (await trainer.PostAsJsonAsync("/api/Problems", NewProblem(profileKey))).ErrorCodeAsync());
     }
@@ -577,7 +564,6 @@ public class MediaReferenceTests(ApiFixture api)
         var id = await CreateAsync(trainer, NewProblem(key));
         var shown = (await (await trainer.GetAsync($"/api/Problems/{id}")).ReadJsonAsync()).GetProperty("photoUrl").GetString()!;
 
-        // The client sends back what it received (the link), or the key: both keep the image.
         foreach (var value in new[] { shown, key })
         {
             var edit = NewProblem(value);
@@ -585,12 +571,10 @@ public class MediaReferenceTests(ApiFixture api)
             Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync($"/api/Problems/{id}", edit)).StatusCode);
             Assert.Equal(key, (await LoadAsync(id)).PhotoFileKey);
         }
-        // Even after the link has expired, sending it back unchanged keeps the image.
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(10)))
             Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync($"/api/Problems/{id}", NewProblem(shown))).StatusCode);
         Assert.Equal(key, (await LoadAsync(id)).PhotoFileKey);
 
-        // Legacy value (OD-66): preserved on edit, never served, never resolved to a file.
         const string legacy = "https://pmo-storage.s3.eu-north-1.amazonaws.com/uploads/old.png";
         await api.WithDbAsync(db => db.Problems.Where(p => p.ID == id).ExecuteUpdateAsync(p => p.SetProperty(x => x.PhotoFileKey, legacy)));
         var view = await (await trainer.GetAsync($"/api/Problems/{id}")).ReadJsonAsync();
@@ -599,7 +583,6 @@ public class MediaReferenceTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync($"/api/Problems/{id}", keep)).StatusCode);
         Assert.Equal(legacy, (await LoadAsync(id)).PhotoFileKey);
 
-        // Clearing removes the reference only; the file stays.
         Assert.Equal(HttpStatusCode.OK, (await trainer.PutAsJsonAsync($"/api/Problems/{id}", NewProblem(null))).StatusCode);
         Assert.Null((await LoadAsync(id)).PhotoFileKey);
         Assert.True(await api.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == Media.Id(key))));
@@ -639,7 +622,7 @@ public class MediaReferenceTests(ApiFixture api)
         Assert.Equal("INVALID_MEDIA_REFERENCE", await stolen.ErrorCodeAsync());
         var external = await aliceClient.PostAsJsonAsync($"/api/Problems/{problemId}/bank-submit", new { solutionText = "x", photoFileKey = "https://x.test/a.png" });
         Assert.Equal("INVALID_MEDIA_REFERENCE", await external.ErrorCodeAsync());
-        Assert.Equal(0, await api.WithDbAsync(db => db.ProblemBankSubmissions.CountAsync(s => s.ProblemId == problemId)));   // no slot used
+        Assert.Equal(0, await api.WithDbAsync(db => db.ProblemBankSubmissions.CountAsync(s => s.ProblemId == problemId)));
 
         var bank = await aliceClient.PostAsJsonAsync($"/api/Problems/{problemId}/bank-submit", new { solutionText = "x", photoFileKey = aliceKey });
         Assert.Equal(HttpStatusCode.OK, bank.StatusCode);
@@ -653,7 +636,7 @@ public class MediaReferenceTests(ApiFixture api)
         Assert.Equal(contestKey, await api.WithDbAsync(db => db.ProblemStudents.Where(s => s.ContestId == contest.ContestId)
             .Select(s => s.SubmittedSolutionPhotoKey).SingleAsync()));
         var resubmit = await aliceClient.PostAsJsonAsync($"/api/Problems/{contest.ProblemId}/submit",
-            new { solutionText = "s2", photoFileKey = aliceKey, contestId = contest.ContestId });   // bound to bank solutions
+            new { solutionText = "s2", photoFileKey = aliceKey, contestId = contest.ContestId });
         Assert.Equal("INVALID_MEDIA_REFERENCE", await resubmit.ErrorCodeAsync());
 
         var commentKey = await Media.FileKeyAsync(aliceClient);
@@ -667,7 +650,6 @@ public class MediaReferenceTests(ApiFixture api)
     }
 }
 
-/// <summary>Profile images (OD-27, OD-72).</summary>
 [Collection(ApiCollection.Name)]
 public class ProfileImageTests(ApiFixture api)
 {
@@ -704,7 +686,7 @@ public class ProfileImageTests(ApiFixture api)
         Assert.Equal(second, await StoredAsync(user));
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/User/me", await ProfileAsync(user, ""))).StatusCode);
         Assert.Equal("", await StoredAsync(user));
-        Assert.Equal(3, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));   // nothing deleted
+        Assert.Equal(3, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
     }
 
     [Fact]
@@ -724,10 +706,10 @@ public class ProfileImageTests(ApiFixture api)
         Assert.Equal(key, await StoredAsync(target));
 
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{target.UserId}", await ProfileAsync(target, key))).StatusCode);
-        Assert.Equal(key, await StoredAsync(target));                         // unchanged is fine
+        Assert.Equal(key, await StoredAsync(target));
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{target.UserId}", await ProfileAsync(target, ""))).StatusCode);
         Assert.Equal("", await StoredAsync(target));
-        Assert.True(await api.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == Media.Id(key))));   // file record kept
+        Assert.True(await api.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == Media.Id(key))));
 
         var trainer = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         Assert.Equal(HttpStatusCode.Forbidden, (await trainer.PutAsJsonAsync($"/User/{target.UserId}", await ProfileAsync(target, ""))).StatusCode);
@@ -783,7 +765,6 @@ public class ProfileImageTests(ApiFixture api)
     }
 }
 
-/// <summary>Gallery (OD-16 repair; BUG-01, BUG-17). Interim read rule: signed-in users only.</summary>
 [Collection(ApiCollection.Name)]
 public class GalleryTests(ApiFixture api)
 {
@@ -805,17 +786,15 @@ public class GalleryTests(ApiFixture api)
         var id = (await added.ReadJsonAsync()).GetProperty("mediatId").GetInt32();
         var row = await api.WithDbAsync(db => db.Gallery.AsNoTracking().SingleAsync(g => g.Id == id));
         Assert.Equal(key, row.FileKey);
-        Assert.Equal(0, row.RefID);                                   // BUG-17: no longer a hard-coded 1
+        Assert.Equal(0, row.RefID);
         Assert.Equal('I', row.Type);
 
-        // OD-74: the administrator sees the unpublished record with a link.
         var read = await admin.GetAsync($"/Gallery/{id}");
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         var body = await read.ReadJsonAsync();
         Assert.StartsWith($"/media/{key}?", body.GetProperty("mediaUrl").GetString());
         Assert.Equal(HttpStatusCode.OK, (await api.Data.AnonymousClient().GetAsync(body.GetProperty("mediaUrl").GetString())).StatusCode);
 
-        // Nothing is published (no publication status yet), so nobody else sees it.
         var student = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Student));
         Assert.Equal(HttpStatusCode.NotFound, (await student.GetAsync($"/Gallery/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await api.Data.AnonymousClient().GetAsync($"/Gallery/{id}")).StatusCode);
@@ -845,11 +824,9 @@ public class GalleryTests(ApiFixture api)
         Assert.Equal("INVALID_MEDIA_REFERENCE", await (await admin.PostAsJsonAsync("/Gallery/upload-media", Item("users/profile/x.png"))).ErrorCodeAsync());
         Assert.Equal("INVALID_MEDIA_CATEGORY", await (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(ownKey, MediaCategory.UserProfile))).ErrorCodeAsync());
         Assert.Equal("INVALID_MEDIA_CATEGORY", await (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(ownKey, MediaCategory.SubmissionAttachment))).ErrorCodeAsync());
-        // OD-76: new gallery videos are refused outright (no approved video policy), before any file check.
         Assert.Equal("GALLERY_VIDEO_UPLOAD_DISABLED", await (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(ownKey, MediaCategory.GalleryVideo))).ErrorCodeAsync());
         Assert.Equal(HttpStatusCode.Forbidden, (await student.PostAsJsonAsync("/Gallery/upload-media", Item(profileKey))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Media.UploadAsync(student, TestImages.Png(), route: GalleryUpload)).StatusCode);
-        // A gallery upload cannot be used as problem or profile content either.
         var trainer = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/Gallery/upload-url",
             new { fileName = "a.png", contentType = "image/png", size = 100, category = (int)MediaCategory.GalleryImage })).StatusCode);
@@ -878,11 +855,10 @@ public class GalleryTests(ApiFixture api)
         Assert.False(legacy.GetProperty("available").GetBoolean());
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/Gallery/{profileRowId}")).StatusCode);
         var disguised = await (await admin.GetAsync($"/Gallery/{disguisedId}")).ReadJsonAsync();
-        Assert.Equal(JsonValueKind.Null, disguised.GetProperty("mediaUrl").ValueKind);   // a profile image never leaks through the gallery
+        Assert.Equal(JsonValueKind.Null, disguised.GetProperty("mediaUrl").ValueKind);
     }
 }
 
-/// <summary>S3 provider behind the fake: private prefix, no fallback, sanitized errors, direct gallery uploads.</summary>
 public class S3ProviderTests
 {
     private sealed class S3Factory : PmoApiFactory
@@ -897,7 +873,6 @@ public class S3ProviderTests
             ["AWS:Region"] = "eu-north-1",
         };
 
-        // Exercises the protections a future, size-enforcing direct upload would rely on (AWS-D6).
         protected override void ConfigureExtraServices(IServiceCollection services)
         {
             services.RemoveAll<MIO.Infrastructure.Media.IDirectUploadPolicy>();
@@ -935,7 +910,6 @@ public class S3ProviderTests
                 Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AppDbContext>().Uploads.CountAsync());
             factory.S3.Fail = false;
 
-            // Local links are not served by the S3 provider.
             Assert.Equal(HttpStatusCode.NotFound, (await factory.CreateApiClient().GetAsync($"/media/{key}?exp=1&sig=x")).StatusCode);
         }
         finally
@@ -964,7 +938,6 @@ public class S3ProviderTests
                 var row = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Uploads.SingleAsync(u => u.Id == Media.Id(key));
                 Assert.Null(row.VerifiedAt);
                 Assert.StartsWith("private/media/gallery/", row.StorageKey);
-                // OD-76: the link is for a staging key, never for the key that is served.
                 var staging = factory.S3.UploadLinks.Last().Key;
                 Assert.StartsWith("private/media/staging/", staging);
                 Assert.NotEqual(row.StorageKey, staging);
@@ -985,7 +958,7 @@ public class S3ProviderTests
             Assert.Equal("UNSUPPORTED_MEDIA_TYPE", await (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(fakeKey, MediaCategory.GalleryImage))).ErrorCodeAsync());
 
             var (bigKey, bigStorage) = await LinkAsync("image/png", 100, MediaCategory.GalleryImage);
-            factory.S3.Objects[bigStorage] = (new byte[6 * 1024 * 1024], "image/png");     // more than declared and allowed
+            factory.S3.Objects[bigStorage] = (new byte[6 * 1024 * 1024], "image/png");
             Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(bigKey, MediaCategory.GalleryImage))).StatusCode);
 
             var (goodKey, goodStorage) = await LinkAsync("image/png", 100, MediaCategory.GalleryImage);
@@ -997,7 +970,6 @@ public class S3ProviderTests
             Assert.StartsWith(FakeS3Service.BaseUrl + "private/media/gallery/", read.GetProperty("mediaUrl").GetString());
             Assert.DoesNotContain("staging", read.GetProperty("mediaUrl").GetString());
 
-            // No approved video upload policy: new gallery videos are refused (existing ones untouched).
             var video = await admin.PostAsJsonAsync("/Gallery/upload-url", new { fileName = "x", contentType = "video/mp4", size = 100, category = (int)MediaCategory.GalleryVideo });
             Assert.Equal(HttpStatusCode.Conflict, video.StatusCode);
             Assert.Equal("GALLERY_VIDEO_UPLOAD_DISABLED", await video.ErrorCodeAsync());
@@ -1011,7 +983,6 @@ public class S3ProviderTests
     }
 }
 
-/// <summary>OD-66 legacy report and OD-69 orphan report: administrators only, ids and counts only.</summary>
 [Collection(ApiCollection.Name)]
 public class MediaReportTests(ApiFixture api)
 {
@@ -1049,12 +1020,10 @@ public class MediaReportTests(ApiFixture api)
         Assert.Contains(Media.Id(unreferenced).ToString(), body.GetProperty("unreferenced").GetProperty("uploadIds").EnumerateArray().Select(e => e.GetString()));
         Assert.DoesNotContain("secret-path", await orphans.Content.ReadAsStringAsync());
         Assert.DoesNotContain("sig=", await orphans.Content.ReadAsStringAsync());
-        // Report only: the file and its record are still there.
         Assert.True(await api.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == Media.Id(unreferenced))));
     }
 }
 
-/// <summary>M-08 (Uploads): fresh database, populated upgrade, constraints, rollback and re-apply.</summary>
 [Collection(ApiCollection.Name)]
 public class MediaUploadsMigrationTests(ApiFixture api)
 {
@@ -1119,9 +1088,8 @@ public class MediaUploadsMigrationTests(ApiFixture api)
                 await db.GetService<IMigrator>().MigrateAsync(Uploads);
 
             Assert.Equal(before, Scalar(database, checksum));
-            Assert.Equal("0", Scalar(database, "SELECT COUNT(*) FROM Uploads"));         // nothing inferred from legacy values
+            Assert.Equal("0", Scalar(database, "SELECT COUNT(*) FROM Uploads"));
             Assert.Equal("5", Scalar(database, "SELECT COUNT(*) FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('Uploads')"));
-            // OD-75 Option 2: one FK (current owner → Users), NO ACTION, no cascade of any kind.
             Assert.Equal("FK_Uploads_Users_OwnerUserId:NO_ACTION:NO_ACTION", Scalar(database,
                 "SELECT STRING_AGG(CONCAT(name COLLATE DATABASE_DEFAULT, ':', delete_referential_action_desc COLLATE DATABASE_DEFAULT, ':', update_referential_action_desc COLLATE DATABASE_DEFAULT), ',') FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID('Uploads')"));
             Assert.Equal("IX_Uploads_OwnerUserId_CreatedAt,IX_Uploads_StorageKey,IX_Uploads_UploadedByUserId_CreatedAt", Scalar(database,
@@ -1133,14 +1101,12 @@ public class MediaUploadsMigrationTests(ApiFixture api)
             Assert.Throws<SqlException>(() => Execute(database, string.Format(insert, "Local", "k2", "Other", 1)));
             Assert.Throws<SqlException>(() => Execute(database, string.Format(insert, "Local", "k3", "Content", -1)));
             Assert.Throws<SqlException>(() => Execute(database, "INSERT INTO Uploads (Id, OwnerUserId, UploadedByUserId, Provider, StorageKey, Purpose, ContentType, SizeBytes, CreatedAt, AttachedKind) VALUES (NEWID(), NULL, 1, 'Local', 'k4', 'Content', 'image/png', 1, SYSUTCDATETIME(), 'Anything')"));
-            // FK: an owner must be an existing account. Consistency: the owner is the uploader or nobody.
             Assert.Throws<SqlException>(() => Execute(database, "INSERT INTO Uploads (Id, OwnerUserId, UploadedByUserId, Provider, StorageKey, Purpose, ContentType, SizeBytes, CreatedAt) VALUES (NEWID(), 999999, 999999, 'Local', 'k5', 'Content', 'image/png', 1, SYSUTCDATETIME())"));
             Assert.Throws<SqlException>(() => Execute(database, "INSERT INTO Uploads (Id, OwnerUserId, UploadedByUserId, Provider, StorageKey, Purpose, ContentType, SizeBytes, CreatedAt) VALUES (NEWID(), (SELECT MIN(Id) FROM Users), 424242, 'Local', 'k6', 'Content', 'image/png', 1, SYSUTCDATETIME())"));
-            Assert.Throws<SqlException>(() => Execute(database, "INSERT INTO Uploads (Id, OwnerUserId, Provider, StorageKey, Purpose, ContentType, SizeBytes, CreatedAt) VALUES (NEWID(), NULL, 'Local', 'k7', 'Content', 'image/png', 1, SYSUTCDATETIME())"));   // uploader is required
+            Assert.Throws<SqlException>(() => Execute(database, "INSERT INTO Uploads (Id, OwnerUserId, Provider, StorageKey, Purpose, ContentType, SizeBytes, CreatedAt) VALUES (NEWID(), NULL, 'Local', 'k7', 'Content', 'image/png', 1, SYSUTCDATETIME())"));
             Assert.Equal("0", Scalar(database, "SELECT COUNT(*) FROM Uploads"));
 
 
-            // Empty: rollback and re-apply are clean and keep every other row.
             await using (var db = new AppDbContext(options))
                 await db.GetService<IMigrator>().MigrateAsync(Previous);
             Assert.Equal("", Scalar(database, "SELECT OBJECT_ID('Uploads')"));
@@ -1148,10 +1114,9 @@ public class MediaUploadsMigrationTests(ApiFixture api)
             await using (var db = new AppDbContext(options))
                 await db.GetService<IMigrator>().MigrateAsync(Uploads);
 
-            // With a registered upload, rollback is refused and nothing is lost.
             Execute(database, string.Format(insert, "Local", "content/2026/12/x.png", "Content", 10));
             Execute(database, string.Format(insert.Replace("NEWID()", "NEWID()"), "Local", "content/2026/12/y.png", "Content", 10));
-            Assert.Throws<SqlException>(() => Execute(database, string.Format(insert, "Local", "content/2026/12/y.png", "Content", 10)));   // unique storage key
+            Assert.Throws<SqlException>(() => Execute(database, string.Format(insert, "Local", "content/2026/12/y.png", "Content", 10)));
             await using (var db = new AppDbContext(options))
                 await Assert.ThrowsAnyAsync<Exception>(() => db.GetService<IMigrator>().MigrateAsync(Previous));
             Assert.Equal("2", Scalar(database, "SELECT COUNT(*) FROM Uploads"));
@@ -1165,10 +1130,6 @@ public class MediaUploadsMigrationTests(ApiFixture api)
     }
 }
 
-/// <summary>
-/// A link exists only inside a response the caller may receive: contest and bank privacy,
-/// contest timing (OD-67, BR-02, D-09), restrictions (OD-22), history, versions, accounts.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class MediaAccessFollowsRecordTests(ApiFixture api)
 {
@@ -1230,7 +1191,6 @@ public class MediaAccessFollowsRecordTests(ApiFixture api)
         Assert.DoesNotContain(key, await bobView.Content.ReadAsStringAsync());
         Assert.DoesNotContain(key, await (await bobClient.GetAsync($"/Contest/{contest.ContestId}/my-problems")).Content.ReadAsStringAsync());
 
-        // Historical review after the end: the author and the grading trainer get the image, nobody else.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(1)))
         {
             var trainerLater = await api.Data.ClientForAsync(trainer);
@@ -1259,7 +1219,6 @@ public class MediaAccessFollowsRecordTests(ApiFixture api)
         Assert.DoesNotContain(key, await (await bobClient.GetAsync($"/api/Problems/{problemId}/bank-submissions")).Content.ReadAsStringAsync());
         Assert.Contains($"/media/{key}?", await (await aliceClient.GetAsync($"/api/Problems/{problemId}/bank/my-submissions")).Content.ReadAsStringAsync());
 
-        // OD-22: while a contest on this problem runs for Alice, bank content (and its images) is withheld.
         await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), problemId: problemId, students: alice);
         var restricted = await aliceClient.GetAsync($"/api/Problems/{problemId}/bank/my-submissions");
         Assert.False(restricted.IsSuccessStatusCode);
@@ -1301,15 +1260,11 @@ public class MediaAccessFollowsRecordTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/media/{key}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync("/uploads/.gitkeep")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync("/App_Data/private-media/")).StatusCode);
-        Assert.False((await client.GetAsync($"/api/Media/images/{key}")).IsSuccessStatusCode);       // no "sign this key" endpoint
+        Assert.False((await client.GetAsync($"/api/Media/images/{key}")).IsSuccessStatusCode);
         Assert.False((await client.GetAsync($"/api/Media/sign?key={key}")).IsSuccessStatusCode);
     }
 }
 
-/// <summary>
-/// OD-73 image resource limits: exact boundaries, values just above each limit, malformed
-/// metadata, frame counts and the aggregate over all frames, for every animated format.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class ImageResourceLimitTests(ApiFixture api)
 {
@@ -1351,18 +1306,14 @@ public class ImageResourceLimitTests(ApiFixture api)
         { "aggregate-over-32M-webp", TestImages.WebPAnimated(801, 400, 100), "a.webp", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "aggregate-over-32M-apng", TestImages.Png(4000, 4000, animatedFrames: true, frames: 3), "a.png", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "aggregate-over-32M-gif-oversized-frames", TestImages.Gif(10, 10, frames: 3, frameWidth: 4000, frameHeight: 4000), "a.gif", "IMAGE_DIMENSIONS_TOO_LARGE" },
-        // Overflow attempts: maximal header values must be refused, never wrap around.
         { "png-max-uint32-dimensions", TestImages.Png(-1, -1), "a.png", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "apng-max-uint32-frames", TestImages.Png(animatedFrames: true, frames: 1, declaredFrames: -1), "a.png", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "webp-max-24-bit-canvas", TestImages.WebPExtended(16_777_216, 16_777_216, 2, 2), "a.webp", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "gif-max-16-bit-canvas", TestImages.Gif(65535, 65535), "a.gif", "IMAGE_DIMENSIONS_TOO_LARGE" },
-        // Announced frame count is checked before any frame is walked.
         { "apng-announces-a-million-frames", TestImages.Png(animatedFrames: true, frames: 1, declaredFrames: 1_000_000), "a.png", "IMAGE_DIMENSIONS_TOO_LARGE" },
-        // A small canvas cannot hide an oversized frame or bitstream.
         { "gif-oversized-frame-in-small-canvas", TestImages.Gif(2, 2, frames: 1, frameWidth: 5000, frameHeight: 1), "a.gif", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "webp-canvas-hides-huge-bitstream", TestImages.WebPExtended(2, 2, 5000, 5000), "a.webp", "IMAGE_DIMENSIONS_TOO_LARGE" },
         { "webp-frame-bitstream-larger-than-frame", TestImages.WebPAnimated(100, 100, 2, 10, 10, 5000, 5000), "a.webp", "IMAGE_DIMENSIONS_TOO_LARGE" },
-        // Malformed metadata.
         { "apng-declared-and-actual-frames-differ", TestImages.Png(animatedFrames: true, frames: 2, declaredFrames: 3), "a.png", "INVALID_IMAGE" },
         { "apng-zero-frames", TestImages.Png(animatedFrames: true, frames: 0, declaredFrames: 0), "a.png", "INVALID_IMAGE" },
         { "apng-frame-outside-canvas", TestImages.Png(10, 10, animatedFrames: true, frames: 2, frameWidth: 11, frameHeight: 10), "a.png", "INVALID_IMAGE" },
@@ -1404,13 +1355,12 @@ public class ImageResourceLimitTests(ApiFixture api)
         Assert.Equal(10, inspect(TestImages.Png(10, 5)).Width);
         Assert.Throws<MIO.Infrastructure.Media.ImageInspector.InvalidImageException>(() => inspect(TestImages.Png(11, 1)));
         Assert.Throws<MIO.Infrastructure.Media.ImageInspector.InvalidImageException>(() => inspect(TestImages.Png(8, 8)));
-        Assert.Equal(3, inspect(TestImages.Gif(5, 8, frames: 3)).Frames);                   // 3 x 40 = 120
+        Assert.Equal(3, inspect(TestImages.Gif(5, 8, frames: 3)).Frames);
         Assert.Throws<MIO.Infrastructure.Media.ImageInspector.InvalidImageException>(() => inspect(TestImages.Gif(frames: 4)));
         Assert.Throws<MIO.Infrastructure.Media.ImageInspector.InvalidImageException>(() => inspect(TestImages.Gif(5, 9, frames: 3)));
     }
 }
 
-/// <summary>OD-74: public visibility only for published records (none can exist yet), administrator-only management.</summary>
 [Collection(ApiCollection.Name)]
 public class GalleryVisibilityTests(ApiFixture api)
 {
@@ -1467,7 +1417,6 @@ public class GalleryVisibilityTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/Gallery/upload", TestImages.Form(TestImages.Png(), "a.png", "image/png", "file"))).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.DeleteAsync($"/Gallery/{id}")).StatusCode);
 
-        // A deactivated administrator loses both management and the unpublished view.
         await api.WithDbAsync(db => db.Users.Where(u => u.Id == adminUser.UserId).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, false)));
         Assert.Equal(HttpStatusCode.Unauthorized, (await admin.DeleteAsync($"/Gallery/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/Gallery/{id}")).StatusCode);
@@ -1490,7 +1439,6 @@ public class GalleryVisibilityTests(ApiFixture api)
             Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
             Assert.Equal("INVALID_MEDIA_REFERENCE", await r.ErrorCodeAsync());
         }
-        // No gallery route signs an arbitrary key.
         Assert.False((await admin.GetAsync($"/Gallery/{solutionKey}")).IsSuccessStatusCode);
         Assert.False((await api.Data.AnonymousClient().GetAsync($"/Gallery/media/{solutionKey}")).IsSuccessStatusCode);
     }

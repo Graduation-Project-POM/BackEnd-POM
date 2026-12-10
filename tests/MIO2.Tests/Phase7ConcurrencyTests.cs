@@ -8,13 +8,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 7 (BUG-09 R1–R5, 7-D3): simultaneous requests on one disposable database with
-/// READ_COMMITTED_SNAPSHOT on (see <see cref="RaceHost"/>). Every race runs at least 50 times;
-/// after each one the stored rows must satisfy the invariant of that race, no request may answer
-/// with a server error, every stored statistic must equal the oracle, and no application lock
-/// may be left behind.
-/// </summary>
 public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
 {
     private const int Repetitions = 50;
@@ -57,7 +50,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
 
     private static string Phone() => "+9705" + Random.Shared.NextInt64(10_000_000, 99_999_999);
 
-    /// <summary>Every account with the given addresses has exactly the profile of its role.</summary>
     private Task AssertProfilesCompleteAsync(params string[] emails) => P6.Db(F, async db =>
     {
         var rows = await db.Users.Where(u => emails.Contains(u.Email))
@@ -74,8 +66,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         }
         return 0;
     });
-
-    // ── R1: account creation by an administrator ──────────────────────────────────────
 
     [Fact]
     public async Task R1a_same_email_one_account_and_EMAIL_EXISTS_for_the_other()
@@ -145,7 +135,7 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         var admin = await AdminAsync();
         for (var i = 0; i < Repetitions; i++)
         {
-            var last = "gen" + Tag();          // both requests generate "race.gen…" first
+            var last = "gen" + Tag();
             var a = $"r1d{Tag()}@example.test";
             var b = $"r1d{Tag()}@example.test";
             var r = await RaceAsync(
@@ -160,8 +150,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertConsistentAsync($"R1d #{i}");
         }
     }
-
-    // ── R2: adding students to a group ────────────────────────────────────────────────
 
     [Fact]
     public async Task R2_same_student_added_twice_and_adding_while_the_group_is_archived()
@@ -212,8 +200,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             var members = await P6.Db(F, db => db.GroupStudents.Where(gs => gs.GroupId == group).Select(gs => gs.StudentId).ToListAsync());
             Assert.Equal(new[] { a.StudentId!.Value, b.StudentId!.Value, c.StudentId!.Value }.Order(), members.Order());
 
-            // All-or-nothing: a request that names a student awaiting approval adds nobody, even a
-            // student another request is adding at the same moment.
             var d = await Data.CreateUserAsync(Role.Student);
             var pending = await Data.CreateUserAsync(Role.Student, accepted: false);
             var r2 = await RaceAsync(
@@ -227,8 +213,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertConsistentAsync($"R2b #{i}");
         }
     }
-
-    // ── R3: linking a contest to a group ──────────────────────────────────────────────
 
     private async Task<int> UnlinkedUpcomingContestAsync(TestUser trainer)
     {
@@ -283,7 +267,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         {
             var target = await Data.CreateGroupAsync(trainer);
 
-            // Cancellation: a cancelled contest is never linked afterwards.
             var c1 = await UnlinkedUpcomingContestAsync(trainer);
             var r = await RaceAsync(
                 () => admin.PostAsJsonAsync($"/Group/{target}/contests", new { contestId = c1 }),
@@ -293,7 +276,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             if (r[0].StatusCode == HttpStatusCode.OK) Assert.Equal(new[] { target }, await LinksAsync(c1));
             else { Assert.Equal("CONTEST_CANCELLED", await r[0].ErrorCodeAsync()); Assert.Empty(await LinksAsync(c1)); }
 
-            // Archival of the contest.
             var c2 = await UnlinkedUpcomingContestAsync(trainer);
             r = await RaceAsync(
                 () => admin.PostAsJsonAsync($"/Group/{target}/contests", new { contestId = c2 }),
@@ -302,7 +284,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertAllowedAsync(r[1], "archive", HttpStatusCode.OK, HttpStatusCode.NoContent);
             Assert.Equal(r[0].StatusCode == HttpStatusCode.OK ? 1 : 0, (await LinksAsync(c2)).Count);
 
-            // A move of a linked contest and a link to a third group: exactly one link remains.
             var linked = await Data.CreateContestAsync(trainer, TimeSpan.FromDays(1), TimeSpan.FromDays(2));
             var moveTo = await Data.CreateGroupAsync(trainer);
             r = await RaceAsync(
@@ -312,7 +293,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertAllowedAsync(r[1], "link", HttpStatusCode.Conflict);
             Assert.Equal(new[] { moveTo }, await LinksAsync(linked.ContestId));
 
-            // Archival of the group.
             var c3 = await UnlinkedUpcomingContestAsync(trainer);
             var archived = await Data.CreateGroupAsync(trainer);
             r = await RaceAsync(
@@ -336,7 +316,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         {
             var group = await Data.CreateGroupAsync(trainer);
             var contest = await UnlinkedUpcomingContestAsync(trainer);
-            // Starts within a few milliseconds of the request (the clock of the API is real time).
             await P6.SetContestAsync(F, contest, c => c.StartAt = F.Clock.UtcNow.AddMilliseconds(Random.Shared.Next(0, 40)));
             var r = await RaceAsync(() => admin.PostAsJsonAsync($"/Group/{group}/contests", new { contestId = contest }));
             await AssertAllowedAsync(r[0], "link", HttpStatusCode.OK, HttpStatusCode.Conflict);
@@ -346,8 +325,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertConsistentAsync($"R3c #{i}");
         }
     }
-
-    // ── R4: editing a contest ──────────────────────────────────────────────────────────
 
     private Task<(string Title, List<int> Problems, List<int> Groups, bool Deleted, ContestStatus Status)> ContestStateAsync(int contestId) =>
         P6.Db(F, async db =>
@@ -374,7 +351,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
                 () => trainer.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { title = $"B{i}", problemIds = new[] { pb }, groupId = gb }));
             foreach (var x in r) await AssertAllowedAsync(x, "edit", HttpStatusCode.OK);
             var state = await ContestStateAsync(contest.ContestId);
-            // Whichever came last, its title, problems and group are all there together.
             if (state.Title == $"A{i}") { Assert.Equal(new[] { pa }, state.Problems); Assert.Equal(new[] { ga }, state.Groups); }
             else { Assert.Equal($"B{i}", state.Title); Assert.Equal(new[] { pb }, state.Problems); Assert.Equal(new[] { gb }, state.Groups); }
             await AssertConsistentAsync($"R4a #{i}");
@@ -389,7 +365,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         var trainer = await Data.ClientForAsync(trainerUser);
         for (var i = 0; i < Repetitions; i++)
         {
-            // Cancellation.
             var c1 = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(1), TimeSpan.FromDays(2));
             var r = await RaceAsync(
                 () => trainer.PutAsJsonAsync($"/Contest/{c1.ContestId}", new { title = $"E{i}" }),
@@ -400,7 +375,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             Assert.Equal(ContestStatus.Cancelled, s1.Status);
             Assert.Equal(r[0].StatusCode == HttpStatusCode.OK, s1.Title == $"E{i}");
 
-            // Archival.
             var c2 = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(1), TimeSpan.FromDays(2));
             r = await RaceAsync(
                 () => trainer.PutAsJsonAsync($"/Contest/{c2.ContestId}", new { title = $"F{i}" }),
@@ -411,7 +385,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             Assert.True(s2.Deleted);
             Assert.Equal(r[0].StatusCode == HttpStatusCode.OK, s2.Title == $"F{i}");
 
-            // A move to a group that is being archived.
             var c3 = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(1), TimeSpan.FromDays(2));
             var target = await Data.CreateGroupAsync(trainerUser);
             r = await RaceAsync(
@@ -433,8 +406,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
         var trainer = await Data.ClientForAsync(trainerUser);
         for (var i = 0; i < Repetitions; i++)
         {
-            // Starts within a few milliseconds: either the upcoming rules or the running rules
-            // apply, never a mixture (a running contest keeps its problems).
             var c1 = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(1), TimeSpan.FromDays(2));
             await P6.SetContestAsync(F, c1.ContestId, c => c.StartAt = F.Clock.UtcNow.AddMilliseconds(Random.Shared.Next(0, 40)));
             var other = await Data.CreateProblemAsync(trainerUser);
@@ -444,7 +415,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             if (s1.Title == $"S{i}") Assert.True(s1.Problems.SequenceEqual(new[] { other }) || s1.Problems.SequenceEqual(new[] { c1.ProblemId }));
             else Assert.Equal(new[] { c1.ProblemId }, s1.Problems);
 
-            // Ends within a few milliseconds: an ended contest is never changed.
             var c2 = await Data.CreateContestAsync(trainerUser, TimeSpan.FromDays(-1), TimeSpan.FromDays(1), ContestStatus.Running);
             await P6.SetContestAsync(F, c2.ContestId, c => c.EndAt = F.Clock.UtcNow.AddMilliseconds(Random.Shared.Next(0, 40)));
             r = await RaceAsync(() => trainer.PutAsJsonAsync($"/Contest/{c2.ContestId}", new { title = $"T{i}" }));
@@ -454,8 +424,6 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
             await AssertConsistentAsync($"R4c #{i}");
         }
     }
-
-    // ── R5: role profiles ──────────────────────────────────────────────────────────────
 
     [Fact]
     public async Task R5_simultaneous_role_changes_leave_exactly_the_profile_of_the_final_role()
@@ -480,14 +448,11 @@ public class Phase7ConcurrencyTests(RaceHost host) : IClassFixture<RaceHost>
                 Students = await db.Students.CountAsync(s => s.UserId == user.UserId),
                 Trainers = await db.Trainers.CountAsync(t => t.UserId == user.UserId),
             });
-            // The old profile stays (history); the final role always has exactly one profile.
             Assert.True(state.Students <= 1 && state.Trainers <= 1, $"#{i}: {state}");
             Assert.Equal(1, state.Role == Role.Trainer ? state.Trainers : state.Students);
             await AssertConsistentAsync($"R5 #{i}");
         }
     }
-
-    // ── 7-D3: two simultaneous first submissions ─────────────────────────────────────
 
     [Fact]
     public async Task D3_two_simultaneous_first_submissions_keep_one_row_with_one_of_the_two_answers()

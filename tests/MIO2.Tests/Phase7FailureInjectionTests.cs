@@ -8,12 +8,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 7 (BUG-09 R4): an edit of an upcoming contest that changes its title, description,
-/// problems and group at once is one unit. A failure at any point — the contest lock, the group
-/// locks, the write, or the commit — leaves the contest exactly as it was, holds no lock, and the
-/// same edit succeeds afterwards.
-/// </summary>
 public class Phase7FailureInjectionTests(FaultHost host) : IClassFixture<FaultHost>
 {
     private PmoApiFactory F => host.Api;

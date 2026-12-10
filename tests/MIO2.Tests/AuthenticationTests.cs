@@ -120,13 +120,11 @@ public class AuthenticationTests(ApiFixture api)
         var secondRefreshToken = body.GetProperty("refreshToken").GetString();
         Assert.NotEqual(firstRefreshToken, secondRefreshToken);
 
-        // The new access token works.
         var authed = api.Data.AnonymousClient();
         authed.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", body.GetProperty("accessToken").GetString());
         Assert.Equal(HttpStatusCode.OK, (await authed.GetAsync("/User/me")).StatusCode);
 
-        // The rotated-out token is refused.
         var reuse = await client.PostAsJsonAsync("/Auth/refresh", new { refreshToken = firstRefreshToken });
         Assert.Equal(HttpStatusCode.Unauthorized, reuse.StatusCode);
     }
@@ -160,14 +158,8 @@ public class AuthenticationTests(ApiFixture api)
         var afterLogout = await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken });
         Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
     }
-
-    // The SEC-10 known-defect test that stood here ("a second login invalidates the first
-    // device session") was replaced when device sessions were introduced: see
-    // DeviceSessionTests.Signing_in_on_a_second_device_keeps_the_first_session and the
-    // other tests in that class.
 }
 
-/// <summary>Login throttling, on its own host so the limit can be set low.</summary>
 public class RateLimitTests
 {
     private sealed class LowLimitFactory : PmoApiFactory
@@ -185,7 +177,6 @@ public class RateLimitTests
         using var factory = new LowLimitFactory();
         var client = factory.CreateApiClient();
 
-        // Empty credentials are rejected before any database access, but still count.
         var first = await client.PostAsJsonAsync("/Auth/auth", new { userName = "", password = "" });
         var second = await client.PostAsJsonAsync("/Auth/auth", new { userName = "", password = "" });
         var third = await client.PostAsJsonAsync("/Auth/auth", new { userName = "", password = "" });

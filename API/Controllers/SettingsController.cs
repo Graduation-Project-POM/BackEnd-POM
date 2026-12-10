@@ -6,11 +6,6 @@ using MIO.Infrastructure.Services;
 
 namespace MIO.API.Controllers;
 
-/// <summary>
-/// System settings (D-01, D-02, OD-32). Reading needs a signed-in account with normal
-/// access; changing needs an administrator. Only the named settings are returned —
-/// never the table, configuration values or anything internal.
-/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]

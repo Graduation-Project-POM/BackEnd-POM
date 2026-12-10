@@ -4,17 +4,6 @@ namespace MIO.Infrastructure.Media;
 
 public sealed record ImageInfo(string Format, string ContentType, string Extension, int Width, int Height, int Frames);
 
-/// <summary>
-/// Checks that a file really is a complete PNG, JPEG, WebP or GIF image by walking its
-/// structure (signature, chunk/segment/block lengths, checksums where the format has them,
-/// mandatory end marker, no trailing bytes). It never decodes pixels, so a crafted file
-/// cannot make the server allocate decoded image memory. Dimensions and frame counts are
-/// read from the headers and checked against MediaOptions limits.
-///
-/// Anything else — SVG, HTML, scripts, archives, executables, truncated or malformed
-/// files — is refused. The result's content type and extension come from the detected
-/// format only.
-/// </summary>
 public static class ImageInspector
 {
     public sealed class InvalidImageException(string code, string message) : Exception(message)
@@ -27,8 +16,6 @@ public static class ImageInspector
         if (data.Length == 0)
             throw new InvalidImageException("FILE_EMPTY", "The file is empty.");
 
-        // Limits are enforced while the structure is walked: the first header, frame or running
-        // total that exceeds a limit stops the inspection. Nothing is ever decoded.
         var budget = new Budget(limits);
         if (data.Length >= 8 && data[..8].SequenceEqual(PngSignature))
             return InspectPng(data, budget);
@@ -41,17 +28,6 @@ public static class ImageInspector
         throw new InvalidImageException("UNSUPPORTED_MEDIA_TYPE", "Only PNG, JPEG, WebP and GIF images are accepted.");
     }
 
-    /// <summary>
-    /// Running resource account for one file (OD-73). Every frame a decoder would produce is
-    /// charged at least the full canvas, because animation frames are composited onto it.
-    /// </summary>
-    /// <summary>
-    /// Overflow safety: every value comes from an unsigned field of at most 32 bits and is held
-    /// in a long. A product is formed only after its factors were bounded — width and height
-    /// each ≤ 65535 (validated configuration) before width × height (≤ 2³²); frames ≤ 10000
-    /// before frames × canvas (≤ 10⁴ × 10⁹); the running total grows by ≤ 10⁹ per frame for at
-    /// most 10000 frames. No intermediate value can exceed about 10¹³, far below long.MaxValue.
-    /// </summary>
     private sealed class Budget(MediaOptions limits)
     {
         private long _canvasPixels;
@@ -69,7 +45,6 @@ public static class ImageInspector
             _canvasPixels = width * height;
         }
 
-        /// <summary>A frame count announced in a header, checked before any frame is walked.</summary>
         public void Announce(long frames)
         {
             if (frames < 1) throw Malformed();
@@ -99,7 +74,6 @@ public static class ImageInspector
             new("IMAGE_DIMENSIONS_TOO_LARGE", "The animation is too large in total.");
     }
 
-    /// <summary>Extensions accepted for each detected format (comparison is case-insensitive).</summary>
     public static bool ExtensionMatches(string format, string? extension)
     {
         var ext = (extension ?? string.Empty).ToLowerInvariant();
@@ -113,7 +87,6 @@ public static class ImageInspector
         };
     }
 
-    /// <summary>A declared content type is acceptable when absent/generic or equal to the detected one.</summary>
     public static bool ContentTypeMatches(ImageInfo info, string? declared)
     {
         if (string.IsNullOrWhiteSpace(declared)) return true;
@@ -127,15 +100,14 @@ public static class ImageInspector
     private static InvalidImageException Malformed() =>
         new("INVALID_IMAGE", "The file is not a complete, valid image.");
 
-    // ── PNG ─────────────────────────────────────────────────────────────────
     private static ImageInfo InspectPng(ReadOnlySpan<byte> data, Budget budget)
     {
         var pos = 8;
         bool first = true, sawData = false, sawEnd = false;
-        long announced = 0;                                      // acTL num_frames; 0 = not animated
+        long announced = 0;
         while (pos < data.Length)
         {
-            if (sawEnd) throw Malformed();                      // bytes after IEND
+            if (sawEnd) throw Malformed();
             if (pos + 12 > data.Length) throw Malformed();
             var length = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(pos, 4));
             if (length > int.MaxValue || pos + 12 + (long)length > data.Length) throw Malformed();
@@ -153,7 +125,6 @@ public static class ImageInspector
             else if (type.SequenceEqual("IDAT"u8)) sawData = true;
             else if (type.SequenceEqual("acTL"u8))
             {
-                // APNG: one acTL, before the image data; its frame count is checked up front.
                 if (length != 8 || announced != 0 || sawData) throw Malformed();
                 announced = BinaryPrimitives.ReadUInt32BigEndian(body[..4]);
                 budget.Announce(announced);
@@ -165,7 +136,7 @@ public static class ImageInspector
                 long h = BinaryPrimitives.ReadUInt32BigEndian(body.Slice(8, 4));
                 long x = BinaryPrimitives.ReadUInt32BigEndian(body.Slice(12, 4));
                 long y = BinaryPrimitives.ReadUInt32BigEndian(body.Slice(16, 4));
-                if (x + w > budget.Width || y + h > budget.Height) throw Malformed();   // frame must lie inside the canvas
+                if (x + w > budget.Width || y + h > budget.Height) throw Malformed();
                 budget.Frame(w, h);
             }
             else if (type.SequenceEqual("IEND"u8)) sawEnd = true;
@@ -174,7 +145,7 @@ public static class ImageInspector
         }
         if (first || !sawData || !sawEnd) throw Malformed();
         if (announced == 0) budget.Frame(budget.Width, budget.Height);
-        else if (budget.Frames != announced) throw Malformed();  // declared and actual frame counts differ
+        else if (budget.Frames != announced) throw Malformed();
         return new ImageInfo("png", "image/png", ".png", budget.Width, budget.Height, budget.Frames);
     }
 
@@ -199,7 +170,6 @@ public static class ImageInspector
         return c ^ 0xFFFFFFFFu;
     }
 
-    // ── JPEG ────────────────────────────────────────────────────────────────
     private static ImageInfo InspectJpeg(ReadOnlySpan<byte> data, Budget budget)
     {
         var pos = 2;
@@ -209,14 +179,14 @@ public static class ImageInspector
             if (pos + 2 > data.Length) throw Malformed();
             if (data[pos] != 0xFF) throw Malformed();
             var marker = data[pos + 1];
-            if (marker == 0xFF) { pos++; continue; }            // fill byte
+            if (marker == 0xFF) { pos++; continue; }
             pos += 2;
-            if (marker == 0xD9)                                  // EOI
+            if (marker == 0xD9)
             {
                 if (!sawFrame || pos != data.Length) throw Malformed();
                 break;
             }
-            if (marker is >= 0xD0 and <= 0xD7 || marker == 0x01) continue;   // no length
+            if (marker is >= 0xD0 and <= 0xD7 || marker == 0x01) continue;
             if (marker is 0x00 or 0xD8) throw Malformed();
             if (pos + 2 > data.Length) throw Malformed();
             var length = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(pos, 2));
@@ -224,7 +194,6 @@ public static class ImageInspector
 
             if (marker is (>= 0xC0 and <= 0xC3) or (>= 0xC5 and <= 0xC7) or (>= 0xC9 and <= 0xCB) or (>= 0xCD and <= 0xCF))
             {
-                // Exactly one frame header; a height of 0 (defined later by DNL) is refused.
                 if (length < 7 || sawFrame) throw Malformed();
                 var height = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(pos + 3, 2));
                 var width = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(pos + 5, 2));
@@ -234,7 +203,7 @@ public static class ImageInspector
             }
             pos += length;
 
-            if (marker == 0xDA)                                  // SOS: skip entropy-coded data
+            if (marker == 0xDA)
             {
                 if (!sawFrame) throw Malformed();
                 while (true)
@@ -244,7 +213,7 @@ public static class ImageInspector
                     {
                         var next = data[pos + 1];
                         if (next == 0x00 || next is >= 0xD0 and <= 0xD7 || next == 0xFF) { pos += next == 0xFF ? 1 : 2; continue; }
-                        break;                                   // a real marker follows
+                        break;
                     }
                     pos++;
                 }
@@ -253,7 +222,6 @@ public static class ImageInspector
         return new ImageInfo("jpeg", "image/jpeg", ".jpg", budget.Width, budget.Height, 1);
     }
 
-    // ── GIF ─────────────────────────────────────────────────────────────────
     private static ImageInfo InspectGif(ReadOnlySpan<byte> data, Budget budget)
     {
         if (data.Length < 13) throw Malformed();
@@ -265,23 +233,23 @@ public static class ImageInspector
         {
             if (pos >= data.Length) throw Malformed();
             var block = data[pos++];
-            if (block == 0x3B)                                   // trailer
+            if (block == 0x3B)
             {
                 if (pos != data.Length || budget.Frames == 0) throw Malformed();
                 break;
             }
-            if (block == 0x21)                                   // extension
+            if (block == 0x21)
             {
                 if (pos >= data.Length) throw Malformed();
-                pos++;                                           // label
+                pos++;
                 pos = SkipSubBlocks(data, pos);
             }
-            else if (block == 0x2C)                              // image descriptor
+            else if (block == 0x2C)
             {
                 if (pos + 9 > data.Length) throw Malformed();
                 int fw = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(pos + 4, 2));
                 int fh = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(pos + 6, 2));
-                budget.Frame(fw, fh);                            // checked before the frame data is walked
+                budget.Frame(fw, fh);
                 var local = data[pos + 8];
                 pos += 9;
                 if ((local & 0x80) != 0) pos += 3 * (1 << ((local & 0x07) + 1));
@@ -307,7 +275,6 @@ public static class ImageInspector
         }
     }
 
-    // ── WebP ────────────────────────────────────────────────────────────────
     private static ImageInfo InspectWebp(ReadOnlySpan<byte> data, Budget budget)
     {
         var riffSize = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4, 4));
@@ -333,10 +300,9 @@ public static class ImageInspector
             }
             else if (IsBitstream(fourCc))
             {
-                // A still image: the only bitstream, and (in the extended format) exactly the canvas size.
                 if (animated || sawImage) throw Malformed();
                 var (w, h) = BitstreamSize(fourCc, body);
-                budget.CheckSize(w, h);                          // the bitstream is what a decoder allocates
+                budget.CheckSize(w, h);
                 if (firstChunk) budget.Canvas(w, h);
                 else if (!extended || w != budget.Width || h != budget.Height) throw Malformed();
                 budget.Frame(w, h);
@@ -347,11 +313,11 @@ public static class ImageInspector
                 if (!animated || size < 16) throw Malformed();
                 long x = 2L * Read24(body, 0), y = 2L * Read24(body, 3);
                 long w = 1 + Read24(body, 6), h = 1 + Read24(body, 9);
-                if (x + w > budget.Width || y + h > budget.Height) throw Malformed();   // frame must lie inside the canvas
-                budget.Frame(w, h);                              // checked before the frame's bitstream is read
+                if (x + w > budget.Width || y + h > budget.Height) throw Malformed();
+                budget.Frame(w, h);
                 var (bw, bh) = FrameBitstreamSize(body[16..]);
                 budget.CheckSize(bw, bh);
-                if (bw != w || bh != h) throw Malformed();       // bitstream must match the declared frame size
+                if (bw != w || bh != h) throw Malformed();
                 sawImage = true;
             }
             else if (firstChunk) throw Malformed();
@@ -380,7 +346,6 @@ public static class ImageInspector
         return (1 + (int)(bits & 0x3FFF), 1 + (int)((bits >> 14) & 0x3FFF));
     }
 
-    /// <summary>The frame data of an ANMF chunk: exactly one VP8/VP8L bitstream (ALPH and unknown chunks are skipped).</summary>
     private static (int Width, int Height) FrameBitstreamSize(ReadOnlySpan<byte> frame)
     {
         var pos = 0;

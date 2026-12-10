@@ -9,7 +9,6 @@ public static class AuthorizationExtensions
     public static IServiceCollection AddCustomAuthorization(
         this IServiceCollection services)
     {
-        // Policies
         services.AddAuthorization(options =>
         {
             options.AddPolicy(

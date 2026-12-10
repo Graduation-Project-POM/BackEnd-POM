@@ -13,8 +13,6 @@ public static class AuthenticationExtensions
     private const string AccountInactive = "ACCOUNT_INACTIVE";
     private const string SessionEnded = "SESSION_ENDED";
 
-    // The session named in the token must still be open, belong to that user, and the
-    // account must be active. One indexed lookup per request; returns the current role.
     public const string PasswordChangeRequiredItem = "pmo:password-change-required";
 
     public sealed class SessionCheck
@@ -30,8 +28,6 @@ public static class AuthenticationExtensions
                 .Select(s => new SessionCheck { Role = s.User.RoleID, MustChangePassword = s.User.MustChangePassword })
                 .FirstOrDefault());
 
-    // Primary-key seek that reads a single bit. Compiled once so the per-request
-    // cost is just the round trip. Deleted users count as inactive.
     private static readonly Func<AppDbContext, int, Task<MIO.Core.Enums.Role?>> ActiveUserRole =
         EF.CompileAsyncQuery((AppDbContext db, int userId) =>
             db.Users.Where(u => u.Id == userId && u.IsActive)
@@ -44,8 +40,6 @@ public static class AuthenticationExtensions
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer();
 
-        // Configured from the final configuration (JwtOptions) and the application
-        // clock, both resolved from the container when the options are first needed.
         services
             .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             .Configure<JwtOptions, TimeProvider>((options, jwtOptions, timeProvider) =>
@@ -70,8 +64,6 @@ public static class AuthenticationExtensions
                         RequireExpirationTime = true,
                         ClockSkew = TimeSpan.Zero,
 
-                        // Same rule as the default validator with zero clock skew,
-                        // measured on the application clock (TimeProvider).
                         LifetimeValidator = (notBefore, expires, _, _) =>
                         {
                             var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -83,10 +75,6 @@ public static class AuthenticationExtensions
 
                 options.Events = new JwtBearerEvents
                 {
-                    // Runs on every request carrying a valid token, before any
-                    // [Authorize] check, so deactivation takes effect immediately
-                    // instead of when the access token expires. Checked live
-                    // (no cache) so there is no window where it's stale.
                     OnTokenValidated = async context =>
                     {
                         var subject = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -96,8 +84,6 @@ public static class AuthenticationExtensions
                             return;
                         }
 
-                        // Every access token names the session it was issued for. A token
-                        // without one predates device sessions and is no longer accepted.
                         if (!Guid.TryParseExact(context.Principal?.FindFirstValue(MIO.Infrastructure.Services.AuthService.SessionClaim), "N", out var sessionId))
                         {
                             context.Fail(SessionEnded);
@@ -109,27 +95,20 @@ public static class AuthenticationExtensions
                         var role = session?.Role;
                         if (session == null)
                         {
-                            // Tell a deactivated account apart from an ended session.
                             context.Fail(await ActiveUserRole(db, userId) == null ? AccountInactive : SessionEnded);
                             return;
                         }
 
-                        // A token keeps the role it was issued with. Once the account's
-                        // role has changed, that token is worthless.
                         if (context.Principal?.FindFirstValue(ClaimTypes.Role) != role!.Value.ToString())
                         {
                             context.Fail("The role in this token is out of date.");
                             return;
                         }
 
-                        // Picked up by the middleware in Program.cs, which lets such a user
-                        // reach only the few endpoints needed to change the password.
                         if (session.MustChangePassword)
                             context.HttpContext.Items[PasswordChangeRequiredItem] = true;
                     },
 
-                    // Give the inactive case the API's usual error shape so the
-                    // client can tell it apart from an expired/invalid token.
                     OnChallenge = async context =>
                     {
                         var reason = context.AuthenticateFailure?.Message;

@@ -9,9 +9,6 @@ public static class DatabaseExtensions
         this IServiceCollection services,
         IHostEnvironment environment)
     {
-        // The connection string is resolved when the context is created, not when
-        // services are registered, so the final configuration is always the one used
-        // and the local-only guard runs before any connection can be opened.
         services.AddDbContext<AppDbContext>((serviceProvider, options) =>
         {
             var connectionString = serviceProvider

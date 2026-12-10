@@ -3,11 +3,6 @@ using MIO.Core.Settings;
 
 namespace MIO.Infrastructure.Services;
 
-/// <summary>
-/// Start-up checks of the e-mail settings. A wrong or incomplete configuration stops start-up
-/// (named by key, never by value). A provider that is merely unreachable does not: messages stay
-/// in the outbox and are retried, and the rest of the platform keeps working.
-/// </summary>
 public static class EmailConfiguration
 {
     public static IEnumerable<string> Problems(IConfiguration configuration, IHostEnvironment environment)
@@ -69,7 +64,6 @@ public static class EmailConfiguration
                 yield return "Email:Smtp:TimeoutSeconds must be between 5 and 120.";
         }
 
-        // Development, testing and staging never write to real people by accident.
         if (!production && (settings.AllowedRecipients ?? []).All(string.IsNullOrWhiteSpace))
             yield return $"Email:AllowedRecipients must list the test recipients when a real e-mail provider is used outside Production ('{environment.EnvironmentName}').";
 
@@ -79,14 +73,11 @@ public static class EmailConfiguration
             outbox.RetentionDays < 1 || outbox.MinimumRemainingMinutes < 1)
             yield return "Email:Outbox settings must be positive (LeaseSeconds at least 30, MaxRetrySeconds at least FirstRetrySeconds).";
 
-        // The lease is renewed before every provider attempt; one attempt must end well inside it,
-        // or another instance could take the message over while it is still being sent.
         var longestAttempt = Math.Max(settings.Brevo.TimeoutSeconds, settings.Smtp.TimeoutSeconds);
         if (outbox.LeaseSeconds < longestAttempt + 30)
             yield return $"Email:Outbox:LeaseSeconds must be at least the longest provider timeout plus 30 seconds ({longestAttempt + 30}).";
     }
 
-    /// <summary>Outside local development the browser origins allowed to call the API must be listed, https only.</summary>
     public static IEnumerable<string> CorsProblems(IConfiguration configuration, IHostEnvironment environment)
     {
         if (LocalDatabaseGuard.RequiresLocalDatabase(environment.EnvironmentName)) yield break;
@@ -106,7 +97,6 @@ public static class EmailConfiguration
             }
         }
 
-        // The website the e-mailed links open must itself be allowed to call the API.
         if (Uri.TryCreate(configuration["Frontend:BaseUrl"], UriKind.Absolute, out var frontend) &&
             !origins.Any(o => Uri.TryCreate(o, UriKind.Absolute, out var allowed) &&
                               Uri.Compare(allowed, frontend, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0))

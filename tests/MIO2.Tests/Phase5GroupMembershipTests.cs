@@ -7,10 +7,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// OD-42: only accepted and active students can join a group. Deactivated students are refused
-/// until reactivated; their existing memberships and history stay. Bulk requests are all-or-nothing.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -50,11 +46,11 @@ public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBas
             Assert.Equal("STUDENT_DEACTIVATED", await response.ErrorCodeAsync());
             var body = await response.Content.ReadAsStringAsync();
             Assert.Contains(inactive.StudentId.ToString()!, body);
-            Assert.DoesNotContain(inactive.Email, body);                       // ids only, no personal data
+            Assert.DoesNotContain(inactive.Email, body);
             Assert.DoesNotContain(inactive.UserName, body);
         }
         Assert.Equal(0, await MembershipCountAsync(groupId, inactive));
-        Assert.Equal(0, await MembershipCountAsync(groupId, accepted));      // all-or-nothing
+        Assert.Equal(0, await MembershipCountAsync(groupId, accepted));
         Assert.Equal(1, await MembershipCountAsync(groupId, existing));
     }
 
@@ -82,7 +78,7 @@ public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBas
         var client = await Api.Data.ClientForAsync(trainer);
 
         Assert.Equal(HttpStatusCode.OK, (await SetActiveAsync(admin, student, false)).StatusCode);
-        Assert.Equal(1, await MembershipCountAsync(oldGroup, student));     // history preserved
+        Assert.Equal(1, await MembershipCountAsync(oldGroup, student));
         Assert.Equal("STUDENT_DEACTIVATED", await (await AddAsync(client, newGroup, student)).ErrorCodeAsync());
 
         Assert.Equal(HttpStatusCode.OK, (await SetActiveAsync(admin, student, true)).StatusCode);
@@ -94,7 +90,6 @@ public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBas
     [Fact]
     public async Task A_rejected_registration_no_longer_exists_and_is_reported_missing_not_added()
     {
-        // Rejecting a registration deletes the pending account, so there is no "rejected" student to add.
         var admin = await AdminAsync();
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var rejected = await Api.Data.CreateUserAsync(Role.Student, accepted: false);
@@ -128,13 +123,13 @@ public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBas
 
             Assert.Equal(HttpStatusCode.OK, (await deactivate).StatusCode);
             var members = await MembershipCountAsync(groupId, student) + await MembershipCountAsync(groupId, other);
-            if ((await add).StatusCode == HttpStatusCode.OK) { added++; Assert.Equal(2, members); }   // the add finished first
+            if ((await add).StatusCode == HttpStatusCode.OK) { added++; Assert.Equal(2, members); }
             else
             {
                 refused++;
                 Assert.Equal(HttpStatusCode.BadRequest, (await add).StatusCode);
                 Assert.Equal("STUDENT_DEACTIVATED", await (await add).ErrorCodeAsync());
-                Assert.Equal(0, members);                                          // all-or-nothing
+                Assert.Equal(0, members);
             }
         }
         Assert.Equal(Repetitions, added + refused);
@@ -158,7 +153,6 @@ public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBas
             Assert.Equal(HttpStatusCode.OK, (await reactivate).StatusCode);
             Assert.Contains((await add).StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest });
             Assert.Equal((await add).StatusCode == HttpStatusCode.OK ? 1 : 0, await MembershipCountAsync(groupId, student));
-            // Afterwards the student is active and can always be added.
             Assert.Equal(HttpStatusCode.OK, (await AddAsync(client, groupId, student)).StatusCode);
             Assert.Equal(1, await MembershipCountAsync(groupId, student));
         }
@@ -179,9 +173,9 @@ public class DeactivatedStudentGroupTests(ApiFixture api) : ParticipationTestBas
             var delete = admin.DeleteAsync($"/User/{student.UserId}");
             await Task.WhenAll(add, delete);
 
-            Assert.Equal(HttpStatusCode.OK, (await add).StatusCode);                 // added, or reported missing
+            Assert.Equal(HttpStatusCode.OK, (await add).StatusCode);
             var deleted = (await delete).StatusCode == HttpStatusCode.OK;
-            if (!deleted) Assert.Equal(HttpStatusCode.Conflict, (await delete).StatusCode);   // the membership is protected history (OD-15)
+            if (!deleted) Assert.Equal(HttpStatusCode.Conflict, (await delete).StatusCode);
             Assert.Equal(deleted ? 0 : 1, await MembershipCountAsync(groupId, student));
             Assert.Equal(deleted, !await Api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == student.UserId)));
         }

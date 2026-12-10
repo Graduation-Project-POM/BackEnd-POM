@@ -3,11 +3,6 @@ using MIO.Core.Settings;
 
 namespace MIO.API.Media;
 
-/// <summary>
-/// Reads one uploaded file with the size limit applied before and while reading: a declared
-/// length over the limit is refused without reading the body, the multipart reader is
-/// limited, and the file itself is copied with a hard cap (covers bodies without a length).
-/// </summary>
 public static class UploadReader
 {
     private const long MultipartOverhead = 64 * 1024;
@@ -17,7 +12,6 @@ public static class UploadReader
     public static AppException TooLarge() =>
         new("FILE_TOO_LARGE", "The file is too large.", StatusCodes.Status413PayloadTooLarge);
 
-    /// <summary>P5-Fix: a declared body length over the limit is refused before anything else is done.</summary>
     public static void RejectDeclaredOversize(HttpRequest request, long maxBytes)
     {
         if (request.ContentLength is long declared && declared > maxBytes + MultipartOverhead)
@@ -31,7 +25,6 @@ public static class UploadReader
             !(request.ContentType ?? string.Empty).StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
             throw new AppException("FILE_REQUIRED", "Send the image as multipart/form-data in a field named \"file\".", StatusCodes.Status400BadRequest);
 
-        // Fail closed if something already read the body with unlimited form options.
         if (request.HttpContext.Features.Get<IFormFeature>() is { Form: not null })
             throw new InvalidOperationException("The upload body was read before the size limits were applied.");
 

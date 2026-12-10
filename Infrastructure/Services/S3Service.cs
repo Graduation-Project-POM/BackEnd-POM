@@ -7,11 +7,6 @@ using MIO.Core.Interfaces;
 
 namespace MIO.Infrastructure.Services
 {
-    /// <summary>
-    /// Private S3 storage (see IS3Service). Used only when Media:Provider is "S3", which the
-    /// start-up validation allows only after the owner has verified the bucket policy
-    /// for the private prefix (OD-70). No object is ever made public or deleted here.
-    /// </summary>
     public class S3Service : IS3Service
     {
         private readonly S3Settings _settings;
@@ -32,7 +27,6 @@ namespace MIO.Infrastructure.Services
             _time = time;
             _settings = options.Value;
             _logger = logger;
-            // Created on first use only, so a host without AWS settings never builds a client.
             _s3 = new Lazy<IAmazonS3>(() => new AmazonS3Client(
                 _settings.AccessKey, _settings.SecretKey, Amazon.RegionEndpoint.GetBySystemName(_settings.Region)));
         }
@@ -55,7 +49,6 @@ namespace MIO.Infrastructure.Services
                     ContentType = contentType,
                     AutoCloseStream = false,
                     ServerSideEncryptionMethod = ServerSideEncryptionMethod.AES256,
-                    // No CannedACL: the object is private to the bucket owner.
                 });
             }
             catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
@@ -97,7 +90,6 @@ namespace MIO.Infrastructure.Services
             });
         }
 
-        // BUG-20: link expiry is measured on the application clock (TimeProvider), in UTC.
         public static DateTime ExpiresAt(TimeProvider time, TimeSpan lifetime) => time.GetUtcNow().UtcDateTime.Add(lifetime);
 
         private string Sign(GetPreSignedUrlRequest request)

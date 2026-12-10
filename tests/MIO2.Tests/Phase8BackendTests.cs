@@ -11,10 +11,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Phase 8 backend additions needed by the frontend integration: readable Retry-After,
-/// contest state in group contest lists, and local-only e-mail pickup for testing links.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class Phase8IntegrationSupportTests(ApiFixture api)
 {
@@ -50,7 +46,6 @@ public class Phase8IntegrationSupportTests(ApiFixture api)
 
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync($"/Contest/{running.ContestId}/cancel", null)).StatusCode);
 
-        // Both lists (the student's and the group's) show the cancellation.
         foreach (var (client, path) in new[]
                  {
                      (member, $"/Group/student/{student.StudentId}/contests"),
@@ -62,7 +57,6 @@ public class Phase8IntegrationSupportTests(ApiFixture api)
             Assert.NotEqual(System.Text.Json.JsonValueKind.Null, row.GetProperty("cancelledAt").ValueKind);
         }
 
-        // Upcoming and ended contests get their derived state.
         var upcoming = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(2), TimeSpan.FromHours(3), students: student);
         var ended = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), students: student);
         var list = await (await member.GetAsync($"/Group/student/{student.StudentId}/contests")).ReadJsonAsync();
@@ -110,7 +104,6 @@ public class EmailPickupTests
     [Fact]
     public void Without_a_pickup_folder_the_rule_adds_nothing_in_production()
     {
-        // Production needs further settings (e.g. Frontend:BaseUrl); only this rule is checked here.
         var error = Record.Exception(() => StartupConfigurationValidator.Validate(Config(null), new Env("Production")));
         Assert.DoesNotContain("Email:PickupDirectory", error?.Message ?? "");
     }
@@ -121,7 +114,6 @@ public class EmailPickupTests
         var folder = Path.Combine(Path.GetTempPath(), "pmo-pickup-" + Guid.NewGuid().ToString("N"));
         try
         {
-            // No SMTP host: if the service tried to send, it would fail and return false.
             var service = new EmailService(NullLogger<EmailService>.Instance, new EmailSettings
             {
                 SenderEmail = "noreply@example.test",

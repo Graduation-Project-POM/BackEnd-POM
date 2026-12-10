@@ -15,10 +15,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// P5-Fix §6 — cheap refusals before the body is read, and the authoritative quota and account
-/// checks at the end, under concurrency. Each test has its own disposable database.
-/// </summary>
 public class CorrectiveUploadOrderTests
 {
     private sealed class LowQuotaFactory : PmoApiFactory
@@ -79,11 +75,6 @@ public class CorrectiveUploadOrderTests
         });
     }
 
-    /// <summary>
-    /// Declared length over 5 MB plus the 64 KB multipart allowance: refused before anything else.
-    /// (A file just over 5 MB fits the allowance; it is read with a hard cap and refused then, and
-    /// that read counts as an attempt.)
-    /// </summary>
     private static byte[] Oversized()
     {
         var big = new byte[6 * 1024 * 1024];
@@ -98,14 +89,14 @@ public class CorrectiveUploadOrderTests
         try
         {
             var user = await data.CreateUserAsync(Role.Student);
-            await SeedStoredAsync(factory, user.UserId, 3);                 // stored quota full; the in-memory limiter knows nothing
+            await SeedStoredAsync(factory, user.UserId, 3);
             var client = await data.ClientForAsync(user);
             var files = Files(factory);
 
             foreach (var route in new[] { Media.ContentRoute, Media.ProfileRoute, "/api/Media/images?purpose=content" })
             {
                 var garbage = await Media.UploadAsync(client, "definitely not an image"u8.ToArray(), "a.png", "image/png", route);
-                Assert.Equal(HttpStatusCode.TooManyRequests, garbage.StatusCode);              // before: 400 INVALID_IMAGE
+                Assert.Equal(HttpStatusCode.TooManyRequests, garbage.StatusCode);
                 Assert.Equal("UPLOAD_RATE_LIMITED", await garbage.ErrorCodeAsync());
             }
             var adminUser = await data.CreateUserAsync(Role.Admin);
@@ -137,7 +128,7 @@ public class CorrectiveUploadOrderTests
             }
             Assert.Equal(HttpStatusCode.Unauthorized, (await Media.UploadAsync(data.AnonymousClient(), TestImages.Png())).StatusCode);
 
-            for (var i = 0; i < 3; i++)                                                            // the whole hourly allowance is left
+            for (var i = 0; i < 3; i++)
                 Assert.Equal(HttpStatusCode.OK, (await Media.UploadAsync(client, TestImages.Png())).StatusCode);
             Assert.Equal(HttpStatusCode.TooManyRequests, (await Media.UploadAsync(client, TestImages.Png())).StatusCode);
         }
@@ -174,7 +165,7 @@ public class CorrectiveUploadOrderTests
             for (var run = 0; run < Repetitions; run++)
             {
                 var user = await data.CreateUserAsync(Role.Student);
-                await SeedStoredAsync(factory, user.UserId, 2);                     // one slot left of 3 per hour
+                await SeedStoredAsync(factory, user.UserId, 2);
                 var client = await data.ClientForAsync(user);
                 var (files, rows) = (Files(factory), await Db(factory, db => db.Uploads.CountAsync()));
 
@@ -183,7 +174,7 @@ public class CorrectiveUploadOrderTests
                 Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
                 Assert.Equal(2, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
                 Assert.Equal(3, await Db(factory, db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
-                Assert.Equal(files + 1, Files(factory));                                     // no file for a refused request
+                Assert.Equal(files + 1, Files(factory));
                 Assert.Equal(rows + 1, await Db(factory, db => db.Uploads.CountAsync()));
             }
         }
@@ -215,7 +206,6 @@ public class CorrectiveUploadOrderTests
                 Assert.Equal(rows + stored, await Db(factory, db => db.Uploads.CountAsync()));
                 Assert.Equal(files + stored, Files(factory));
                 Assert.False(await Db(factory, db => db.Users.Where(x => x.Id == user.UserId).Select(x => x.IsActive).SingleAsync()));
-                // After the deactivation has committed, no further upload gets through.
                 Assert.Equal(HttpStatusCode.Unauthorized, (await Media.UploadAsync(client, TestImages.Png())).StatusCode);
             }
             Assert.Equal(Repetitions, outcomes.Values.Sum());
@@ -235,18 +225,17 @@ public class CorrectiveUploadOrderTests
             Task<HttpResponseMessage> deactivation;
             using (var scope = factory.Services.CreateScope())
             {
-                // The upload's final step, held open: the account check inside its transaction.
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var media = scope.ServiceProvider.GetRequiredService<MediaService>();
                 await using var transaction = await db.Database.BeginTransactionAsync();
                 await media.EnsureActiveOwnerAsync(user.UserId);
 
                 deactivation = Task.Run(() => SetActiveAsync(factory, admin, user.UserId, false));
-                Assert.NotSame(deactivation, await Task.WhenAny(deactivation, Task.Delay(TimeSpan.FromSeconds(2))));   // blocked
+                Assert.NotSame(deactivation, await Task.WhenAny(deactivation, Task.Delay(TimeSpan.FromSeconds(2))));
 
-                await transaction.CommitAsync();                                                  // the "upload" commits
+                await transaction.CommitAsync();
             }
-            Assert.True((await deactivation).IsSuccessStatusCode);                               // then the deactivation proceeds
+            Assert.True((await deactivation).IsSuccessStatusCode);
 
             using var after = factory.Services.CreateScope();
             var error = await Assert.ThrowsAsync<AppException>(() => after.ServiceProvider.GetRequiredService<MediaService>().EnsureActiveOwnerAsync(user.UserId));
@@ -275,7 +264,7 @@ public class CorrectiveUploadOrderTests
                 Assert.True(d.IsSuccessStatusCode, $"deletion answered {(int)d.StatusCode}");
                 Assert.True(u.StatusCode is HttpStatusCode.OK or HttpStatusCode.Unauthorized, $"upload answered {(int)u.StatusCode}");
                 var stored = u.StatusCode == HttpStatusCode.OK ? 1 : 0;
-                Assert.Equal(rows + stored, await Db(factory, db => db.Uploads.CountAsync()));    // kept as an unowned record (report-only policy)
+                Assert.Equal(rows + stored, await Db(factory, db => db.Uploads.CountAsync()));
                 Assert.Equal(files + stored, Files(factory));
                 Assert.False(await Db(factory, db => db.Users.AnyAsync(x => x.Id == user.UserId)));
                 Assert.Equal(0, await Db(factory, db => db.Uploads.CountAsync(x => x.OwnerUserId == user.UserId)));
@@ -307,7 +296,6 @@ public class CorrectiveUploadOrderTests
             Assert.Equal(files, Files(factory));
             Assert.Equal(0, await Db(factory, db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
 
-            // And the same real image with metadata between its scans is stored clean.
             var planted = CorrectiveJpegAndOrientationTests.Splice(image, sos[4], MetadataImages.ExifSegment(MetadataImages.Tiff(null)), MetadataImages.Comment);
             var ok = await Media.UploadAsync(client, planted, "a.jpg", "image/jpeg");
             Assert.Equal(HttpStatusCode.OK, ok.StatusCode);

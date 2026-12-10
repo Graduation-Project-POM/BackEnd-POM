@@ -8,10 +8,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-// These tests pin what the application does today, so later changes are deliberate.
-// Tests named KnownDefect_* assert behaviour that the audit classified as a defect;
-// each will be inverted by the fix for the issue named in its trait.
-
 [Collection(ApiCollection.Name)]
 public class RegistrationAndApprovalTests(ApiFixture api)
 {
@@ -25,10 +21,6 @@ public class RegistrationAndApprovalTests(ApiFixture api)
         roleID = role,
         profileImageUrl = "",
     };
-
-    // The registration flow test that stood here ("registers, waits for approval, signs
-    // in") was replaced when e-mail verification was added in front of approval: see
-    // EmailVerificationTests.Student_registers_confirms_the_address_is_approved_and_only_then_signs_in.
 
     [Theory]
     [InlineData(1)]
@@ -55,16 +47,10 @@ public class RegistrationAndApprovalTests(ApiFixture api)
             roleID = 3, profileImageUrl = "",
         });
 
-        // Until OD-59 this was "409 EMAIL_EXISTS", which told anyone whether an address
-        // is registered. Now it is answered like a successful registration (details and
-        // the comparison of answers: RegistrationEnumerationTests).
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Null(await response.ErrorCodeAsync());
         Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.Email == existing.Email)));
     }
-
-    // The BUG-15 known-defect test that stood here ("accepting an already accepted student
-    // sends the e-mail again") was replaced when the defect was fixed: see ApprovalEmailTests.
 }
 
 [Collection(ApiCollection.Name)]
@@ -118,18 +104,15 @@ public class ContestSubmissionTests(ApiFixture api)
         var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), students: student);
         var route = $"/api/Problems/{contest.ProblemId}/submit";
 
-        // Not started yet.
         var early = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(route, Solution(contest.ContestId, "x"));
         Assert.Equal("CONTEST_NOT_STARTED", await early.ErrorCodeAsync());
 
-        // Ninety minutes later the contest is running.
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(90)))
         {
             var during = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(route, Solution(contest.ContestId, "x"));
             Assert.Equal(HttpStatusCode.OK, during.StatusCode);
         }
 
-        // Three hours later it has ended.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(3)))
         {
             var late = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(route, Solution(contest.ContestId, "y"));
@@ -263,7 +246,6 @@ public class ProblemBankTests(ApiFixture api)
         Assert.DoesNotContain(hidden, defaultText);
         Assert.DoesNotContain(hidden, requestedText);
 
-        // The author still sees both of their own submissions.
         var aliceText = await (await (await api.Data.ClientForAsync(alice))
             .GetAsync($"/api/Problems/{problemId}/bank/solutions")).Content.ReadAsStringAsync();
         Assert.Contains(published, aliceText);
@@ -313,10 +295,6 @@ public class ProblemBankTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }
 
-    /// <summary>
-    /// Phase 5 (OD-68, OD-70) replaced the old behaviour — a public S3 object, or a public
-    /// local file, for anything with an image extension — with checked, private storage.
-    /// </summary>
     [Fact]
     public async Task Image_upload_is_stored_privately_by_the_configured_provider_and_rejects_non_images()
     {
@@ -340,7 +318,7 @@ public class ProblemBankTests(ApiFixture api)
 
         Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
         Assert.StartsWith("/media/", (await uploaded.ReadJsonAsync()).GetProperty("url").GetString());
-        Assert.Equal(before, api.Factory.S3.Objects.Count);       // the test host uses the local provider
+        Assert.Equal(before, api.Factory.S3.Objects.Count);
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, incomplete.StatusCode);
     }

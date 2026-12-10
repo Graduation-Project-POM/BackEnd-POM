@@ -11,7 +11,6 @@ public class UserSessionConfiguration : IEntityTypeConfiguration<UserSession>
         builder.ToTable("UserSessions");
         builder.HasKey(s => s.Id);
 
-        // Sessions are sign-in state, not business history: they go with the account.
         builder.HasOne(s => s.User)
             .WithMany()
             .HasForeignKey(s => s.UserId)

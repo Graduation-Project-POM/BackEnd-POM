@@ -19,7 +19,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>D-17, D-18, OD-34: independent device sessions, rotation, reuse detection, revocation.</summary>
 [Collection(ApiCollection.Name)]
 public class DeviceSessionTests(ApiFixture api)
 {
@@ -76,7 +75,6 @@ public class DeviceSessionTests(ApiFixture api)
         Assert.NotEqual(phone.RefreshToken, laptop.RefreshToken);
         await AssertOpenAsync(phone);
         await AssertOpenAsync(laptop);
-        // Each device renews with its own credential (this was the SEC-10 defect).
         Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(phone.RefreshToken)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(laptop.RefreshToken)).StatusCode);
         Assert.Equal(2, await api.WithDbAsync(db => db.UserSessions.CountAsync(s => s.UserId == user.UserId && s.RevokedAt == null)));
@@ -109,7 +107,6 @@ public class DeviceSessionTests(ApiFixture api)
         var device = await SignInAsync(user);
         string current = device.RefreshToken;
 
-        // Day 6: renew. The session now runs until day 13.
         using (api.Factory.Clock.Travel(TimeSpan.FromDays(6)))
         {
             var renewed = await RefreshAsync(current);
@@ -118,21 +115,17 @@ public class DeviceSessionTests(ApiFixture api)
         }
         var expiryAfterRenewal = (await SessionAsync(device.SessionId)).ExpiresAt;
 
-        // Day 12: a forged token and a protected request with an expired access token
-        // are rejected and move nothing.
         using (api.Factory.Clock.Travel(TimeSpan.FromDays(12)))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(current[..^3] + "abc")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await With(device.AccessToken).GetAsync("/User/me")).StatusCode);
             Assert.Equal(expiryAfterRenewal, (await SessionAsync(device.SessionId)).ExpiresAt);
 
-            // Still inside the window opened on day 6.
             var renewed = await RefreshAsync(current);
             Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
             current = (await renewed.ReadJsonAsync()).GetProperty("refreshToken").GetString()!;
         }
 
-        // Day 19 + 1 minute: seven days after the last renewal the session is over.
         using (api.Factory.Clock.Travel(TimeSpan.FromDays(19) + TimeSpan.FromMinutes(1)))
         {
             var expired = await RefreshAsync(current);
@@ -151,7 +144,6 @@ public class DeviceSessionTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK,
             (await With(phone.AccessToken).PostAsJsonAsync("/Auth/logout", new { refreshToken = phone.RefreshToken })).StatusCode);
 
-        // The phone's still-unexpired access token is refused on the very next request.
         await AssertEndedAsync(phone);
         var renewal = await RefreshAsync(phone.RefreshToken);
         Assert.Equal(HttpStatusCode.Unauthorized, renewal.StatusCode);
@@ -165,7 +157,6 @@ public class DeviceSessionTests(ApiFixture api)
     [Fact]
     public async Task Signing_out_needs_no_refresh_token_in_the_body()
     {
-        // Found by the manual smoke test on PMO_Dev: an empty body was answered with 400.
         var user = await api.Data.CreateUserAsync(Role.Student);
         var first = await SignInAsync(user);
         var second = await SignInAsync(user);
@@ -210,7 +201,6 @@ public class DeviceSessionTests(ApiFixture api)
             Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(device.RefreshToken)).StatusCode);
         }
         await AssertOpenAsync(someoneElse);
-        // Signing in again works.
         await AssertOpenAsync(await SignInAsync(user));
     }
 
@@ -221,12 +211,10 @@ public class DeviceSessionTests(ApiFixture api)
         var stolenFrom = await SignInAsync(user);
         var other = await SignInAsync(user);
 
-        // The token is renewed twice; the first two tokens are now replaced.
         var second = ToRefresh(await (await RefreshAsync(stolenFrom.RefreshToken)).ReadJsonAsync());
         var third = ToRefresh(await (await RefreshAsync(second.Refresh)).ReadJsonAsync());
         await AssertOpenAsync(stolenFrom with { AccessToken = third.Access });
 
-        // The oldest one is presented again.
         var reuse = await RefreshAsync(stolenFrom.RefreshToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, reuse.StatusCode);
@@ -236,11 +224,9 @@ public class DeviceSessionTests(ApiFixture api)
         Assert.NotNull(session.RevokedAt);
         Assert.Equal("ReuseDetected", session.RevokedReason);
 
-        // Whoever holds the newest token of that session is out as well …
         Assert.Equal("SESSION_REVOKED", await (await RefreshAsync(third.Refresh)).ErrorCodeAsync());
         await AssertEndedAsync(stolenFrom with { AccessToken = third.Access });
 
-        // … and the user's other device is untouched.
         await AssertOpenAsync(other);
         Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(other.RefreshToken)).StatusCode);
         Assert.Null((await SessionAsync(other.SessionId)).RevokedAt);
@@ -262,14 +248,11 @@ public class DeviceSessionTests(ApiFixture api)
         Assert.Single(succeeded);
         Assert.All(responses.Except(succeeded), r => Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode));
 
-        // The duplicates are indistinguishable from a stolen token being replayed, so the
-        // session is ended: the single new token cannot be used either.
         var winner = ToRefresh(await succeeded[0].ReadJsonAsync());
         Assert.NotNull((await SessionAsync(device.SessionId)).RevokedAt);
         Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(winner.Refresh)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await With(winner.Access).GetAsync("/User/me")).StatusCode);
 
-        // Only that session: the other device and a new sign-in work.
         await AssertOpenAsync(other);
         await AssertOpenAsync(await SignInAsync(user));
     }
@@ -287,9 +270,9 @@ public class DeviceSessionTests(ApiFixture api)
             "",
             "not-a-token",
             Convert.ToBase64String(Guid.NewGuid().ToByteArray()),
-            string.Join('.', parts[0], parts[1], "2", parts[3], parts[4]),                       // generation changed
-            string.Join('.', parts[0], victim.SessionId.ToString("N"), parts[2], parts[3], parts[4]), // aimed at another session
-            string.Join('.', parts[0], parts[1], parts[2], "AAAA" + parts[3][4..], parts[4]),     // secret changed
+            string.Join('.', parts[0], parts[1], "2", parts[3], parts[4]),
+            string.Join('.', parts[0], victim.SessionId.ToString("N"), parts[2], parts[3], parts[4]),
+            string.Join('.', parts[0], parts[1], parts[2], "AAAA" + parts[3][4..], parts[4]),
             string.Join('.', parts[0], parts[1], parts[2], parts[3], new string('A', parts[4].Length)),
             device.RefreshToken + "x",
         };
@@ -301,7 +284,6 @@ public class DeviceSessionTests(ApiFixture api)
             Assert.DoesNotContain("accessToken", await response.Content.ReadAsStringAsync());
         }
 
-        // Nobody can end someone's session with a token they made up.
         Assert.Null((await SessionAsync(device.SessionId)).RevokedAt);
         Assert.Null((await SessionAsync(victim.SessionId)).RevokedAt);
         Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(device.RefreshToken)).StatusCode);
@@ -326,16 +308,13 @@ public class DeviceSessionTests(ApiFixture api)
         Assert.False(mine[phone.SessionId].GetProperty("isCurrent").GetBoolean());
         Assert.Equal("Firefox on Windows", mine[laptop.SessionId].GetProperty("deviceLabel").GetString());
         Assert.Equal("Chrome on Android", mine[phone.SessionId].GetProperty("deviceLabel").GetString());
-        // No token, no hash, no raw user agent, no address.
         Assert.DoesNotContain("oken", text);
         Assert.DoesNotContain("Mozilla", text);
         Assert.DoesNotContain((await SessionAsync(laptop.SessionId)).RefreshTokenHash, text);
 
-        // Someone else's session id does not exist for this user.
         Assert.Equal(HttpStatusCode.NotFound, (await With(laptop.AccessToken).DeleteAsync($"/Auth/sessions/{stranger.SessionId}")).StatusCode);
         await AssertOpenAsync(stranger);
 
-        // Ending the phone from the laptop.
         Assert.Equal(HttpStatusCode.NoContent, (await With(laptop.AccessToken).DeleteAsync($"/Auth/sessions/{phone.SessionId}")).StatusCode);
         await AssertEndedAsync(phone);
         Assert.Equal("RevokedByUser", (await SessionAsync(phone.SessionId)).RevokedReason);
@@ -366,7 +345,6 @@ public class DeviceSessionTests(ApiFixture api)
             Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(device.RefreshToken)).StatusCode);
             Assert.Equal("Deactivated", (await SessionAsync(device.SessionId)).RevokedReason);
         }
-        // Re-activating the account does not bring the old sessions back.
         payload["isActive"] = true;
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{deactivated.UserId}", payload)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(devices[0].RefreshToken)).StatusCode);
@@ -408,7 +386,6 @@ public class DeviceSessionTests(ApiFixture api)
         Assert.Null(await api.WithDbAsync(db => db.Users.Where(u => u.Id == user.UserId).Select(u => u.RefreshTokenHash).SingleAsync()));
         Assert.Equal(1, await api.WithDbAsync(db => db.UserSessions.CountAsync(s => s.UserId == user.UserId)));
 
-        // An expired or revoked legacy token is not exchanged.
         var expired = await api.Data.CreateUserAsync(Role.Student);
         var expiredToken = Convert.ToBase64String(Guid.NewGuid().ToByteArray());
         await api.WithDbAsync(db => db.Users.Where(u => u.Id == expired.UserId).ExecuteUpdateAsync(u => u
@@ -438,9 +415,9 @@ public class DeviceSessionTests(ApiFixture api)
 
         foreach (var token in new[]
                  {
-                     Token(),                                                           // issued before device sessions
-                     Token(new Claim("sid", Guid.NewGuid().ToString("N"))),            // unknown session
-                     Token(new Claim("sid", otherUsersSession.SessionId.ToString("N"))), // somebody else's session
+                     Token(),
+                     Token(new Claim("sid", Guid.NewGuid().ToString("N"))),
+                     Token(new Claim("sid", otherUsersSession.SessionId.ToString("N"))),
                      Token(new Claim("sid", "garbage")),
                  })
         {
@@ -465,7 +442,6 @@ public class DeviceSessionTests(ApiFixture api)
     }
 }
 
-/// <summary>M-04: the device-session migration on a populated database.</summary>
 [Collection(ApiCollection.Name)]
 public class UserSessionsMigrationTests(ApiFixture api)
 {
@@ -492,7 +468,6 @@ public class UserSessionsMigrationTests(ApiFixture api)
                 await db.GetService<IMigrator>().MigrateAsync(Previous);
             }
 
-            // A populated database from before the migration: accounts with legacy refresh tokens.
             Execute(database, """
                 INSERT INTO Users (FirstName, LastName, Email, UserName, PasswordHash, PasswordSalt, ProfileImageUrl, IsActive, CreatedAt, LastUpdatedAt, RoleID, RefreshTokenHash, RefreshTokenExpiresAt)
                 VALUES ('Synthetic', 'One', 'one@example.test', 'synthetic.one', 0x01, 0x02, '', 1, SYSUTCDATETIME(), SYSUTCDATETIME(), 3, 'legacy-hash-1', DATEADD(day, 3, SYSUTCDATETIME())),
@@ -518,7 +493,6 @@ public class UserSessionsMigrationTests(ApiFixture api)
             Assert.Equal("CASCADE", Scalar(database, "SELECT delete_referential_action_desc FROM sys.foreign_keys WHERE name = 'FK_UserSessions_Users_UserId'"));
             Assert.Equal("1", Scalar(database, "SELECT COUNT(*) FROM sys.indexes WHERE name = 'IX_UserSessions_RefreshTokenHash' AND is_unique = 1"));
 
-            // Sessions exist, then the migration is rolled back: only its table goes.
             Execute(database, """
                 INSERT INTO UserSessions (Id, UserId, RefreshTokenHash, Generation, CreatedAt, LastUsedAt, ExpiresAt)
                 SELECT NEWID(), Id, CONCAT('hash-', Id), 1, SYSUTCDATETIME(), SYSUTCDATETIME(), DATEADD(day, 7, SYSUTCDATETIME()) FROM Users;

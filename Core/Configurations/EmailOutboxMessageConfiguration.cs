@@ -24,12 +24,7 @@ public class EmailOutboxMessageConfiguration : IEntityTypeConfiguration<EmailOut
         builder.Property(m => m.ProviderMessageId).HasMaxLength(200);
         builder.Property(m => m.LastError).HasMaxLength(200);
 
-        // No foreign keys: an account or token may be deleted while its message waits; the
-        // dispatcher then finds it missing and does not send.
-
-        // The dispatcher's query: due messages in order.
         builder.HasIndex(m => new { m.State, m.NextAttemptAt });
-        // Clean-up of finished messages, and supersession of an account's waiting messages.
         builder.HasIndex(m => m.CompletedAt);
         builder.HasIndex(m => new { m.UserId, m.State });
     }

@@ -14,7 +14,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>A disposable database of its own for the reconciliation tool tests.</summary>
 public sealed class CliHost : IAsyncLifetime
 {
     public PmoApiFactory Factory { get; } = new();
@@ -36,11 +35,6 @@ public sealed class CliHost : IAsyncLifetime
     }
 }
 
-/// <summary>
-/// Phase 6 (P6-D11, P6-D12, §28–§30): the internal reconciliation command. Dry run changes
-/// nothing; apply runs only on allowlisted disposable databases, writes only the three counter
-/// columns, is idempotent and rolls a failed batch back.
-/// </summary>
 public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
 {
     private PmoApiFactory F => host.Factory;
@@ -57,10 +51,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         return (code, output.ToString());
     }
 
-    /// <summary>
-    /// Deterministic fingerprint of every table: a hash of all rows (ordered by every column)
-    /// per table. Columns listed in <paramref name="excluded"/> ("Table.Column") are left out.
-    /// </summary>
     private async Task<Dictionary<string, string>> FingerprintAsync(params string[] excluded)
     {
         var result = new Dictionary<string, string>();
@@ -105,7 +95,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
             Assert.True(before[table] == after[table], $"table {table} changed");
     }
 
-    /// <summary>A small realistic data set, written through the API, then deliberately corrupted counters.</summary>
     private async Task<(List<int> Students, List<int> Problems)> CorruptedDataAsync()
     {
         var trainer = await Data.CreateUserAsync(Role.Trainer);
@@ -126,7 +115,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         int[] problems = [bank, contest.ProblemId, cancelled.ProblemId];
         (await P6.OracleAsync(F)).AssertAllStoredCounters("before corruption");
 
-        // Values an older version could have stored: cancelled contributions still counted, etc.
         await P6.Db(F, db => db.Students.Where(s => s.Id == students[0]).ExecuteUpdateAsync(u => u.SetProperty(s => s.ProblemSolved, 3)));
         await P6.Db(F, db => db.Students.Where(s => s.Id == students[1]).ExecuteUpdateAsync(u => u.SetProperty(s => s.TotalPoints, 77)));
         await P6.Db(F, db => db.Students.Where(s => s.Id == students[2]).ExecuteUpdateAsync(u => u.SetProperty(s => s.ProblemSolved, 0).SetProperty(s => s.TotalPoints, 5)));
@@ -134,8 +122,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         await P6.Db(F, db => db.Problems.Where(p => p.ID == bank).ExecuteUpdateAsync(u => u.SetProperty(p => p.SolvedCount, 1)));
         return (students, problems.ToList());
     }
-
-    // ── Target and argument rules ────────────────────────────────────────────
 
     [Theory]
     [InlineData("PMO_Dev", "--apply", "--confirm-target", "PMO_Dev")]
@@ -146,12 +132,11 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
     [InlineData("SomeOther", "--apply", "--confirm-target", "SomeOther")]
     public async Task Forbidden_and_read_only_targets_are_refused_before_any_connection(string database, params string[] extra)
     {
-        // The refusal happens before a connection is opened, so these databases are never touched.
         var (code, output) = await RunAsync(["--connection", $@"Server=(localdb)\MSSQLLocalDB;Database={database};Trusted_Connection=True;TrustServerCertificate=True", .. extra]);
         Assert.Equal(CounterReconciliation.ExitTargetRefused, code);
         Assert.Contains("Refused", output);
         Assert.DoesNotContain("Migrations:", output);
-        Assert.DoesNotContain("Trusted_Connection", output);   // never the connection string
+        Assert.DoesNotContain("Trusted_Connection", output);
     }
 
     [Theory]
@@ -201,8 +186,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         Assert.DoesNotContain(routes, r => r.Contains("reconcil", StringComparison.OrdinalIgnoreCase));
     }
 
-    // ── Schema compatibility ─────────────────────────────────────────────────
-
     [Fact]
     public async Task A_database_with_pending_migrations_is_reported_incompatible_and_left_alone()
     {
@@ -214,7 +197,7 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
             await using (var db = new AppDbContext(options))
             {
                 var migrations = db.Database.GetMigrations().ToList();
-                await db.GetService<IMigrator>().MigrateAsync(migrations[^2]);   // one behind
+                await db.GetService<IMigrator>().MigrateAsync(migrations[^2]);
             }
             var (code, output) = await RunAsync("--connection", other.ConnectionString);
             Assert.Equal(CounterReconciliation.ExitIncompatible, code);
@@ -222,7 +205,7 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
             Assert.Equal(CounterReconciliation.ExitIncompatible,
                 (await RunAsync("--connection", other.ConnectionString, "--apply", "--confirm-target", other.Name)).Code);
             await using (var db = new AppDbContext(options))
-                Assert.Single(await db.Database.GetPendingMigrationsAsync());   // nothing was migrated
+                Assert.Single(await db.Database.GetPendingMigrationsAsync());
         }
         finally
         {
@@ -246,8 +229,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         Assert.Equal(0, (int)(await command.ExecuteScalarAsync())!);
     }
 
-    // ── Dry run, apply, idempotence, failure ─────────────────────────────────
-
     [Fact]
     public async Task Dry_run_reports_every_difference_with_its_cause_and_changes_nothing_then_apply_repairs_only_the_counters()
     {
@@ -256,7 +237,7 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         try
         {
             var before = await FingerprintAsync();
-            var (code, output) = await RunAsync("--connection", Connection, "--report", csv);   // dry run is the default
+            var (code, output) = await RunAsync("--connection", Connection, "--report", csv);
             Assert.Equal(CounterReconciliation.ExitDifferences, code);
             Assert.Contains("dry run (changes nothing)", output);
             Assert.Contains($"Target: server (localdb)\\MSSQLLocalDB, database {DbName}", output);
@@ -266,16 +247,15 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
             Assert.Contains($"student {students[2]} Students.ProblemSolved 0 2", output);
             Assert.Contains($"problem {problems[2]} Problems.SolvedCount 3 0", output);
             Assert.Contains($"problem {problems[0]} Problems.SolvedCount 1 3", output);
-            Assert.DoesNotContain("@", output);   // ids and numbers only: no e-mail, name or text
+            Assert.DoesNotContain("@", output);
             var lines = await File.ReadAllLinesAsync(csv);
             Assert.Equal("kind,id,column,stored,computed,difference,cause,confidence", lines[0]);
-            Assert.Equal(7, lines.Length);   // six mismatched values
+            Assert.Equal(7, lines.Length);
             AssertSameFingerprint(before, await FingerprintAsync());
 
             Assert.Equal(CounterReconciliation.ExitDifferences, (await RunAsync("--connection", Connection, "--dry-run")).Code);
             AssertSameFingerprint(before, await FingerprintAsync());
 
-            // Apply: only the three counter columns may differ afterwards.
             var withoutCounters = await FingerprintAsync([.. CounterReconciliation.RepairableColumns]);
             var applied = await RunAsync("--connection", Connection, "--apply", "--confirm-target", DbName, "--batch-size", "2");
             Assert.Equal(CounterReconciliation.ExitOk, applied.Code);
@@ -283,7 +263,6 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
             AssertSameFingerprint(withoutCounters, await FingerprintAsync([.. CounterReconciliation.RepairableColumns]));
             (await P6.OracleAsync(F)).AssertAllStoredCounters("after apply");
 
-            // Idempotent: a second apply finds and changes nothing.
             var repaired = await FingerprintAsync();
             var again = await RunAsync("--connection", Connection, "--apply", "--confirm-target", DbName);
             Assert.Equal(CounterReconciliation.ExitOk, again.Code);
@@ -320,15 +299,14 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         Assert.Equal(CounterReconciliation.ExitRepairFailed, code);
         Assert.Equal(1, failures);
         Assert.Contains("Repair stopped in batch 2; that batch was rolled back, 1 earlier batch(es) stay committed.", output);
-        Assert.DoesNotContain("injected", output);   // the cause type only, not the message
+        Assert.DoesNotContain("injected", output);
 
         var oracle = await P6.OracleAsync(F);
         oracle.AssertStoredCounters([mismatchedStudents[0]], [], "committed batch");
-        Assert.Equal(stored[mismatchedStudents[1]], await P6.StoredAsync(F, mismatchedStudents[1]));   // rolled back
-        Assert.Equal(stored[mismatchedStudents[2]], await P6.StoredAsync(F, mismatchedStudents[2]));   // never reached
+        Assert.Equal(stored[mismatchedStudents[1]], await P6.StoredAsync(F, mismatchedStudents[1]));
+        Assert.Equal(stored[mismatchedStudents[2]], await P6.StoredAsync(F, mismatchedStudents[2]));
         AssertSameFingerprint(withoutCounters, await FingerprintAsync([.. CounterReconciliation.RepairableColumns]));
 
-        // No application lock is left behind, and a re-run finishes the repair.
         await using (var connection = new SqlConnection(Connection))
         {
             await connection.OpenAsync();
@@ -356,7 +334,7 @@ public class Phase6ReconciliationCliTests(CliHost host) : IClassFixture<CliHost>
         }
         var run = RunAsync("--connection", Connection, "--apply", "--confirm-target", DbName, "--batch-size", "1");
         await Task.Delay(500);
-        Assert.False(run.IsCompleted);   // the batch waits for the lock
+        Assert.False(run.IsCompleted);
         await transaction.RollbackAsync();
         await transaction.DisposeAsync();
         Assert.Equal(CounterReconciliation.ExitOk, (await run).Code);

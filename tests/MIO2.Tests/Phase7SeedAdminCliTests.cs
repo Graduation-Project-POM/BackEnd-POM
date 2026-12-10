@@ -8,10 +8,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// ARCH-06 (7-D7 B): the explicit first-administrator command. Runs only against this class's
-/// own disposable database (CliHost); start-up itself never writes (see StartupTaskTests).
-/// </summary>
 public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
 {
     private const string ConnectionVariable = "PMO_TEST_SEED_CONNECTION";
@@ -47,7 +43,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
         return await action(scope.ServiceProvider.GetRequiredService<MIO.Infrastructure.AppDbContext>());
     }
 
-    /// <summary>Each test starts without an "admin" account (disposable database only).</summary>
     private Task RemoveAdminAsync() =>
         WithDb(db => db.Users.Where(u => u.UserName == AdminBootstrap.AdminUserName).ExecuteDeleteAsync());
 
@@ -56,7 +51,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     {
         await RemoveAdminAsync();
 
-        // Four simultaneous first runs: exactly one account, every run succeeds.
         var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RunAsync(Args("--password-stdin"), stdin: Password)));
         Assert.All(runs, r => Assert.Equal(AdminBootstrap.ExitOk, r.Code));
         Assert.Single(runs, r => r.Output.Contains("CREATED"));
@@ -69,11 +63,9 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
         Assert.Null(admin.EmailVerifiedAt);
         Assert.Equal(AdminBootstrap.DefaultEmail, admin.Email);
 
-        // The administrator signs in with the chosen password; the old hard-coded one never works.
         Assert.Equal(HttpStatusCode.OK, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, Password)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, "Admin" + "1234")).StatusCode);
 
-        // A later run (another password, from the environment) never resets or duplicates it.
         var again = await RunAsync(Args("--password-env", PasswordVariable), password: "A-different-Passw0rd!");
         Assert.Equal(AdminBootstrap.ExitOk, again.Code);
         Assert.Contains("ALREADY PRESENT", again.Output);
@@ -82,7 +74,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
         Assert.Equal(admin.PasswordHash, unchanged.PasswordHash);
         Assert.Equal(HttpStatusCode.OK, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, Password)).StatusCode);
 
-        // Neither the password nor the connection string is ever printed.
         foreach (var r in runs.Append(again))
         {
             Assert.DoesNotContain(Password, r.Output);
@@ -96,8 +87,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     {
         await RemoveAdminAsync();
 
-        // `$pw | dotnet MIO2.dll seed-admin ... --password-stdin` in Windows PowerShell 5.1
-        // sends EF BB BF before the text; the reader then sees U+FEFF as the first character.
         var run = await RunAsync(Args("--password-stdin"), stdin: "﻿" + Password + "\r\n");
         Assert.Equal(AdminBootstrap.ExitOk, run.Code);
         Assert.Contains("CREATED", run.Output);
@@ -118,8 +107,8 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     }
 
     [Theory]
-    [InlineData("")]           // nothing on standard input: there is no default password
-    [InlineData("short")]      // below the minimum length
+    [InlineData("")]
+    [InlineData("short")]
     public async Task Missing_or_weak_password_is_rejected_and_nothing_is_written(string stdin)
     {
         await RemoveAdminAsync();
@@ -128,7 +117,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
         Assert.Contains("Nothing was written", output);
         Assert.Equal(0, await AdminCountAsync());
 
-        // An unset password variable is rejected the same way.
         Assert.Equal(AdminBootstrap.ExitPasswordRejected, (await RunAsync(Args("--password-env", PasswordVariable), password: null)).Code);
         Assert.Equal(0, await AdminCountAsync());
     }
@@ -139,11 +127,11 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
         await RemoveAdminAsync();
         var cases = new[]
         {
-            Args("--password", Password),                                   // secret on the command line
+            Args("--password", Password),
             ["--connection", F.Database.ConnectionString, "--confirm-target", DbName, "--password-stdin"],
-            Args(),                                                         // no password source
-            Args("--password-stdin", "--password-env", PasswordVariable),   // two password sources
-            ["--connection-env", ConnectionVariable, "--password-stdin"],   // no --confirm-target
+            Args(),
+            Args("--password-stdin", "--password-env", PasswordVariable),
+            ["--connection-env", ConnectionVariable, "--password-stdin"],
             Args("--password-stdin", "--email", "not-an-address"),
             Args("--password-stdin", "--unknown"),
         };
@@ -155,7 +143,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
             Assert.DoesNotContain(F.Database.ConnectionString, output);
         }
 
-        // No connection string in the named variable.
         Assert.Equal(AdminBootstrap.ExitUsage,
             (await RunAsync(["--connection-env", "PMO_TEST_UNSET", "--confirm-target", DbName, "--password-stdin"], stdin: Password)).Code);
         Assert.Equal(0, await AdminCountAsync());
@@ -166,7 +153,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     [InlineData("MIO")]
     public async Task Protected_databases_are_refused_without_connecting(string database)
     {
-        // Refused on the name alone, before any connection is opened.
         var connection = $@"Server=(localdb)\MSSQLLocalDB;Database={database};Trusted_Connection=True;TrustServerCertificate=True";
         var (code, output) = await RunAsync(["--connection-env", ConnectionVariable, "--confirm-target", database, "--password-stdin"],
             stdin: Password, connection: connection);
@@ -186,7 +172,6 @@ public class Phase7SeedAdminCliTests(CliHost host) : IClassFixture<CliHost>
     [Fact]
     public async Task Database_without_the_current_migrations_is_refused_and_not_created()
     {
-        // A disposable name that does not exist: no migrations are applied there.
         var empty = new TestDatabase();
         try
         {

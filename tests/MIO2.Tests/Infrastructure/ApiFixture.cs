@@ -7,10 +7,6 @@ using Xunit;
 
 namespace MIO2.Tests.Infrastructure;
 
-/// <summary>
-/// One application host and one disposable database shared by the API tests.
-/// The database is created by applying the real migrations and dropped afterwards.
-/// </summary>
 public sealed class ApiFixture : IAsyncLifetime
 {
     public PmoApiFactory Factory { get; } = new();

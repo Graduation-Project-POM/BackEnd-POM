@@ -9,7 +9,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>The guard that keeps development and tests on a local database.</summary>
 public class LocalDatabaseGuardTests
 {
     [Theory]
@@ -132,9 +131,7 @@ public class StartupConfigurationValidatorTests
             Config(v =>
             {
                 v["ConnectionStrings:DefaultConnection"] = "Server=db.example.invalid;Database=Any;Trusted_Connection=True";
-                // Outside local development the address used in e-mailed links is required.
                 v["Frontend:BaseUrl"] = "https://app.example.invalid";
-                // … and so are a real e-mail provider and the allowed browser origins (2026-12-09).
                 v["Email:Provider"] = "Brevo";
                 v["Email:SenderEmail"] = "no-reply@example.test";
                 v["Email:Brevo:ApiKey"] = "synthetic-test-value";
@@ -143,14 +140,12 @@ public class StartupConfigurationValidatorTests
             new Env("Production"));
 }
 
-/// <summary>The real application refuses to start with unsafe configuration.</summary>
 public class StartupRefusalTests
 {
     private sealed class RemoteDatabaseFactory : PmoApiFactory
     {
         protected override IDictionary<string, string?> Overrides => new Dictionary<string, string?>
         {
-            // Never contacted: the application must refuse before opening any connection.
             ["ConnectionStrings:DefaultConnection"] = "Server=db.example.invalid;Database=Any;Trusted_Connection=True;Connect Timeout=1",
         };
     }
@@ -213,7 +208,6 @@ public class TestHostIsolationTests(ApiFixture api)
         var configuration = api.Factory.Services.GetRequiredService<IConfiguration>();
 
         Assert.Equal("Testing", environment.EnvironmentName);
-        // The developer's user-secrets define Seed:AdminPassword; the test host must not see it.
         Assert.Null(configuration["Seed:AdminPassword"]);
         Assert.Equal(api.Factory.Database.ConnectionString, configuration.GetConnectionString("DefaultConnection"));
         Assert.Equal(TestSecrets.SigningKey, configuration["Jwt:signingkey"]);

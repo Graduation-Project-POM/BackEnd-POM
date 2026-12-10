@@ -3,22 +3,6 @@ using System.Text;
 
 namespace MIO.Infrastructure.Services;
 
-/// <summary>
-/// Format of a session refresh token:
-///
-///     v2.{sessionId}.{generation}.{secret}.{signature}
-///
-///  - sessionId   the session the token belongs to;
-///  - generation  which token of that session it is (1, 2, 3, …);
-///  - secret      256 random bits;
-///  - signature   HMAC-SHA256 over the three parts, with a key derived from the server's
-///                signing key.
-///
-/// The signature lets the server tell a token it really issued from random text, without
-/// keeping old tokens. That is what makes reuse detection reliable: a correctly signed
-/// token whose generation is not the session's current one was rotated away earlier and
-/// is being used again.
-/// </summary>
 public static class RefreshTokens
 {
     public const string Prefix = "v2";
@@ -32,7 +16,6 @@ public static class RefreshTokens
         return $"{payload}.{Sign(signingKey, payload)}";
     }
 
-    /// <summary>Null unless the text is a correctly signed session refresh token.</summary>
     public static Parsed? TryParse(string signingKey, string? token)
     {
         if (string.IsNullOrEmpty(token) || token.Length > 512) return null;
@@ -50,14 +33,11 @@ public static class RefreshTokens
             : null;
     }
 
-    /// <summary>True when the text looks like a session token (used to tell it from a legacy one).</summary>
     public static bool HasSessionFormat(string? token) =>
         token != null && token.StartsWith(Prefix + ".", StringComparison.Ordinal);
 
     private static string Sign(string signingKey, string payload)
     {
-        // A separate key for this purpose, derived from the signing key, so a refresh-token
-        // signature can never be mistaken for (or reused as) anything else.
         var key = HMACSHA256.HashData(Encoding.UTF8.GetBytes(signingKey), "pmo:refresh-token:v2"u8);
         return Base64Url(HMACSHA256.HashData(key, Encoding.ASCII.GetBytes(payload)));
     }

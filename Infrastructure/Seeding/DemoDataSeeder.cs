@@ -21,8 +21,6 @@ public static class DemoDataSeeder
 
     public static async Task RunAsync(IServiceProvider services, bool allowRemote, ILogger logger)
     {
-        // Demo accounts are synthetic and exempt from e-mail verification, so they must
-        // never exist outside local development and testing — whatever flags are passed.
         var environment = services.GetRequiredService<IHostEnvironment>();
         if (!environment.IsDevelopment() && !environment.IsEnvironment(LocalDatabaseGuard.TestingEnvironment))
             throw new InvalidOperationException(
@@ -43,10 +41,9 @@ public static class DemoDataSeeder
         var stats = new Dictionary<string, int>();
         void Added(string what) => stats[what] = stats.GetValueOrDefault(what) + 1;
 
-        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;   // BUG-20
+        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var today = DateTime.SpecifyKind(now.Date, DateTimeKind.Utc);
 
-        // ── Users ──
         var userIds = new Dictionary<string, int>();
         var trainerIds = new Dictionary<string, int>();
         var studentIds = new Dictionary<string, int>();
@@ -70,7 +67,6 @@ public static class DemoDataSeeder
                 PhoneNumber = PhoneNumbers.Normalize(su.Phone),
                 Gender = su.Gender, ProfileImageUrl = "", Bio = su.Bio,
                 IsActive = true, CreatedAt = created, LastUpdatedAt = created, RoleID = role,
-                // Synthetic demo accounts with made-up addresses: exempt, never "verified".
                 EmailVerificationExempt = true,
             };
             db.Users.Add(user);
@@ -317,9 +313,6 @@ public static class DemoDataSeeder
             commentIds[c.Key] = existing.Id;
         }
 
-        // Synthetic legacy enrollment fixtures (ContestStudents): they make nobody a participant
-        // and their counters are not results (P6-D07); they are filled only so the demo data
-        // looks like data created by the old enrollment flow.
         foreach (var (_, contest) in contests)
         {
             var rows = await db.ContestStudents.Where(cs => cs.ContestId == contest.Id).ToListAsync();
@@ -334,7 +327,6 @@ public static class DemoDataSeeder
         }
         await db.SaveChangesAsync();
 
-        // The stored counters, from the one definition used by the application.
         await new MIO.Infrastructure.Services.StudentStatistics(db)
             .RecomputeAsync(studentIds.Values.ToList(), problems.Values.Select(p => p.ID).ToList());
         await tx.CommitAsync();

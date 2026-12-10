@@ -20,7 +20,6 @@ public class createContestDTO
     [Required]
     public DateTime? EndAt { get; set; }
 
-    // A contest must be assigned to exactly one group on creation. Required.
     [Required]
     public int GroupId { get; set; }
 }

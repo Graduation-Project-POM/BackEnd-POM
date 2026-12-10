@@ -37,15 +37,8 @@ namespace MIO.Infrastructure.Services
             _acceptedEmail = acceptedEmail;
         }
 
-        // OD-12: a trainer receives a student's name, school data, account status and
-        // results, never the national id, e-mail address or phone number — on every
-        // endpoint of this service, lists included.
         private bool HiddenFromCaller => _currentUser.Role == "Trainer";
 
-        // OD-44: a trainer gets the directory record (name, username, grade level, school,
-        // governorate, account status) of every accepted student, and the detailed part
-        // (results, rank, join year) only for students of the groups they lead.
-        // Null means "no restriction" (admins and students are handled by their own rules).
         private async Task<HashSet<int>?> StudentsWithDetailForCallerAsync()
         {
             if (_currentUser.Role != "Trainer") return null;
@@ -60,8 +53,6 @@ namespace MIO.Infrastructure.Services
         private static StudentResponseDTO Scoped(HashSet<int>? withDetail, StudentResponseDTO dto)
         {
             if (withDetail == null || withDetail.Contains(dto.Id)) return dto;
-            // Every statistic and every alias of one (OD-44: no result leaks through a
-            // compatibility field).
             dto.BankSolved = null;
             dto.ContestSolved = null;
             dto.TotalSolved = null;
@@ -77,13 +68,6 @@ namespace MIO.Infrastructure.Services
             return dto;
         }
 
-        /// <summary>
-        /// Fills the statistics of every student response from the one definition in
-        /// <see cref="StudentStatistics"/> (Phase 6): stored Total Unique and TotalPoints, the
-        /// live Bank/Contest breakdown and the global rank, then applies the caller's scope.
-        /// A constant number of queries for any number of students; nothing is computed for
-        /// students whose results the caller may not see.
-        /// </summary>
         private async Task<List<StudentResponseDTO>> WithStatisticsAsync(
             IReadOnlyList<(Student Student, StudentResponseDTO Dto)> rows, HashSet<int>? withDetail)
         {
@@ -116,7 +100,6 @@ namespace MIO.Infrastructure.Services
             return rows.Select(r => Scoped(withDetail, r.Dto)).ToList();
         }
 
-        /// <summary>The non-statistical part of a student response.</summary>
         private static StudentResponseDTO Describe(Student student, bool seesPersonalData) => new()
         {
             Id = student.Id,
@@ -140,9 +123,6 @@ namespace MIO.Infrastructure.Services
         private Task<List<StudentResponseDTO>> DescribeAllAsync(IEnumerable<Student> students, bool seesPersonalData, HashSet<int>? withDetail) =>
             WithStatisticsAsync(students.Select(s => (s, Describe(s, seesPersonalData))).ToList(), withDetail);
 
-        // Lists of students contain profiles of accounts that are students now (a profile
-        // left from an earlier role is kept in the database but is not a student).
-        // For trainers the directory is further limited to accepted students.
         private IQueryable<Student> DirectoryFor(IQueryable<Student> students)
         {
             var current = students.Where(s => s.User.RoleID == Role.Student);
@@ -155,8 +135,6 @@ namespace MIO.Infrastructure.Services
                 .Include(s => s.User)
                 .FirstOrDefaultAsync(s => s.Id == studentId);
 
-            // For a trainer a student who is not in the directory (not accepted, or no
-            // longer a student account) does not exist.
             if (student == null ||
                 (_currentUser.Role == "Trainer" && (!student.IsAccepted || student.User.RoleID != Role.Student)))
                 throw new AppException(
@@ -165,8 +143,6 @@ namespace MIO.Infrastructure.Services
 
             var withDetail = await StudentsWithDetailForCallerAsync();
 
-            // National id, phone and email are personal data: returned to the student
-            // themself and to an admin. Trainers and other students never receive them.
             var seesPersonalData = student.UserId == _currentUser.UserId ||
                                    _currentUser.Role == "Admin";
 
@@ -240,7 +216,6 @@ namespace MIO.Infrastructure.Services
                 if (user == null || user.RoleID != Role.Student)
                     throw new AppException("Only students have a student profile", StatusCodes.Status403Forbidden);
 
-                // Incomplete account: no accepted profile is created on the fly.
                 throw AccountAccess.IncompleteAccount();
             }
 
@@ -275,9 +250,6 @@ namespace MIO.Infrastructure.Services
                     $"Student with ID {id} not found",
                     StatusCodes.Status404NotFound);
 
-            // Delete the whole account, not just the profile: a profile-less
-            // student user could still log in (e.g. a rejected applicant), and
-            // the account's other rows block a bare profile delete.
             await _userService.DeleteUserService(existingStudent.UserId);
 
             return existingStudent;
@@ -317,20 +289,12 @@ namespace MIO.Infrastructure.Services
                     $"Student with ID {studentId} not found",
                     StatusCodes.Status404NotFound);
 
-            // A registration can be approved only after its owner has confirmed the e-mail
-            // address (accounts from before verification existed are exempt).
             if (!student.IsAccepted && student.User.EmailVerifiedAt == null && !student.User.EmailVerificationExempt)
                 throw new AppException(
                     "EMAIL_NOT_VERIFIED",
                     "This student has not confirmed their e-mail address yet, so the registration cannot be approved.",
                     StatusCodes.Status409Conflict);
 
-            // The change from "pending" to "accepted" happens in one conditional statement,
-            // so of several simultaneous or repeated requests exactly one performs it, and
-            // only that one produces the e-mail. Accepting an accepted student changes nothing.
-            // The e-mail is written to the outbox in the same transaction as the acceptance, so
-            // it exists exactly when the acceptance was saved. Delivery happens afterwards; a
-            // mail problem never undoes the acceptance or turns the request into an error.
             bool becameAccepted;
             await using (var transaction = await _dbContext.Database.BeginTransactionAsync())
             {

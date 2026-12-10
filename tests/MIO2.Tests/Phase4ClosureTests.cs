@@ -18,7 +18,6 @@ using Xunit.Abstractions;
 
 namespace MIO2.Tests;
 
-/// <summary>OD-59: registration does not tell whether an e-mail address or phone number is in use.</summary>
 [Collection(ApiCollection.Name)]
 public class RegistrationEnumerationTests(ApiFixture api)
 {
@@ -60,19 +59,15 @@ public class RegistrationEnumerationTests(ApiFixture api)
             signatures.Add(await SignatureAsync(response));
         Assert.Single(signatures.Distinct());
         Assert.StartsWith("200|", signatures[0]);
-        // The answer carries no id and names nobody.
         Assert.DoesNotContain("userId", signatures[0]);
         Assert.DoesNotContain(existing.UserName, signatures[0]);
 
-        // Exactly one account was created; the existing one is exactly as it was.
         Assert.Equal(before + 1, await UserCountAsync());
         Assert.True(await api.WithDbAsync(db => db.Users.AnyAsync(u => u.UserName == freshName)));
         var owner = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == existing.UserId));
         Assert.Equal((existing.Email, existing.UserName, existingPhone, true), (owner.Email, owner.UserName, owner.PhoneNumber, owner.IsActive));
         Assert.Equal(HttpStatusCode.OK, (await api.Data.LoginRawAsync(existing.UserName, TestSecrets.UserPassword)).StatusCode);
 
-        // The new applicant got a confirmation link; the existing owner got a notice — at
-        // their own registered address, with nothing taken from the request.
         Assert.NotNull(await api.Factory.Email.WaitForAsync($"{freshName}@example.test", VerifySubject));
         var notice = await api.Factory.Email.WaitForAsync(existing.Email, NoticeSubject);
         Assert.NotNull(notice);
@@ -90,7 +85,6 @@ public class RegistrationEnumerationTests(ApiFixture api)
         var otherPhone = await api.WithDbAsync(db => db.Users.Where(u => u.Id == other.UserId).Select(u => u.PhoneNumber!).SingleAsync());
         var before = await UserCountAsync();
 
-        // Same taken username, with: a free address; a taken address; a taken phone number.
         var signatures = new List<string>();
         foreach (var body in new[]
                  {
@@ -107,16 +101,12 @@ public class RegistrationEnumerationTests(ApiFixture api)
 
         Assert.Single(signatures.Distinct());
         Assert.Equal(before, await UserCountAsync());
-        // The username check comes first, so no notice went to the owner of the address or phone.
         Assert.Null(await api.Factory.Email.WaitForAsync(other.Email, NoticeSubject, timeoutMs: 400));
     }
 
     [Fact]
     public async Task Simultaneous_registrations_for_one_address_create_one_account_and_all_get_the_same_answer()
     {
-        // Several rounds with many parallel requests: a request that loses the race at any
-        // point (first check, second check, or the unique index) must answer like the winner.
-        // An earlier version could answer "409 EMAIL_EXISTS" from the second check.
         for (var round = 0; round < 6; round++)
         {
             var email = $"{NewName()}@example.test";
@@ -132,10 +122,6 @@ public class RegistrationEnumerationTests(ApiFixture api)
             Assert.Equal(1, await api.WithDbAsync(db => db.Users.CountAsync(u => u.Email == email)));
         }
     }
-
-    // The test that stood here ("repeated attempts cannot flood the owner": three notices
-    // per hour) was replaced when the limit became one notice per account per 24 hours
-    // (OD-65): see OwnerNoticeLimitTests.
 
     private static async Task<T> DbAsync<T>(LimitedHost host, Func<AppDbContext, Task<T>> query)
     {
@@ -156,7 +142,6 @@ public class RegistrationEnumerationTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.TooManyRequests, third.StatusCode);
         Assert.True(third.Headers.RetryAfter?.Delta > TimeSpan.Zero);
 
-        // The limit behaves the same for an address nobody has registered.
         var ghost = $"{NewName()}@example.test";
         var statuses = new List<HttpStatusCode>();
         for (var i = 0; i < 3; i++) statuses.Add((await client.PostAsJsonAsync("/User/register", Body(NewName(), ghost))).StatusCode);
@@ -164,7 +149,6 @@ public class RegistrationEnumerationTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-57 (interim): an address in use is never replaced directly.</summary>
 [Collection(ApiCollection.Name)]
 public class EmailChangeGuardTests(ApiFixture api)
 {
@@ -175,8 +159,8 @@ public class EmailChangeGuardTests(ApiFixture api)
     }
 
     [Theory]
-    [InlineData(true, false)]   // verified
-    [InlineData(false, true)]   // legacy, exempt
+    [InlineData(true, false)]
+    [InlineData(false, true)]
     public async Task Address_of_an_account_in_use_stays_as_it_is_until_the_confirmation_workflow_exists(bool verified, bool exempt)
     {
         var user = await api.Data.CreateUserAsync(Role.Trainer, verified: verified, exempt: exempt);
@@ -195,14 +179,12 @@ public class EmailChangeGuardTests(ApiFixture api)
             Assert.Equal("EMAIL_CHANGE_UNAVAILABLE", await attempt.ErrorCodeAsync());
         }
 
-        // Address, verification state and access are untouched; nothing was sent anywhere.
         var after = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.UserId));
         Assert.Equal((before.Email, before.EmailVerifiedAt, before.EmailVerificationExempt), (after.Email, after.EmailVerifiedAt, after.EmailVerificationExempt));
         Assert.Equal(HttpStatusCode.OK, (await self.GetAsync("/User/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await api.Data.LoginRawAsync(user.UserName, TestSecrets.UserPassword)).StatusCode);
         Assert.Equal(0, api.Factory.Email.Sent.Count(m => m.To == newEmail));
 
-        // Other profile fields, and re-sending the same address in another spelling, still work.
         var sameAddress = await EditAsync(user, "  " + user.Email.ToUpperInvariant() + " ");
         sameAddress["lastName"] = "Renamed";
         Assert.True((await self.PutAsJsonAsync("/User/me", sameAddress)).IsSuccessStatusCode);
@@ -225,7 +207,6 @@ public class EmailChangeGuardTests(ApiFixture api)
 
         Assert.True((await admin.PutAsJsonAsync($"/User/{userId}", await EditAsync(user, corrected))).IsSuccessStatusCode);
 
-        // The link sent to the mistyped address is dead; a new activation link went to the corrected one.
         Assert.Equal("INVALID_OR_EXPIRED_LINK",
             await (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/activate", new { token = wrongLink, newPassword = "Chosen-By-The-Owner-1!" })).ErrorCodeAsync());
         var newLink = FakeEmailService.TokenIn((await api.Factory.Email.WaitForAsync(corrected, "Activate your account"))!);
@@ -235,7 +216,6 @@ public class EmailChangeGuardTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-58: who can be exempt from e-mail verification.</summary>
 [Collection(ApiCollection.Name)]
 public class VerificationExemptionTests(ApiFixture api)
 {
@@ -260,9 +240,7 @@ public class VerificationExemptionTests(ApiFixture api)
             emailVerified = true, mustChangePassword = false, isAccepted = true,
         };
 
-        // Public registration.
         Assert.True((await api.Data.AnonymousClient().PostAsJsonAsync("/User/register", Sneaky(name))).IsSuccessStatusCode);
-        // Creation by an administrator.
         var adminMade = "ex" + Guid.NewGuid().ToString("N")[..12];
         Assert.True((await admin.PostAsJsonAsync("/User", Sneaky(adminMade))).IsSuccessStatusCode);
 
@@ -275,7 +253,6 @@ public class VerificationExemptionTests(ApiFixture api)
         }
         Assert.True(await api.WithDbAsync(db => db.Users.Where(u => u.UserName == adminMade).Select(u => u.MustChangePassword).SingleAsync()));
 
-        // Admin edit, own profile edit and a role change do not grant it either.
         var unverified = await api.Data.CreateUserAsync(Role.Student, verified: false);
         var row2 = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == unverified.UserId));
         Assert.True((await admin.PutAsJsonAsync($"/User/{unverified.UserId}", new
@@ -290,8 +267,6 @@ public class VerificationExemptionTests(ApiFixture api)
     [Fact]
     public async Task Bootstrap_administrator_is_exempt_but_never_recorded_as_verified()
     {
-        // The bootstrap command itself is covered by Phase7SeedAdminCliTests; here: the resulting state
-        // (ARCH-06: the administrator is created by the seed-admin command, not at start-up).
         var bootstrapName = MIO.Infrastructure.Maintenance.AdminBootstrap.AdminUserName;
         var bootstrap = await api.WithDbAsync(db => db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserName == bootstrapName));
         if (bootstrap == null)
@@ -316,7 +291,6 @@ public class VerificationExemptionTests(ApiFixture api)
     public async Task Demo_accounts_cannot_be_seeded_outside_development_and_testing(string environmentName)
     {
         var before = await api.WithDbAsync(db => db.Users.CountAsync());
-        // The refusal comes before anything else is resolved or touched.
         var services = new ServiceCollection()
             .AddSingleton<IHostEnvironment>(new Env(environmentName))
             .BuildServiceProvider();
@@ -330,11 +304,9 @@ public class VerificationExemptionTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-53: the platform never loses its last administrator who can sign in.</summary>
 [Collection(ApiCollection.Name)]
 public class LastAdministratorTests(ApiFixture api)
 {
-    /// <summary>A separate host, so the number of administrators is under the test's control.</summary>
     private static Task<LimitedHost> NewHostAsync() => LimitedHost.StartAsync();
 
     private static async Task<Dictionary<string, object?>> EditAsync(LimitedHost host, TestUser user)
@@ -380,24 +352,19 @@ public class LastAdministratorTests(ApiFixture api)
     public async Task Last_effective_administrator_cannot_be_demoted_deactivated_or_deleted()
     {
         await using var host = await NewHostAsync();
-        // The only administrator who can really sign in …
         var last = await host.Data.CreateUserAsync(Role.Admin);
-        // … next to "administrators" who cannot: deactivated, and never verified.
         var inactive = await host.Data.CreateUserAsync(Role.Admin, active: false);
         var unverified = await host.Data.CreateUserAsync(Role.Admin, verified: false);
-        // A second effective administrator, who is about to be deactivated by "last".
         var acting = await host.Data.CreateUserAsync(Role.Admin);
 
         Assert.Equal(2, await EffectiveAdminsAsync(host));
 
-        // "last" removes the only other effective administrator — allowed, because "last" remains.
         var lastClient = await host.Data.ClientForAsync(last);
         var payload = await EditAsync(host, acting);
         payload["isActive"] = false;
         Assert.Equal(HttpStatusCode.OK, (await lastClient.PutAsJsonAsync($"/User/{acting.UserId}", payload)).StatusCode);
         Assert.Equal(1, await EffectiveAdminsAsync(host));
 
-        // Self-change stays refused as before.
         var self = await EditAsync(host, last);
         self["roleID"] = (int)Role.Trainer;
         Assert.Equal("CANNOT_CHANGE_OWN_ACCESS", await (await lastClient.PutAsJsonAsync($"/User/{last.UserId}", self)).ErrorCodeAsync());
@@ -406,7 +373,6 @@ public class LastAdministratorTests(ApiFixture api)
         Assert.Equal("CANNOT_CHANGE_OWN_ACCESS", await (await lastClient.PutAsJsonAsync($"/User/{last.UserId}", self)).ErrorCodeAsync());
         Assert.Equal("CANNOT_DELETE_SELF", await (await lastClient.DeleteAsync($"/User/{last.UserId}")).ErrorCodeAsync());
 
-        // Administrators who cannot sign in do not count: removing them is always possible …
         Assert.True((await lastClient.DeleteAsync($"/User/{inactive.UserId}")).IsSuccessStatusCode);
         payload = await EditAsync(host, unverified);
         payload["roleID"] = (int)Role.Trainer;
@@ -418,9 +384,6 @@ public class LastAdministratorTests(ApiFixture api)
     [Fact]
     public async Task Removing_the_last_other_effective_administrator_is_refused_when_the_actor_does_not_count()
     {
-        // The rule itself, without relying on "the actor always remains": an administrator whose
-        // own account is not effective any more (address no longer verified) holds a still-valid
-        // token and tries to remove the only effective administrator.
         await using var host = await NewHostAsync();
         var last = await host.Data.CreateUserAsync(Role.Admin);
         var hollow = await host.Data.CreateUserAsync(Role.Admin);
@@ -493,7 +456,6 @@ public class LastAdministratorTests(ApiFixture api)
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/User/{target.UserId}", demote)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync($"/User/{target.UserId}")).StatusCode);
 
-            // Nor promote themselves, through their own profile or the admin endpoint.
             var own = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.UserId));
             var promote = new { firstName = own.FirstName, lastName = own.LastName, email = own.Email, userName = own.UserName, phoneNumber = own.PhoneNumber, profileImageUrl = "", roleID = (int)Role.Admin };
             await client.PutAsJsonAsync("/User/me", promote);
@@ -504,7 +466,6 @@ public class LastAdministratorTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-50, OD-52: profiles count only while the account has that role; comments never block.</summary>
 [Collection(ApiCollection.Name)]
 public class RoleProfileConsistencyTests(ApiFixture api)
 {
@@ -541,8 +502,6 @@ public class RoleProfileConsistencyTests(ApiFixture api)
         var after = await api.WithDbAsync(db => db.ProblemComments.AsNoTracking().SingleAsync(c => c.Id == commentId));
         Assert.Equal((before.UserId, before.Body, before.CreatedAt, before.ProblemId), (after.UserId, after.Body, after.CreatedAt, after.ProblemId));
 
-        // Being a trainer now gives no moderation right on a problem they do not manage:
-        // they can remove their own comment, not someone else's.
         var other = await AddCommentAsync(problemId, await api.Data.CreateUserAsync(Role.Student));
         var client = await api.Data.ClientForAsync(user);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync($"/api/Problems/discussion/{other}")).StatusCode);
@@ -591,41 +550,34 @@ public class RoleProfileConsistencyTests(ApiFixture api)
         var formerStudent = await api.Data.CreateUserAsync(Role.Student);
         var formerTrainer = await api.Data.CreateUserAsync(Role.Trainer);
         var topStudent = await api.Data.CreateUserAsync(Role.Student);
-        // The former student row keeps a high score from the past (set directly; no submissions).
         await api.WithDbAsync(db => db.Students.Where(s => s.Id == formerStudent.StudentId).ExecuteUpdateAsync(u => u.SetProperty(s => s.TotalPoints, 1_000_000)));
         await api.WithDbAsync(db => db.Students.Where(s => s.Id == topStudent.StudentId).ExecuteUpdateAsync(u => u.SetProperty(s => s.TotalPoints, 999_999)));
 
         Assert.Equal(HttpStatusCode.OK, (await ChangeRoleAsync(admin, formerStudent, Role.Trainer)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await ChangeRoleAsync(admin, formerTrainer, Role.Student)).StatusCode);
 
-        // Both old rows still exist.
         Assert.True(await api.WithDbAsync(db => db.Students.AnyAsync(s => s.Id == formerStudent.StudentId)));
         Assert.True(await api.WithDbAsync(db => db.Trainers.AnyAsync(t => t.Id == formerTrainer.TrainerId)));
 
         static bool Has(JsonElement list, int id) => list.EnumerateArray().Any(x => x.GetProperty("id").GetInt32() == id);
 
-        // Not in the student lists of an administrator, not in the approvals, not in the trainer list.
         Assert.False(Has(await (await admin.GetAsync("/Student")).ReadJsonAsync(), formerStudent.StudentId!.Value));
         Assert.False(Has(await (await admin.GetAsync("/Student/accepted")).ReadJsonAsync(), formerStudent.StudentId!.Value));
         Assert.False(Has(await (await admin.GetAsync("/Trainer")).ReadJsonAsync(), formerTrainer.TrainerId!.Value));
         Assert.DoesNotContain((await (await admin.GetAsync("/User/approvals")).ReadJsonAsync()).EnumerateArray(),
             a => a.GetProperty("userId").GetInt32() == formerStudent.UserId && a.GetProperty("role").GetString() == "Student");
-        // The accounts appear under their current role.
         Assert.Contains((await (await admin.GetAsync("/Trainer")).ReadJsonAsync()).EnumerateArray(), t => t.GetProperty("basicUser").GetProperty("id").GetInt32() == formerStudent.UserId);
         Assert.Contains((await (await admin.GetAsync("/Student")).ReadJsonAsync()).EnumerateArray(), s => s.GetProperty("basicUser").GetProperty("id").GetInt32() == formerTrainer.UserId);
 
-        // The old trainer profile cannot be given a group, at creation or by reassignment.
         var create = await admin.PostAsJsonAsync("/Group", new { name = "g" + Guid.NewGuid().ToString("N")[..8], trainerId = formerTrainer.TrainerId });
         Assert.Equal(HttpStatusCode.NotFound, create.StatusCode);
         var groupId = await api.Data.CreateGroupAsync(await api.Data.CreateUserAsync(Role.Trainer));
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PutAsJsonAsync($"/Group/{groupId}", new { name = "renamed", trainerId = formerTrainer.TrainerId })).StatusCode);
         Assert.NotEqual(formerTrainer.TrainerId, await api.WithDbAsync(db => db.Groups.Where(g => g.Id == groupId).Select(g => g.TrainerId).SingleAsync()));
 
-        // The old student row does not push real students down the ranking.
         var top = await (await admin.GetAsync($"/Student/{topStudent.StudentId}")).ReadJsonAsync();
         Assert.Equal(1, top.GetProperty("rank").GetInt32());
 
-        // Neither account can use an endpoint of its former role.
         Assert.Equal(HttpStatusCode.Forbidden, (await (await api.Data.ClientForAsync(formerStudent)).GetAsync("/Student/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await (await api.Data.ClientForAsync(formerTrainer)).GetAsync("/Trainer/me")).StatusCode);
     }
@@ -633,8 +585,6 @@ public class RoleProfileConsistencyTests(ApiFixture api)
     [Fact]
     public async Task Ordinary_administrator_edit_never_changes_the_approval_state()
     {
-        // Regression: the "re-used profile is accepted" rule once ran on every edit and
-        // silently approved pending registrations.
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         var pending = await api.Data.CreateUserAsync(Role.Student, accepted: false);
         var row = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == pending.UserId));
@@ -657,19 +607,16 @@ public class RoleProfileConsistencyTests(ApiFixture api)
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         var user = await api.Data.CreateUserAsync(Role.Student);
         Assert.Equal(HttpStatusCode.OK, (await ChangeRoleAsync(admin, user, Role.Trainer)).StatusCode);
-        // While the account is a trainer, its old student row is marked "not accepted" directly in the data.
         await api.WithDbAsync(db => db.Students.Where(s => s.Id == user.StudentId).ExecuteUpdateAsync(u => u.SetProperty(s => s.IsAccepted, false)));
 
         Assert.Equal(HttpStatusCode.OK, (await ChangeRoleAsync(admin, user, Role.Student)).StatusCode);
 
-        // One student row, the same one, accepted by the administrator's action; the account works.
         Assert.Equal([user.StudentId!.Value], await api.WithDbAsync(db => db.Students.Where(s => s.UserId == user.UserId).Select(s => s.Id).ToArrayAsync()));
         Assert.True(await api.WithDbAsync(db => db.Students.Where(s => s.Id == user.StudentId).Select(s => s.IsAccepted).SingleAsync()));
         Assert.Equal(HttpStatusCode.OK, (await (await api.Data.ClientForAsync(user)).GetAsync("/Student/me")).StatusCode);
     }
 }
 
-/// <summary>OD-54: a trainer's e-mail address and phone number go to administrators and to that trainer only.</summary>
 [Collection(ApiCollection.Name)]
 public class TrainerContactPrivacyTests(ApiFixture api)
 {
@@ -699,7 +646,6 @@ public class TrainerContactPrivacyTests(ApiFixture api)
             }
         }
 
-        // Basic information is still there for both.
         foreach (var caller in new[] { colleague, student })
         {
             var profile = await (await (await api.Data.ClientForAsync(caller)).GetAsync($"/Trainer/{trainer.TrainerId}")).ReadJsonAsync();
@@ -709,7 +655,6 @@ public class TrainerContactPrivacyTests(ApiFixture api)
             Assert.Equal(JsonValueKind.Null, profile.GetProperty("basicUser").GetProperty("phoneNumber").ValueKind);
         }
 
-        // The trainer and an administrator keep full access.
         foreach (var caller in new[] { trainer, await api.Data.CreateUserAsync(Role.Admin) })
         {
             var client = await api.Data.ClientForAsync(caller);
@@ -722,7 +667,6 @@ public class TrainerContactPrivacyTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-60, OD-61, OD-62: confirmations of behaviour that was already in place.</summary>
 [Collection(ApiCollection.Name)]
 public class ConfirmedDecisionTests(ApiFixture api)
 {
@@ -740,7 +684,6 @@ public class ConfirmedDecisionTests(ApiFixture api)
             Assert.True(status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed, $"{route} -> {(int)status}");
         }
         Assert.True((await admin.DeleteAsync($"/Group/{contest.GroupId}/archive")).StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
-        // An ordinary edit cannot clear the flag either.
         await admin.PutAsJsonAsync($"/Group/{contest.GroupId}", new { name = "renamed", isArchived = false, archivedAt = (DateTime?)null });
 
         Assert.True(await api.WithDbAsync(db => db.Groups.Where(g => g.Id == contest.GroupId).Select(g => g.IsArchived).SingleAsync()));
@@ -763,14 +706,12 @@ public class ConfirmedDecisionTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.DoesNotContain(assigned, await response.Content.ReadAsStringAsync());
 
-        // Old sessions are gone, on protected endpoints and for renewal.
         var old = api.Data.AnonymousClient();
         old.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", before.GetProperty("accessToken").GetString());
         Assert.Equal(HttpStatusCode.Unauthorized, (await old.GetAsync("/User/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken = before.GetProperty("refreshToken").GetString() })).StatusCode);
 
-        // New sign-in: restricted. Renewing the token does not lift the restriction.
         var login = await (await api.Data.LoginRawAsync(user.UserName, assigned)).ReadJsonAsync();
         Assert.True(login.GetProperty("mustChangePassword").GetBoolean());
         var renewed = await (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken = login.GetProperty("refreshToken").GetString() })).ReadJsonAsync();
@@ -783,7 +724,6 @@ public class ConfirmedDecisionTests(ApiFixture api)
             Assert.Equal("PASSWORD_CHANGE_REQUIRED", await refused.ErrorCodeAsync());
         }
 
-        // A wrong current password does not clear it; a successful change does.
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/User/me/password", new { currentPassword = "wrong", newPassword = "Chosen-By-The-Owner-1!" })).StatusCode);
         Assert.True(await api.WithDbAsync(db => db.Users.Where(u => u.Id == user.UserId).Select(u => u.MustChangePassword).SingleAsync()));
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/User/me/password", new { currentPassword = assigned, newPassword = "Chosen-By-The-Owner-1!" })).StatusCode);
@@ -829,7 +769,6 @@ public class ConfirmedDecisionTests(ApiFixture api)
     [Fact]
     public async Task Deactivated_account_gets_no_recovery_link_and_stays_deactivated()
     {
-        // "Rejected" registrations are deleted accounts, for which recovery finds nothing.
         var user = await api.Data.CreateUserAsync(Role.Student, active: false);
 
         Assert.Equal(HttpStatusCode.OK, (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/forgot-password", new { email = user.Email })).StatusCode);
@@ -840,7 +779,6 @@ public class ConfirmedDecisionTests(ApiFixture api)
     }
 }
 
-/// <summary>Nothing secret is written to the application log, on success or on failure.</summary>
 [Collection(ApiCollection.Name)]
 public class SensitiveLogTests(ApiFixture api)
 {
@@ -848,7 +786,6 @@ public class SensitiveLogTests(ApiFixture api)
     public async Task Passwords_and_tokens_never_appear_in_the_log()
     {
         Assert.NotNull(api);
-        // Everything is logged at the most detailed level, including the database commands.
         await using var host = await LimitedHost.StartAsync(
             ("Logging:LogLevel:Default", "Trace"), ("Logging:LogLevel:Microsoft", "Trace"),
             ("Logging:LogLevel:Microsoft.EntityFrameworkCore", "Trace"), ("Logging:LogLevel:Microsoft.AspNetCore", "Trace"));
@@ -860,7 +797,6 @@ public class SensitiveLogTests(ApiFixture api)
         const string wrong = "Wrong-Secret-Passw0rd-44";
         secrets.AddRange([registered, chosen, recovered, wrong, TestSecrets.UserPassword, TestSecrets.SigningKey]);
 
-        // Sign-in (success and failure), renewal, reuse, forged tokens, sign-out.
         var user = await host.Data.CreateUserAsync(Role.Student);
         var login = await (await host.LoginAsync(user.UserName, TestSecrets.UserPassword)).ReadJsonAsync();
         var access = login.GetProperty("accessToken").GetString()!;
@@ -870,23 +806,21 @@ public class SensitiveLogTests(ApiFixture api)
         await host.LoginAsync("ghost" + Guid.NewGuid().ToString("N")[..8], wrong);
         var renewed = await (await anonymous.PostAsJsonAsync("/Auth/refresh", new { refreshToken = refresh })).ReadJsonAsync();
         secrets.AddRange([renewed.GetProperty("accessToken").GetString()!, renewed.GetProperty("refreshToken").GetString()!]);
-        await anonymous.PostAsJsonAsync("/Auth/refresh", new { refreshToken = refresh });                 // reuse → security event
+        await anonymous.PostAsJsonAsync("/Auth/refresh", new { refreshToken = refresh });
         await anonymous.PostAsJsonAsync("/Auth/refresh", new { refreshToken = refresh + "tampered" });
         var authed = host.Api.CreateApiClient();
         authed.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", access);
-        await authed.GetAsync("/User/me");                                                                  // ended session
+        await authed.GetAsync("/User/me");
         authed.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", access + "x");
-        await authed.GetAsync("/User/me");                                                                  // invalid signature
-
-        // Registration, verification, activation, recovery — valid, invalid and malformed.
+        await authed.GetAsync("/User/me");
         var name = "log" + Guid.NewGuid().ToString("N")[..10];
         await anonymous.PostAsJsonAsync("/User/register", new { firstName = "Synthetic", lastName = "Person", email = $"{name}@example.test", userName = name, profileImageUrl = "", password = registered, roleID = 3 });
         await anonymous.PostAsJsonAsync("/User/register", new { firstName = "Synthetic", lastName = "Person", email = $"{name}@example.test", userName = name + "2", profileImageUrl = "", password = registered, roleID = 3 });
         var verify = FakeEmailService.TokenIn((await host.Api.Email.WaitForAsync($"{name}@example.test", "Confirm your e-mail"))!);
         secrets.Add(verify);
-        await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = verify, newPassword = chosen });   // wrong purpose
+        await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = verify, newPassword = chosen });
         await anonymous.PostAsJsonAsync("/Auth/verify-email", new { token = verify });
-        await anonymous.PostAsJsonAsync("/Auth/verify-email", new { token = verify });                           // consumed
+        await anonymous.PostAsJsonAsync("/Auth/verify-email", new { token = verify });
 
         var admin = await host.Data.ClientForAsync(await host.Data.CreateUserAsync(Role.Admin));
         var made = "log" + Guid.NewGuid().ToString("N")[..10];
@@ -902,7 +836,6 @@ public class SensitiveLogTests(ApiFixture api)
         await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = recovery, newPassword = recovered });
         await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = recovery, newPassword = recovered });
 
-        // E-mail change: request and confirmation.
         var mover = await host.Data.CreateUserAsync(Role.Student);
         var moverClient = await host.Data.ClientForAsync(mover);
         var movedTo = $"moved{Guid.NewGuid():N}@example.test";
@@ -910,11 +843,9 @@ public class SensitiveLogTests(ApiFixture api)
         await moverClient.PostAsJsonAsync("/User/me/email-change", new { newEmail = movedTo, currentPassword = TestSecrets.UserPassword });
         var change = FakeEmailService.TokenIn((await host.Api.Email.WaitForAsync(movedTo, "Confirm your new e-mail"))!);
         secrets.Add(change);
-        await anonymous.PostAsJsonAsync("/Auth/verify-email", new { token = change });                           // wrong purpose
+        await anonymous.PostAsJsonAsync("/Auth/verify-email", new { token = change });
         await anonymous.PostAsJsonAsync("/Auth/confirm-email-change", new { token = change });
-        await anonymous.PostAsJsonAsync("/Auth/confirm-email-change", new { token = change });                   // consumed
-
-        // Password change, with a wrong and a right current password; a mail failure; a malformed body.
+        await anonymous.PostAsJsonAsync("/Auth/confirm-email-change", new { token = change });
         var client = await host.Data.ClientForAsync(await host.Data.CreateUserAsync(Role.Trainer));
         await client.PutAsJsonAsync("/User/me/password", new { currentPassword = wrong, newPassword = chosen });
         await client.PutAsJsonAsync("/User/me/password", new { currentPassword = TestSecrets.UserPassword, newPassword = chosen });
@@ -925,10 +856,9 @@ public class SensitiveLogTests(ApiFixture api)
 
         var log = string.Join("\n", host.Api.Logs.Lines);
         Assert.True(host.Api.Logs.Lines.Count > 200, "the capture did not see the application's log output");
-        Assert.Contains("Refresh token reuse detected", log);          // the security event itself is logged …
+        Assert.Contains("Refresh token reuse detected", log);
         foreach (var secret in secrets.Distinct())
-            Assert.False(log.Contains(secret, StringComparison.Ordinal), "a secret value was written to the log");   // … without any secret
-        // Hashes of link tokens and refresh tokens are not logged either, nor any connection password.
+            Assert.False(log.Contains(secret, StringComparison.Ordinal), "a secret value was written to the log");
         using (var scope = host.Api.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -942,7 +872,6 @@ public class SensitiveLogTests(ApiFixture api)
     }
 }
 
-/// <summary>SEC-18: a larger timing sample for known and unknown names.</summary>
 [Collection(ApiCollection.Name)]
 public class SignInTimingDistributionTests(ApiFixture api, ITestOutputHelper output)
 {
@@ -960,13 +889,12 @@ public class SignInTimingDistributionTests(ApiFixture api, ITestOutputHelper out
             return watch.Elapsed.TotalMilliseconds;
         }
 
-        for (var i = 0; i < 10; i++)     // warm-up, discarded
+        for (var i = 0; i < 10; i++)
         {
             await OnceAsync(user.UserName);
             await OnceAsync("ghost" + Guid.NewGuid().ToString("N")[..10]);
         }
 
-        // Interleaved, in alternating order, so drift and background load hit both alike.
         var known = new List<double>();
         var unknown = new List<double>();
         for (var i = 0; i < samples; i++)
@@ -988,7 +916,6 @@ public class SignInTimingDistributionTests(ApiFixture api, ITestOutputHelper out
         output.WriteLine($"TIMING-DIST n={samples} each (ms)  unknown: p10 {u.P10:0.0}  median {u.Median:0.0}  p90 {u.P90:0.0}  mean {u.Mean:0.0}  sd {u.StdDev:0.0}");
         output.WriteLine($"TIMING-DIST difference of medians {u.Median - k.Median:+0.0;-0.0} ms; of means {u.Mean - k.Mean:+0.0;-0.0} ms");
 
-        // The medians are close, and each median lies inside the other's 10–90 % range.
         Assert.InRange(u.Median / k.Median, 0.75, 1.33);
         Assert.InRange(u.Median, k.P10 * 0.9, k.P90 * 1.1);
         Assert.InRange(k.Median, u.P10 * 0.9, u.P90 * 1.1);

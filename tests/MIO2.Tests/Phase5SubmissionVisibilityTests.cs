@@ -7,11 +7,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// OD-13: the contest-submission "visibility" switch (ProblemStudents.IsPublished) is kept, but
-/// whatever its value, no other student can read the submission — in any contest state and
-/// through any read endpoint. The grading view still shows every submission to the trainer.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class ContestSubmissionVisibilityTests(ApiFixture api)
 {
@@ -89,16 +84,13 @@ public class ContestSubmissionVisibilityTests(ApiFixture api)
             Assert.DoesNotContain(alice.Email, body);
         }
 
-        // The reads above really ran: the same endpoints return the reader's own work.
         var bobsOwn = await bobClient.GetAsync($"/api/Problems/{contest.ProblemId}/all-solutions");
         Assert.Equal(HttpStatusCode.OK, bobsOwn.StatusCode);
         Assert.Contains("bob-answer", await (await bobClient.GetAsync("/api/Problems/my/submissions")).Content.ReadAsStringAsync());
 
-        // The owner keeps her own history either way.
         var mine = await (await api.Data.ClientForAsync(alice)).GetAsync("/api/Problems/my/submissions");
         Assert.Contains(secret, await mine.Content.ReadAsStringAsync());
 
-        // Grading is unaffected: the trainer sees every submission of the contest.
         var grading = await (await api.Data.ClientForAsync(trainer)).GetAsync($"/api/Problems/{contest.ProblemId}/submissions?contestId={contest.ContestId}");
         if (state != State.Archived)
             Assert.Contains(secret, await grading.Content.ReadAsStringAsync());
@@ -119,28 +111,21 @@ public class ContestSubmissionVisibilityTests(ApiFixture api)
         var bobClient = await api.Data.ClientForAsync(bob);
         string Route(int id) => $"/api/Problems/submissions/{id}/visibility";
 
-        // The API and the column stay (OD-13): the owner can still switch it.
         Assert.True((await aliceClient.PatchAsJsonAsync(Route(aliceSubmission), new { isPublished = false })).IsSuccessStatusCode);
         Assert.False(await api.WithDbAsync(db => db.ProblemStudents.Where(s => s.Id == aliceSubmission).Select(s => s.IsPublished).SingleAsync()));
         Assert.True((await aliceClient.PatchAsJsonAsync(Route(aliceSubmission), new { isPublished = true })).IsSuccessStatusCode);
 
-        // Nobody else can switch it.
         var foreign = await bobClient.PatchAsJsonAsync(Route(aliceSubmission), new { isPublished = false });
         Assert.Contains(foreign.StatusCode, new[] { HttpStatusCode.Forbidden, HttpStatusCode.NotFound });
         Assert.True(await api.WithDbAsync(db => db.ProblemStudents.Where(s => s.Id == aliceSubmission).Select(s => s.IsPublished).SingleAsync()));
         var trainerSwitch = await (await api.Data.ClientForAsync(trainer)).PatchAsJsonAsync(Route(aliceSubmission), new { isPublished = false });
         Assert.Equal(HttpStatusCode.Forbidden, trainerSwitch.StatusCode);
 
-        // Published or not, the other student still cannot read it.
         foreach (var route in StudentReadRoutes(contest))
             Assert.DoesNotContain(secret, await (await bobClient.GetAsync(route)).Content.ReadAsStringAsync());
     }
 }
 
-/// <summary>
-/// OD-18: a new Problem Bank solution is published unless the student saves it as a draft;
-/// other students' published solutions are returned only when explicitly requested.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class BankSubmissionDefaultTests(ApiFixture api)
 {
@@ -188,7 +173,6 @@ public class BankSubmissionDefaultTests(ApiFixture api)
             Assert.DoesNotContain(text, await (await bob.GetAsync(route)).Content.ReadAsStringAsync());
         Assert.Contains(text, await (await alice.GetAsync($"/api/Problems/{problemId}/my-drafts")).Content.ReadAsStringAsync());
 
-        // Publishing it later is the existing switch.
         Assert.Equal(HttpStatusCode.NoContent, (await alice.PatchAsJsonAsync($"/api/Problems/bank-submissions/{id}/visibility", new { isPublished = true })).StatusCode);
         Assert.Equal(1, await SolvedCountAsync(problemId));
         Assert.Contains(text, await (await bob.GetAsync($"/api/Problems/{problemId}/bank/solutions?includeOthers=true")).Content.ReadAsStringAsync());

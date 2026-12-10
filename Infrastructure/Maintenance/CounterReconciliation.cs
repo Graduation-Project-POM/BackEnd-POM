@@ -6,49 +6,30 @@ using MIO.Infrastructure.Services;
 
 namespace MIO.Infrastructure.Maintenance;
 
-/// <summary>Test seam: called before each apply batch commits (failure injection).</summary>
 public sealed class ReconciliationHooks
 {
     public Func<string, int, Task>? BeforeBatchCommit { get; init; }
 }
 
-/// <summary>
-/// Internal maintenance command (P6-D11): compares the stored counters with the values of the
-/// one statistics definition (<see cref="StudentStatistics"/>) and, only when explicitly asked
-/// on an allowlisted disposable database, repairs them. There is no HTTP endpoint for it and
-/// it never runs on its own; it is started from the command line:
-///
-///   dotnet run -- reconcile-counters --connection "&lt;connection string&gt;" [--dry-run]
-///   dotnet run -- reconcile-counters --connection "..." --apply --confirm-target &lt;database&gt;
-///
-/// It runs before the web host is built, so no startup task, seeding, session, e-mail or
-/// storage service is involved. The report contains ids and numbers only.
-/// </summary>
 public static class CounterReconciliation
 {
     public const string Command = "reconcile-counters";
 
-    public const int ExitOk = 0;               // dry run without differences, or apply completed
-    public const int ExitDifferences = 2;      // dry run found differences (nothing changed)
-    public const int ExitUsage = 3;            // missing or contradictory arguments
-    public const int ExitTargetRefused = 4;    // server or database not allowed for this mode
-    public const int ExitIncompatible = 5;     // migrations or schema not as expected
-    public const int ExitRepairFailed = 6;     // a batch failed and was rolled back
-
-    /// <summary>The only columns apply mode may write.</summary>
+    public const int ExitOk = 0;
+    public const int ExitDifferences = 2;
+    public const int ExitUsage = 3;
+    public const int ExitTargetRefused = 4;
+    public const int ExitIncompatible = 5;
+    public const int ExitRepairFailed = 6;
     public static readonly IReadOnlyList<string> RepairableColumns =
         ["Students.ProblemSolved", "Students.TotalPoints", "Problems.SolvedCount"];
 
-    // Databases this tool never touches, not even to read.
     private static readonly string[] Forbidden = ["PMO_Demo", "MIO"];
-    // Databases that may be read (dry run) but never repaired by this workflow.
     private static readonly string[] ReadOnlyTargets = ["PMO_Dev"];
-    // Disposable databases: automated tests, restored copies and repair rehearsals.
     private static readonly Regex ApplyAllowlist = new("^PMO_(Test|Restore|Rehearsal)_[A-Za-z0-9_]+$", RegexOptions.CultureInvariant);
 
     public static async Task<int> RunAsync(string[] args, TextWriter output, ReconciliationHooks? hooks = null)
     {
-        // ── Arguments ────────────────────────────────────────────────────────
         string? connection = null, confirmTarget = null, reportPath = null;
         bool apply = false, dryRun = false;
         var batchSize = 100;
@@ -80,9 +61,7 @@ public static class CounterReconciliation
         var database = builder.InitialCatalog;
         output.WriteLine("PMO counter reconciliation");
         output.WriteLine($"Mode: {(apply ? "APPLY (repairs counters)" : "dry run (changes nothing)")}");
-        output.WriteLine($"Target: server {server}, database {database}");   // never the full connection string
-
-        // ── Target ───────────────────────────────────────────────────────────
+        output.WriteLine($"Target: server {server}, database {database}");
         if (string.IsNullOrWhiteSpace(database))
             return Usage(output, "The connection string must name a database.");
         if (!LocalDatabaseGuard.IsLocalServer(server))
@@ -105,7 +84,6 @@ public static class CounterReconciliation
         await using var db = new AppDbContext(options);
         db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
 
-        // ── Schema ───────────────────────────────────────────────────────────
         try
         {
             var known = db.Database.GetMigrations().ToList();
@@ -127,7 +105,6 @@ public static class CounterReconciliation
         }
         catch (Exception ex) when (SqlError(ex) is not null)
         {
-            // EF's execution strategy wraps some SQL errors (e.g. a database that does not exist).
             output.WriteLine($"Stopped: the database could not be read (SQL error {SqlError(ex)!.Number}).");
             return ExitIncompatible;
         }
@@ -142,11 +119,6 @@ public static class CounterReconciliation
         if (!apply)
             return report.Mismatches.Count == 0 ? ExitOk : ExitDifferences;
 
-        // ── Apply ────────────────────────────────────────────────────────────
-        // Independent batches, each in its own transaction under the statistics locks; the
-        // values are recomputed from the source rows inside the batch (never copied from the
-        // report), so a batch can never write a stale value over a newer one. A failed batch is
-        // rolled back; earlier batches stay committed and a re-run continues where it stopped.
         var stats = new StudentStatistics(db);
         var studentIds = report.Mismatches.Where(m => m.Kind == "student").Select(m => m.Id).Distinct().Order().ToList();
         var problemIds = report.Mismatches.Where(m => m.Kind == "problem").Select(m => m.Id).Distinct().Order().ToList();
@@ -185,18 +157,12 @@ public static class CounterReconciliation
         return after.Mismatches.Count == 0 ? ExitOk : ExitRepairFailed;
     }
 
-    // ── Comparison ───────────────────────────────────────────────────────────
-
     public sealed record Mismatch(string Kind, int Id, string Column, int Stored, int Computed, string Cause, string Confidence);
 
     public sealed record Report(
         int StudentsInspected, int ProblemsInspected, List<Mismatch> Mismatches,
         int LegacyRowsWithoutSubmission, int LegacyRowsWithDifferentCounters, int LegacyStudentScoreNonZero);
 
-    /// <summary>
-    /// Every category is compared in a single read-committed statement (stored and computed
-    /// values from the same statement; no dirty reads, no locks held between statements).
-    /// </summary>
     public static async Task<Report> CompareAsync(AppDbContext db)
     {
         var bankPublished = StudentStatistics.QualifyingBank(db);
@@ -214,7 +180,6 @@ public static class CounterReconciliation
                 Solved = bankPublished.Where(b => b.StudentId == s.Id).Select(b => b.ProblemId)
                     .Union(contest.Where(c => c.StudentId == s.Id).Select(c => c.ProblemId)).Count(),
                 Points = graded.Where(g => g.StudentId == s.Id).Sum(g => g.Score) ?? 0,
-                // The same values under earlier definitions, to explain a difference.
                 SolvedWithCancelled = bankPublished.Where(b => b.StudentId == s.Id).Select(b => b.ProblemId)
                     .Union(contestAll.Where(c => c.StudentId == s.Id).Select(c => c.ProblemId)).Count(),
                 SolvedWithDrafts = bankAll.Where(b => b.StudentId == s.Id).Select(b => b.ProblemId)
@@ -273,7 +238,6 @@ public static class CounterReconciliation
             mismatches.Add(new Mismatch("problem", p.ID, "Problems.SolvedCount", p.Stored, p.Computed, cause, confidence));
         }
 
-        // Legacy, informational only: never repaired, never read as results (P6-D07).
         var legacyWithout = await db.ContestStudents.CountAsync(cs =>
             !db.ProblemStudents.Any(ps => ps.ContestId == cs.ContestId && ps.StudentId == cs.StudentId));
         var legacyDifferent = await db.ContestStudents.CountAsync(cs =>

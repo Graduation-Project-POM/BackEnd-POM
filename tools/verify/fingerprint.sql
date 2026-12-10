@@ -1,6 +1,4 @@
-﻿-- Read-only database fingerprint: per-table row count and SHA-256 of all rows (ordered by primary key), keys,
--- foreign keys, check constraints, indexes and applied migrations. Writes only to a table variable.
-SET NOCOUNT ON;
+﻿SET NOCOUNT ON;
 DECLARE @t TABLE (T sysname, N bigint, H varchar(64));
 DECLARE @name nvarchar(300), @obj int, @ord nvarchar(max), @sql nvarchar(max), @n bigint, @h varbinary(32);
 DECLARE c CURSOR LOCAL FAST_FORWARD FOR

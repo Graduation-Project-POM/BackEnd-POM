@@ -37,7 +37,6 @@ function New-Record([string]$path, [string]$tag, [int]$exit, [string]$c, [int]$d
         Minutes = 1; MinFreeMemoryMB = 4000; PeakTestHostMB = 500
         LeftoversAfter = [pscustomobject]@{ TestHosts = 0; TestDatabases = $leftDbs; MediaFolders = 0 } }) $path
 }
-# Builds one evidence set; $mutate receives a hashtable of partition -> result list plus options.
 function New-Case([string]$name, [scriptblock]$mutate) {
     $dir = Join-Path $root $name
     New-Item -ItemType Directory -Force (Join-Path $dir 'cycle1') | Out-Null
@@ -92,12 +91,11 @@ try {
         $detail = (@($out) | Select-Object -Skip 1 -First 1)
         Write-Output ("{0,-24} expected={1} got={2} {3}  {4}" -f $name, $cases[$name].Expect, $code, $(if ($ok) { 'OK' } else { 'WRONG' }), "$detail".Trim())
     }
-    # Partition helpers: class extraction and filters.
     if ((Get-TestClass 'MIO2.Tests.Outer+Inner.Nested') -ne 'Outer+Inner') { $failures++; 'Get-TestClass nested: WRONG' }
     if ((Get-TestClass 'MIO2.Tests.SomeOtherTests.Case(x: "a.b")') -ne 'SomeOtherTests') { $failures++; 'Get-TestClass args with dots: WRONG' }
     if ((Get-PartitionFilter '3c' $config) -notmatch '^FullyQualifiedName!~MIO2\.Tests\.') { $failures++; 'filter 3c: WRONG' }
 } finally {
-    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue   # only the temporary directory created above
+    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 if ($failures) { Write-Output "SELF-TEST FAILED ($failures)"; exit 1 }
 Write-Output "SELF-TEST PASSED ($($cases.Count) evidence cases + helper checks)"

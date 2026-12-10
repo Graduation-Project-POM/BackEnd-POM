@@ -3,11 +3,6 @@ using MIO.Infrastructure;
 
 namespace MIO2.Tests.Infrastructure;
 
-/// <summary>
-/// A uniquely named, disposable database on SQL Server LocalDB. Every safety check
-/// here is deliberate: tests may only ever create or drop databases whose name starts
-/// with <see cref="NamePrefix"/> on the LocalDB instance of this machine.
-/// </summary>
 public sealed class TestDatabase
 {
     public const string Server = @"(localdb)\MSSQLLocalDB";
@@ -26,7 +21,6 @@ public sealed class TestDatabase
         EnsureSafe(ConnectionString);
     }
 
-    /// <summary>Throws unless the connection string is a LocalDB test database.</summary>
     public static void EnsureSafe(string connectionString)
     {
         var builder = new SqlConnectionStringBuilder(connectionString);
@@ -42,7 +36,6 @@ public sealed class TestDatabase
 
     public void Drop() => DropDatabase(Name);
 
-    /// <summary>Removes test databases left behind by an aborted earlier run.</summary>
     public static void DropLeftovers()
     {
         var names = new List<string>();
@@ -62,7 +55,6 @@ public sealed class TestDatabase
 
     private static void DropDatabase(string name)
     {
-        // Never drop anything that is not a test database.
         if (!name.StartsWith(NamePrefix, StringComparison.Ordinal) || name.Any(c => !(char.IsLetterOrDigit(c) || c == '_')))
             throw new InvalidOperationException($"Refusing to drop database '{name}'.");
 

@@ -14,7 +14,7 @@ namespace MIO.Core.Entities
         public int Score { get; set; } = 0;
 
         public int TotalPoints { get; set; } = 0;
-        public DateOnly JoinYear { get; set; }   // set from TimeProvider (UTC date) when the profile is created (BUG-20)
+        public DateOnly JoinYear { get; set; }
         public bool IsAccepted { get; set; }= false;
 
         public int UserId { get; set; }

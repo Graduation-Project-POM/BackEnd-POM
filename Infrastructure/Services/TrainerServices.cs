@@ -25,10 +25,6 @@ namespace MIO.Infrastructure.Services
                    , StatusCodes.Status404NotFound);
 
             
-            // Profile viewing is open to any authenticated user (View Profile
-            // feature): a student must be able to see their group's trainer.
-            // OD-48, OD-54: a trainer's e-mail address and phone number go to administrators
-            // and to the trainer themself — not to students and not to other trainers.
             var seesContact = _currentUser.Role == "Admin" || trainer.UserId == _currentUser.UserId;
             
             
@@ -52,7 +48,6 @@ namespace MIO.Infrastructure.Services
 
         public async Task<IEnumerable<TrainerResponseDTO>> GetTrainersService()
         {
-            // Profiles of accounts that are trainers now.
             var records =  await _dbContext.Trainers
                 .Where(t => t.User.RoleID == Role.Trainer)
                 .Include(s => s.User)
@@ -74,7 +69,6 @@ namespace MIO.Infrastructure.Services
             });
         }
 
-        // Admin approves a self-registered trainer so they can log in.
         public async Task<Trainer?> AcceptTrainerService(int id)
         {
             var trainer = await _dbContext.Trainers.FirstOrDefaultAsync(t => t.Id == id);
@@ -125,7 +119,6 @@ namespace MIO.Infrastructure.Services
                 if (user == null || user.RoleID != Role.Trainer)
                     throw new AppException("Only trainers have a trainer profile", StatusCodes.Status403Forbidden);
 
-                // Incomplete account: not repaired silently.
                 throw AccountAccess.IncompleteAccount();
             }
 
@@ -172,9 +165,6 @@ namespace MIO.Infrastructure.Services
                  , StatusCodes.Status404NotFound);
 
 
-            // Delete the whole account (same rules as DELETE /User/{id}): refused with
-            // ACCOUNT_HAS_HISTORY while the trainer owns groups, contests or problems, and
-            // never leaves a Trainer-role user with no profile.
             await _userService.DeleteUserService(existingTrainer.UserId);
 
             return existingTrainer;

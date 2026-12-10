@@ -9,7 +9,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>SEC-07 and BUG-02: what may be attached to a contest, and valid dates.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestCreationValidationTests(ApiFixture api)
 {
@@ -111,7 +110,6 @@ public class ContestCreationValidationTests(ApiFixture api)
         var foreignDraft = await api.Data.CreateProblemAsync(owner, published: false);
         var legacyForeignDraft = await api.Data.CreateProblemAsync(owner, published: false);
         var ownExtra = await api.Data.CreateProblemAsync(trainer);
-        // A contest that already contains a foreign draft (data from before this rule).
         var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), problemId: legacyForeignDraft);
         var client = await api.Data.ClientForAsync(trainer);
         var route = $"/Contest/{contest.ContestId}";
@@ -127,8 +125,8 @@ public class ContestCreationValidationTests(ApiFixture api)
     }
 
     [Theory]
-    [InlineData(2, 1)]   // ends before it starts
-    [InlineData(1, 1)]   // ends when it starts
+    [InlineData(2, 1)]
+    [InlineData(1, 1)]
     public async Task Contest_must_end_after_it_starts(int startInDays, int endInDays)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -145,10 +143,10 @@ public class ContestCreationValidationTests(ApiFixture api)
     }
 
     [Theory]
-    [InlineData("\"\"", "\"2031-01-02T00:00:00Z\"")]            // empty start
-    [InlineData("\"2031-01-01T00:00:00Z\"", "\"\"")]            // empty end
-    [InlineData("null", "\"2031-01-02T00:00:00Z\"")]            // null start
-    [InlineData("\"2031-01-01T00:00:00Z\"", null)]              // end omitted
+    [InlineData("\"\"", "\"2031-01-02T00:00:00Z\"")]
+    [InlineData("\"2031-01-01T00:00:00Z\"", "\"\"")]
+    [InlineData("null", "\"2031-01-02T00:00:00Z\"")]
+    [InlineData("\"2031-01-01T00:00:00Z\"", null)]
     public async Task Contest_dates_are_required(string startJson, string? endJson)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -198,7 +196,6 @@ public class ContestCreationValidationTests(ApiFixture api)
     }
 }
 
-/// <summary>SEC-08: public registration needs a password and is throttled.</summary>
 [Collection(ApiCollection.Name)]
 public class RegistrationHardeningTests(ApiFixture api)
 {
@@ -248,8 +245,6 @@ public class RegistrationHardeningTests(ApiFixture api)
     [Fact]
     public async Task Admin_created_account_without_a_password_gets_no_generated_password()
     {
-        // OD-29 replaced the generated password by an activation link; the full workflow
-        // is covered in AccountActivationTests.
         var name = "adm" + Guid.NewGuid().ToString("N")[..12];
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
 
@@ -278,7 +273,6 @@ public class RegistrationRateLimitTests
     {
         using var factory = new LowRegistrationLimitFactory();
         var client = factory.CreateApiClient();
-        // Invalid bodies are rejected by validation before any database access, but still count.
         var invalid = new { firstName = "x" };
 
         var first = await client.PostAsJsonAsync("/User/register", invalid);
@@ -290,11 +284,10 @@ public class RegistrationRateLimitTests
         Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, third.StatusCode);
         Assert.Equal("RATE_LIMITED", await third.ErrorCodeAsync());
-        Assert.Equal(HttpStatusCode.BadRequest, login.StatusCode); // the login limit is separate
+        Assert.Equal(HttpStatusCode.BadRequest, login.StatusCode);
     }
 }
 
-/// <summary>SEC-05: personal data of students by caller.</summary>
 [Collection(ApiCollection.Name)]
 public class StudentPersonalDataTests(ApiFixture api)
 {
@@ -314,7 +307,6 @@ public class StudentPersonalDataTests(ApiFixture api)
         Assert.Equal(System.Text.Json.JsonValueKind.Null, body.GetProperty("basicUser").GetProperty("phoneNumber").ValueKind);
         Assert.DoesNotContain("900000001", text);
         Assert.DoesNotContain(alice.Email, text);
-        // The public part of the profile is still there.
         Assert.Equal(alice.StudentId, body.GetProperty("id").GetInt32());
         Assert.Equal("Synthetic School", body.GetProperty("schoolName").GetString());
     }
@@ -341,8 +333,6 @@ public class StudentPersonalDataTests(ApiFixture api)
     [Fact]
     public async Task Trainer_does_not_receive_national_id_phone_or_email_of_a_student()
     {
-        // BR-07 / OD-12 (replaces the SEC-05 known-defect test). The full field policy
-        // is covered endpoint by endpoint in TrainerStudentPrivacyTests.
         var alice = await api.Data.CreateUserAsync(Role.Student);
         var trainer = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
 
@@ -377,7 +367,7 @@ public class StudentPersonalDataTests(ApiFixture api)
         {
             var text = await (await bobClient.GetAsync(route)).Content.ReadAsStringAsync();
             Assert.DoesNotContain(alice.Email, text);
-            Assert.Contains(bob.Email, text); // his own address is his to see
+            Assert.Contains(bob.Email, text);
         }
 
         var staffText = await (await admin.GetAsync($"/api/Problems/{problemId}/bank-submissions")).Content.ReadAsStringAsync();

@@ -13,7 +13,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>Records the text of every command while armed.</summary>
 public sealed class SqlCapture : DbCommandInterceptor
 {
     private readonly List<string> _texts = [];
@@ -29,7 +28,6 @@ public sealed class SqlCapture : DbCommandInterceptor
     public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken t = default) { Add(c); return ValueTask.FromResult(r); }
 }
 
-/// <summary>A disposable database of its own whose commands can be recorded.</summary>
 public sealed class SqlCaptureHost : IAsyncLifetime
 {
     private sealed class Factory : PmoApiFactory
@@ -60,11 +58,6 @@ public sealed class SqlCaptureHost : IAsyncLifetime
     }
 }
 
-/// <summary>
-/// PERF-02 (7-D8): the problem list computes its counts with grouped joins in one statement
-/// (no per-row subqueries), and the counts mean exactly what they meant before: every bank
-/// submission (published or not) plus every contest submission, and every comment.
-/// </summary>
 public class Phase7ProblemListTests(SqlCaptureHost host) : IClassFixture<SqlCaptureHost>
 {
     private Task<T> Db<T>(Func<AppDbContext, Task<T>> action) => Run(action);
@@ -96,12 +89,11 @@ public class Phase7ProblemListTests(SqlCaptureHost host) : IClassFixture<SqlCapt
         var s3 = await data.CreateUserAsync(Role.Student);
         var admin = await data.CreateUserAsync(Role.Admin);
 
-        var quiet = await data.CreateProblemAsync(trainer);                 // no activity at all
+        var quiet = await data.CreateProblemAsync(trainer);
         var busy = await data.CreateProblemAsync(trainer);
         var commentedOnly = await data.CreateProblemAsync(trainer);
         var archived = await data.CreateProblemAsync(trainer, deleted: true);
 
-        // busy: 2 bank submissions (one unpublished, still counted) + 1 contest submission; 3 comments incl. a reply.
         await data.AddBankSubmissionAsync(busy, s1, "bank one");
         await data.AddBankSubmissionAsync(busy, s2, "bank two", published: false);
         var contest = await data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1),
@@ -122,7 +114,6 @@ public class Phase7ProblemListTests(SqlCaptureHost host) : IClassFixture<SqlCapt
         var list = (await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
             .ToDictionary(p => p.GetProperty("id").GetInt32());
 
-        // Oracle: count the stored rows directly, for every listed problem.
         foreach (var (id, item) in list)
         {
             var submissions = await Db(db => db.ProblemBankSubmissions.CountAsync(s => s.ProblemId == id))
@@ -132,14 +123,11 @@ public class Phase7ProblemListTests(SqlCaptureHost host) : IClassFixture<SqlCapt
             Assert.Equal(comments, item.GetProperty("commentCount").GetInt32());
         }
 
-        // The known cases, explicitly.
         Assert.Equal((0, 0), (list[quiet].GetProperty("submissionCount").GetInt32(), list[quiet].GetProperty("commentCount").GetInt32()));
         Assert.Equal((3, 3), (list[busy].GetProperty("submissionCount").GetInt32(), list[busy].GetProperty("commentCount").GetInt32()));
         Assert.Equal((0, 4), (list[commentedOnly].GetProperty("submissionCount").GetInt32(), list[commentedOnly].GetProperty("commentCount").GetInt32()));
         Assert.False(list.ContainsKey(archived));
-        Assert.True(list[busy].TryGetProperty("statement", out _));   // 7-D8: the statement stays in the list
-
-        // One statement reads the problems with their counts: grouped joins, no correlated COUNT per row.
+        Assert.True(list[busy].TryGetProperty("statement", out _));
         var listStatements = commands.Where(t => t.Contains("[Statement]") && t.Contains("[ProblemComments]")).ToList();
         var sql = Assert.Single(listStatements);
         Assert.Equal(3, Regex.Matches(sql, "GROUP BY").Count);

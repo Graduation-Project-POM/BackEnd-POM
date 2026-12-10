@@ -22,7 +22,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>A scripted provider chain: what each provider answers, and every call made.</summary>
 internal sealed class ScriptedEmailService(string[] providers, Func<string, OutgoingEmail, EmailDeliveryResult> answer) : IEmailService
 {
     public ConcurrentQueue<(string Provider, OutgoingEmail Message)> Calls { get; } = new();
@@ -45,13 +44,6 @@ internal sealed class FixedClock(DateTimeOffset now) : TimeProvider
     public override DateTimeOffset GetUtcNow() => Now;
 }
 
-/// <summary>
-/// The durable outbox (owner approval 2026-12-09): persistence, delivery at most through one
-/// provider after an unknown result, retries, restart recovery, concurrent dispatchers, and
-/// messages that must no longer be sent. Rows made here are due only "a day from now", so the
-/// host's own background dispatcher (real time) never touches them; a processor with its own
-/// clock handles them.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class EmailOutboxTests(ApiFixture api)
 {
@@ -75,7 +67,6 @@ public class EmailOutboxTests(ApiFixture api)
     private Task<EmailOutboxMessage> RowAsync(long id) =>
         api.WithDbAsync(db => db.EmailOutbox.AsNoTracking().SingleAsync(m => m.Id == id));
 
-    /// <summary>Runs a processor with its own clock (a day ahead, plus <paramref name="extra"/>) and the given provider chain.</summary>
     private async Task<int> ProcessAsync(IEmailService email, TimeSpan? extra = null, EmailSettings? settings = null, string environment = "Testing")
     {
         using var scope = api.Factory.Services.CreateScope();
@@ -112,16 +103,13 @@ public class EmailOutboxTests(ApiFixture api)
         var row = await api.WithDbAsync(db => db.EmailOutbox.AsNoTracking().SingleAsync(m => m.Id > before && m.UserId == user.UserId));
         Assert.Equal(EmailOutboxKind.PasswordReset, row.Kind);
         Assert.Equal(EmailOutboxState.Sent, row.State);
-        Assert.Null(row.Parameters);                                   // nothing kept once delivered
+        Assert.Null(row.Parameters);
         Assert.NotNull(row.UserTokenId);
-        Assert.DoesNotContain(token, JsonSerializer.Serialize(row));    // the outbox never held the token
-
-        // The stored hash is the hash of the delivered token (made at delivery time).
+        Assert.DoesNotContain(token, JsonSerializer.Serialize(row));
         var stored = await api.WithDbAsync(db => db.UserTokens.AsNoTracking().SingleAsync(t => t.Id == row.UserTokenId));
         Assert.Equal(AccountTokenService.Hash(token), stored.TokenHash);
         Assert.Equal(1, api.Factory.Email.CountTo(user.Email));
 
-        // The plain-text alternative exists in the delivered message (the fake records the HTML only, so build it again).
         var (_, _, text) = AccountEmails.PasswordReset("x", "https://app.tests.pmo.local/reset-password?token=T", TimeSpan.FromMinutes(30));
         Assert.Contains("https://app.tests.pmo.local/reset-password?token=T", text);
         Assert.DoesNotContain("<", text);
@@ -156,7 +144,6 @@ public class EmailOutboxTests(ApiFixture api)
         Assert.Equal("brevo-timeout", row.LastError);
         Assert.True(row.NextAttemptAt > Future + TimeSpan.FromMinutes(1), "a retry must wait");
 
-        // Later: delivered again (same provider), with a token made for this attempt.
         await ProcessAsync(email, extra: TimeSpan.FromMinutes(5));
         var calls = email.Calls.Where(c => c.Message.To == user.Email).ToList();
         Assert.Equal(2, calls.Count);
@@ -169,7 +156,6 @@ public class EmailOutboxTests(ApiFixture api)
         Assert.Equal(EmailOutboxState.Sent, row2.State);
         Assert.Equal("brevo-2", row2.ProviderMessageId);
 
-        // If the first copy arrived after all, its link does not work; the newest one does.
         var anonymous = api.Data.AnonymousClient();
         Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = first, newPassword = "A-New-Passw0rd-After-Retry" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/Auth/reset-password", new { token = second, newPassword = "A-New-Passw0rd-After-Retry" })).StatusCode);
@@ -181,7 +167,6 @@ public class EmailOutboxTests(ApiFixture api)
         var to = Address();
         var id = await AddRowAsync(EmailOutboxKind.Accepted, to, change: r =>
         {
-            // As left by a process that stopped while handing the message to Brevo.
             r.State = EmailOutboxState.Processing;
             r.Provider = EmailSettings.ProviderBrevo;
             r.Attempts = 1;
@@ -225,7 +210,6 @@ public class EmailOutboxTests(ApiFixture api)
         Assert.Equal(EmailSettings.ProviderSmtp, r.Provider);
         Assert.Equal("smtp-1", r.ProviderMessageId);
 
-        // The pinned message's next attempt again uses Brevo only.
         await ProcessAsync(email, extra: TimeSpan.FromHours(2));
         Assert.All(email.Calls.Where(c => c.Message.To == a.Recipient), c => Assert.Equal(EmailSettings.ProviderBrevo, c.Provider));
     }
@@ -259,10 +243,10 @@ public class EmailOutboxTests(ApiFixture api)
         var r2 = await RowAsync(quota);
         Assert.Equal(EmailOutboxState.RetryScheduled, r2.State);
         Assert.True(r2.NextAttemptAt >= Future + TimeSpan.FromHours(2), "the provider's wait was not respected");
-        Assert.False(r2.ProviderPinned);                                  // certainly not sent: any provider may try next
+        Assert.False(r2.ProviderPinned);
 
         var r3 = await RowAsync(exhausted);
-        Assert.Equal(EmailOutboxState.Failed, r3.State);                 // 8th attempt was the last
+        Assert.Equal(EmailOutboxState.Failed, r3.State);
         Assert.StartsWith("attempts-exhausted", r3.LastError);
     }
 
@@ -290,7 +274,6 @@ public class EmailOutboxTests(ApiFixture api)
     [Fact]
     public async Task A_slow_batch_keeps_its_lease_so_another_instance_never_sends_the_same_message_again()
     {
-        // Three messages, due before anything else, claimed together by instance A (lease 30 s).
         var ids = new List<long>();
         for (var i = 0; i < 3; i++)
             ids.Add(await AddRowAsync(EmailOutboxKind.Accepted, Address(), change: r => r.NextAttemptAt = Future - TimeSpan.FromHours(1)));
@@ -313,13 +296,12 @@ public class EmailOutboxTests(ApiFixture api)
         var a = new ScriptedEmailService([EmailSettings.ProviderBrevo], (p, _) =>
         {
             aCalls++;
-            if (aCalls == 1) clock.Now += TimeSpan.FromSeconds(40);   // the first send is slow: the batch's claim lease has run out
-            if (aCalls == 2) Task.Run(() => RunAsync(b)).GetAwaiter().GetResult();   // instance B looks for interrupted work meanwhile
+            if (aCalls == 1) clock.Now += TimeSpan.FromSeconds(40);
+            if (aCalls == 2) Task.Run(() => RunAsync(b)).GetAwaiter().GetResult();
             return EmailDeliveryResult.Delivered(p, null);
         });
         await RunAsync(a);
 
-        // B may take over the message A had not started yet, never the one A is sending.
         var all = a.Calls.Concat(b.Calls).Where(c => recipients.Contains(c.Message.To)).GroupBy(c => c.Message.To).ToList();
         Assert.Equal(3, all.Count);
         Assert.All(all, g => Assert.Single(g));
@@ -375,7 +357,7 @@ public class EmailOutboxTests(ApiFixture api)
         var id = await AddRowAsync(EmailOutboxKind.PasswordReset, user.Email, user.UserId, token.Id);
 
         var email = new ScriptedEmailService([EmailSettings.ProviderBrevo], (p, _) => EmailDeliveryResult.Delivered(p, null));
-        await ProcessAsync(email, extra: TimeSpan.FromMinutes(19));   // 20 minutes late in total
+        await ProcessAsync(email, extra: TimeSpan.FromMinutes(19));
 
         var sent = Assert.Single(email.Calls, c => c.Message.To == user.Email).Message;
         Assert.Contains("valid for 10 minutes", sent.Html);
@@ -468,7 +450,6 @@ public class EmailOutboxTests(ApiFixture api)
     }
 }
 
-/// <summary>The real provider adapters, against stand-ins (nothing leaves the machine).</summary>
 public class EmailProviderTests
 {
     private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
@@ -539,7 +520,7 @@ public class EmailProviderTests
     {
         var (result, _) = await SendAsync((_, _) => Task.FromResult(Status(status, "{\"code\":\"x\",\"message\":\"student@example.test\"}")));
         Assert.Equal(expected, result.Outcome);
-        Assert.DoesNotContain("student@example.test", result.Detail ?? "");   // provider text is never copied
+        Assert.DoesNotContain("student@example.test", result.Detail ?? "");
     }
 
     [Fact]
@@ -611,13 +592,12 @@ public class EmailProviderTests
         Assert.Equal("a@example.test", older.EffectiveSmtpUserName);
         Assert.Equal(2525, older.EffectiveSmtpPort);
 
-        Assert.Equal("None", new EmailSettings { SmtpHost = "smtp.example.test" }.EffectiveProvider);   // no password: nothing configured
+        Assert.Equal("None", new EmailSettings { SmtpHost = "smtp.example.test" }.EffectiveProvider);
         Assert.Equal(["Brevo", "Smtp"], new EmailSettings { Provider = "brevo", Fallback = "smtp" }.ProviderChain);
         Assert.Empty(new EmailSettings().ProviderChain);
     }
 }
 
-/// <summary>Start-up refuses an incomplete or unsafe e-mail or CORS configuration (named by key, never value).</summary>
 public class EmailConfigurationValidationTests
 {
     private sealed class Env(string name) : IHostEnvironment
@@ -714,10 +694,6 @@ public class EmailConfigurationValidationTests
         }), "Development"));
 }
 
-/// <summary>
-/// The administrator recovery command (owner approval 2026-12-09). Runs only against this class's
-/// own disposable database; the hosted database is never involved in tests.
-/// </summary>
 public class AdminRecoveryCommandTests(CliHost host) : IClassFixture<CliHost>
 {
     private const string ConnectionVariable = "PMO_TEST_RECOVERY_CONNECTION";
@@ -748,7 +724,6 @@ public class AdminRecoveryCommandTests(CliHost host) : IClassFixture<CliHost>
         return await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
-    /// <summary>Removes the "admin" account of this disposable database, its sessions and links first (restricted keys).</summary>
     private Task DeleteAdminAsync() => Db(async db =>
     {
         var ids = await db.Users.Where(u => u.UserName == AdminBootstrap.AdminUserName).Select(u => u.Id).ToListAsync();
@@ -757,7 +732,6 @@ public class AdminRecoveryCommandTests(CliHost host) : IClassFixture<CliHost>
         return await db.Users.Where(u => ids.Contains(u.Id)).ExecuteDeleteAsync();
     });
 
-    /// <summary>A fresh "admin" with a session, an unused recovery link and a waiting e-mail.</summary>
     private async Task<User> PrepareAdminAsync()
     {
         await DeleteAdminAsync();
@@ -807,7 +781,7 @@ public class AdminRecoveryCommandTests(CliHost host) : IClassFixture<CliHost>
         Assert.DoesNotContain(NewPassword, output);
         Assert.DoesNotContain(OldPassword, output);
         Assert.DoesNotContain(F.Database.ConnectionString, output);
-        Assert.DoesNotContain(corrected, output);                       // addresses are masked
+        Assert.DoesNotContain(corrected, output);
         Assert.Contains("o***@example.test", output);
 
         var after = await Db(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == before.Id));
@@ -829,7 +803,6 @@ public class AdminRecoveryCommandTests(CliHost host) : IClassFixture<CliHost>
         Assert.Equal(HttpStatusCode.OK, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, NewPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.Data.LoginRawAsync(AdminBootstrap.AdminUserName, OldPassword)).StatusCode);
 
-        // A recovery request now goes to the corrected address only.
         var sentToOld = F.Email.CountTo(before.Email);
         await host.Data.AnonymousClient().PostAsJsonAsync("/Auth/forgot-password", new { email = corrected });
         Assert.NotNull(await F.Email.WaitForAsync(corrected, "Reset your password"));
@@ -932,10 +905,6 @@ public class AdminRecoveryCommandTests(CliHost host) : IClassFixture<CliHost>
     }
 }
 
-/// <summary>
-/// AddEmailOutbox on its own temporary LocalDB database: upgrade from the previous migration,
-/// the schema and its constraints, rollback that leaves existing data alone, and re-apply.
-/// </summary>
 public class EmailOutboxMigrationTests
 {
     private const string Previous = "20261206124629_AddGalleryPublication";
@@ -993,7 +962,6 @@ public class EmailOutboxMigrationTests
             Assert.Contains("CK_EmailOutbox_State", Assert.Throws<Microsoft.Data.SqlClient.SqlException>(() => Execute(database, string.Format(insert, "Unknown", 0))).Message);
             Assert.Contains("CK_EmailOutbox_Attempts", Assert.Throws<Microsoft.Data.SqlClient.SqlException>(() => Execute(database, string.Format(insert, "Pending", -1))).Message);
 
-            // Rollback removes only the outbox (its rows are delivery work, not business data).
             await MigrateAsync(options, Previous);
             Assert.Equal("0", Scalar(database, "SELECT COUNT(*) FROM sys.tables WHERE name = 'EmailOutbox'"));
             Assert.Equal(before, Scalar(database, users));

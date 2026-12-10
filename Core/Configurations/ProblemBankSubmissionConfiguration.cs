@@ -20,8 +20,6 @@ namespace MIO.Core.Configurations
                 .HasForeignKey(s => s.StudentId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-            // M-07: the submission limit counts a student's rows for one problem.
-            // The existing single-column index stays as it is (no index is dropped by M-07).
             builder.HasIndex(s => s.StudentId);
             builder.HasIndex(s => new { s.StudentId, s.ProblemId });
         }

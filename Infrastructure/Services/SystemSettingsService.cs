@@ -6,12 +6,6 @@ using MIO.Core.Settings;
 
 namespace MIO.Infrastructure.Services;
 
-/// <summary>
-/// Persistent system settings (M-07, D-01, D-02, OD-32). Only the keys defined here are
-/// read or written; the table is never listed or exposed as a whole. Values are read from
-/// the database on every use (no cache), so a change applies to the next request on every
-/// application instance.
-/// </summary>
 public class SystemSettingsService
 {
     public const int DefaultBankSubmissionLimit = 5;
@@ -29,11 +23,6 @@ public class SystemSettingsService
         _logger = logger;
     }
 
-    /// <summary>
-    /// The configured bank submission limit. A missing row means the approved default (5).
-    /// A stored value that is not a valid limit is never guessed around: submissions are
-    /// refused until an administrator stores a valid value.
-    /// </summary>
     public async Task<int> GetBankSubmissionLimitAsync()
     {
         var stored = await _db.SystemSettings.AsNoTracking()
@@ -54,7 +43,6 @@ public class SystemSettingsService
             StatusCodes.Status503ServiceUnavailable);
     }
 
-    /// <summary>Stores a new limit. Changes nothing else: no submission is read, hidden or removed (D-02).</summary>
     public async Task<int> SetBankSubmissionLimitAsync(int value, int adminUserId)
     {
         if (value is < MinBankSubmissionLimit or > MaxBankSubmissionLimit)
@@ -63,8 +51,6 @@ public class SystemSettingsService
         var now = _time.GetUtcNow().UtcDateTime;
         var text = value.ToString(CultureInfo.InvariantCulture);
 
-        // One statement: update the row, or create it if an earlier deployment never seeded it.
-        // The primary key makes a second row impossible; HOLDLOCK serialises two first writers.
         await _db.Database.ExecuteSqlInterpolatedAsync($@"
 MERGE SystemSettings WITH (HOLDLOCK) AS t
 USING (SELECT {SystemSettingKeys.BankSubmissionLimit} AS [Key]) AS s ON t.[Key] = s.[Key]
@@ -76,10 +62,6 @@ WHEN NOT MATCHED THEN INSERT ([Key], [Value], UpdatedAt, UpdatedByUserId) VALUES
         return value;
     }
 
-    /// <summary>
-    /// Reads the limit from a JSON body. Only a JSON integer is accepted: missing, null,
-    /// strings, fractions, zero, negatives and values outside 1–100 are refused.
-    /// </summary>
     public static int ParseBankSubmissionLimit(JsonElement body)
     {
         if (body.ValueKind != JsonValueKind.Object ||
@@ -90,7 +72,6 @@ WHEN NOT MATCHED THEN INSERT ([Key], [Value], UpdatedAt, UpdatedByUserId) VALUES
         if (value.ValueKind != JsonValueKind.Number)
             throw InvalidLimit();
 
-        // GetRawText keeps "5.0" and "5e0" distinguishable from "5": only plain digits pass.
         var raw = value.GetRawText();
         if (raw.Length > 4 || !raw.All(char.IsAsciiDigit) || !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var limit))
             throw InvalidLimit();

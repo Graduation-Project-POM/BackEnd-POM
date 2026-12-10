@@ -12,23 +12,21 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>The one definition of contest state and its UTC boundaries (BR-06).</summary>
 public class ContestLifecycleRuleTests
 {
     private static readonly DateTime Start = new(2031, 5, 1, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime End = new(2031, 5, 1, 12, 0, 0, DateTimeKind.Utc);
 
     [Theory]
-    [InlineData(-1, ContestStatus.Upcoming)]          // one second before the start
-    [InlineData(0, ContestStatus.Running)]            // exactly at the start: inclusive
+    [InlineData(-1, ContestStatus.Upcoming)]
+    [InlineData(0, ContestStatus.Running)]
     [InlineData(1, ContestStatus.Running)]
-    [InlineData(3 * 3600 - 1, ContestStatus.Running)] // one second before the end
-    [InlineData(3 * 3600, ContestStatus.Ended)]       // exactly at the end: exclusive
+    [InlineData(3 * 3600 - 1, ContestStatus.Running)]
+    [InlineData(3 * 3600, ContestStatus.Ended)]
     [InlineData(3 * 3600 + 1, ContestStatus.Ended)]
     public void Status_is_derived_from_the_dates_with_start_inclusive_and_end_exclusive(int secondsAfterStart, ContestStatus expected)
     {
         var now = Start.AddSeconds(secondsAfterStart);
-        // Whatever non-cancelled value is stored is ignored.
         foreach (var stored in new[] { ContestStatus.Upcoming, ContestStatus.Running, ContestStatus.Ended })
             Assert.Equal(expected, ContestLifecycle.GetStatus(stored, Start, End, now));
     }
@@ -48,23 +46,19 @@ public class ContestLifecycleRuleTests
         var beforeStart = Start.AddSeconds(-1);
         var afterEnd = End.AddDays(30);
 
-        // Not cancelled: hidden before the start, visible from the start, and after the end.
         Assert.False(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Upcoming, Start, null, beforeStart));
         Assert.True(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Upcoming, Start, null, Start));
         Assert.True(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Upcoming, Start, null, afterEnd));
 
-        // Cancelled before the start: never, not even after the original start or end time.
         var cancelledEarly = Start.AddHours(-2);
         Assert.False(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Cancelled, Start, cancelledEarly, beforeStart));
         Assert.False(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Cancelled, Start, cancelledEarly, Start.AddHours(1)));
         Assert.False(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Cancelled, Start, cancelledEarly, afterEnd));
 
-        // Cancelled after the start: available for review.
         var cancelledLate = Start.AddHours(1);
         Assert.True(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Cancelled, Start, cancelledLate, Start.AddHours(2)));
         Assert.True(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Cancelled, Start, cancelledLate, afterEnd));
 
-        // Cancelled with no recorded time (older data): conservative — not shown.
         Assert.False(ContestLifecycle.StatementsVisibleToStudents(ContestStatus.Cancelled, Start, null, afterEnd));
     }
 }
@@ -82,7 +76,6 @@ public class ContestStatusAndEditingTests(ApiFixture api)
     public async Task Returned_status_follows_the_dates_not_the_stored_value()
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
-        // Stored as "Ended" although it is running now.
         var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), ContestStatus.Ended);
         var client = await api.Data.ClientForAsync(trainer);
 
@@ -192,7 +185,6 @@ public class ContestStatusAndEditingTests(ApiFixture api)
     [Fact]
     public async Task Running_contest_accepts_the_whole_form_when_locked_fields_are_unchanged()
     {
-        // Clients send the complete form on save; repeating current values must not be an error.
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1));
         var client = await api.Data.ClientForAsync(trainer);
@@ -300,7 +292,6 @@ public class ContestStatusAndEditingTests(ApiFixture api)
         var submitRoute = $"/api/Problems/{contest.ProblemId}/submit";
         var gradeRoute = $"/api/Problems/submissions/{submissionId}/grade";
 
-        // One minute before the end: still running.
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(59)))
         {
             var submit = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(submitRoute, new { solutionText = "late edit", contestId = contest.ContestId });
@@ -313,7 +304,6 @@ public class ContestStatusAndEditingTests(ApiFixture api)
             Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
         }
 
-        // One minute after the end: closed for submitting and editing, open for grading.
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(61)))
         {
             var submit = await (await api.Data.ClientForAsync(student)).PostAsJsonAsync(submitRoute, new { solutionText = "too late", contestId = contest.ContestId });
@@ -328,7 +318,6 @@ public class ContestStatusAndEditingTests(ApiFixture api)
     }
 }
 
-/// <summary>Cancellation: D-08, D-09, BR-20 and the owner's decision on who may cancel when.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestCancellationTests(ApiFixture api)
 {
@@ -338,8 +327,8 @@ public class ContestCancellationTests(ApiFixture api)
     private static string Cancel(int contestId) => $"/Contest/{contestId}/cancel";
 
     [Theory]
-    [InlineData(1, 2)]    // upcoming
-    [InlineData(-1, 1)]   // running
+    [InlineData(1, 2)]
+    [InlineData(-1, 1)]
     public async Task Upcoming_and_running_contests_can_be_cancelled_and_the_time_is_recorded_in_utc(int startsInHours, int endsInHours)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -426,12 +415,10 @@ public class ContestCancellationTests(ApiFixture api)
             Assert.Equal("CONTEST_CANCELLED", await response.ErrorCodeAsync());
         }
 
-        // Cancelling again changes nothing either.
         var again = await client.PostAsync(Cancel(contest.ContestId), null);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         Assert.Equal("CONTEST_CANCELLED", await again.ErrorCodeAsync());
 
-        // The group link cannot be used to change it.
         Assert.Equal("CONTEST_CANCELLED",
             await (await client.DeleteAsync($"/Group/{contest.GroupId}/contests/{contest.ContestId}")).ErrorCodeAsync());
         Assert.Equal("CONTEST_CANCELLED",
@@ -444,7 +431,6 @@ public class ContestCancellationTests(ApiFixture api)
         Assert.Equal(cancelled.StartAt, after.StartAt);
         Assert.Equal(cancelled.EndAt, after.EndAt);
 
-        // It stays cancelled when its dates pass — never "running" or "ended".
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(90)))
             Assert.Equal((int)ContestStatus.Cancelled,
                 (await (await (await api.Data.ClientForAsync(trainer)).GetAsync($"/Contest/{contest.ContestId}")).ReadJsonAsync()).GetProperty("status").GetInt32());
@@ -461,7 +447,6 @@ public class ContestCancellationTests(ApiFixture api)
         var bob = await api.Data.CreateUserAsync(Role.Student);
         var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: [alice, bob]);
         var aliceSubmission = await api.Data.AddContestSubmissionAsync(contest, alice, "alice answer");
-        // A grade recorded earlier must survive the cancellation untouched.
         await api.WithDbAsync(db => db.ProblemStudents.Where(s => s.Id == aliceSubmission)
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.Score, 77).SetProperty(s => s.Feedback, "kept")));
         var bobSubmission = await api.Data.AddContestSubmissionAsync(contest, bob, "bob answer");
@@ -477,7 +462,6 @@ public class ContestCancellationTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Conflict, withdraw.StatusCode);
         Assert.Equal("CONTEST_CANCELLED", await withdraw.ErrorCodeAsync());
 
-        // Grading stays closed, also after the original end time, for the creator and for an admin.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(3)))
         {
             var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
@@ -512,7 +496,6 @@ public class ContestCancellationTests(ApiFixture api)
             $"/api/Problems/{contestOnly}/bank/solutions", $"/api/Problems/{contestOnly}/discussion",
         ];
 
-        // Now, at the original start time, during the original window and after its end.
         foreach (var jump in new[] { TimeSpan.Zero, TimeSpan.FromMinutes(61), TimeSpan.FromMinutes(90), TimeSpan.FromHours(5) })
         {
             using (api.Factory.Clock.Travel(jump))
@@ -531,7 +514,6 @@ public class ContestCancellationTests(ApiFixture api)
             }
         }
 
-        // Those who manage the contest keep their view.
         var staff = await (await (await api.Data.ClientForAsync(trainer)).GetAsync($"/Contest/{contest.ContestId}/problems")).ReadJsonAsync();
         Assert.Equal(1, staff.GetArrayLength());
         Assert.Equal(HttpStatusCode.OK, (await (await api.Data.ClientForAsync(trainer)).GetAsync($"/api/Problems/{contestOnly}")).StatusCode);
@@ -581,7 +563,6 @@ public class ContestCancellationTests(ApiFixture api)
     [Fact]
     public async Task Cancelled_contest_without_a_recorded_time_is_treated_conservatively()
     {
-        // Data from before the timestamp existed: cancelled, started long ago, no CancelledAt.
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var student = await api.Data.CreateUserAsync(Role.Student);
         var contest = await api.Data.CreateContestAsync(
@@ -592,7 +573,6 @@ public class ContestCancellationTests(ApiFixture api)
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(0, (await response.ReadJsonAsync()).GetArrayLength());
-        // Nothing was invented for it.
         Assert.Null((await LoadAsync(contest.ContestId)).CancelledAt);
     }
 
@@ -608,7 +588,6 @@ public class ContestCancellationTests(ApiFixture api)
     }
 }
 
-/// <summary>M-01 on its own disposable database: additive, reversible, and data-preserving.</summary>
 public class CancelledAtMigrationTests
 {
     private const string Previous = "20261204225521_SoftDeleteProblems";
@@ -633,7 +612,6 @@ public class CancelledAtMigrationTests
                 return value is null or DBNull ? default! : (T)Convert.ChangeType(value, Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T));
             }
 
-            // The schema as it was before M-01, with contests in it — one of them cancelled.
             await migrator.MigrateAsync(Previous);
             Assert.Equal(0, await Scalar<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('Contests') AND name = 'CancelledAt'"));
             await db.Database.ExecuteSqlRawAsync(
@@ -641,19 +619,16 @@ public class CancelledAtMigrationTests
                 "('before M-01 running', 2, 2, '2031-01-01T09:00:00', '2031-01-01T12:00:00', 0), " +
                 "('before M-01 cancelled', 4, 3, '2031-02-01T09:00:00', '2031-02-01T12:00:00', 0)");
 
-            // Apply M-01.
             await migrator.MigrateAsync();
             Assert.Equal(1, await Scalar<int>(
                 "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('Contests') AND name = 'CancelledAt' AND is_nullable = 1"));
             Assert.Equal(2, await Scalar<int>("SELECT COUNT(*) FROM Contests"));
-            // No timestamp is invented for existing rows, including the already-cancelled one.
             Assert.Equal(0, await Scalar<int>("SELECT COUNT(*) FROM Contests WHERE CancelledAt IS NOT NULL"));
             Assert.Equal(1, await Scalar<int>(
                 "SELECT COUNT(*) FROM Contests WHERE Title = 'before M-01 cancelled' AND Status = 4 AND Difficulty = 3 AND StartAt = '2031-02-01T09:00:00'"));
             Assert.Equal(1, await Scalar<int>(
                 "SELECT COUNT(*) FROM Contests WHERE Title = 'before M-01 running' AND Status = 2 AND EndAt = '2031-01-01T12:00:00'"));
 
-            // Reversible: rolling back removes only the column.
             await migrator.MigrateAsync(Previous);
             Assert.Equal(0, await Scalar<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('Contests') AND name = 'CancelledAt'"));
             Assert.Equal(2, await Scalar<int>("SELECT COUNT(*) FROM Contests"));

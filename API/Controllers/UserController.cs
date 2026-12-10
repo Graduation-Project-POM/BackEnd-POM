@@ -34,9 +34,6 @@ namespace MIO.API.Controllers
                 {
                     message = "User Created successfully",
                     userId = created.User!.Id,
-                    // No password is ever returned. Without one in the request the user
-                    // receives an activation link and chooses it; with one, a link to
-                    // confirm the address, and the password must be changed at first sign-in.
                     activationEmailSent = created.ActivationLinkSent,
                     verificationEmailSent = !created.ActivationLinkSent
                 });
@@ -47,12 +44,8 @@ namespace MIO.API.Controllers
         [EnableRateLimiting(RateLimiterExtensions.RegistrationPolicy)]
         public async Task<IActionResult> Register(CreateUserDTO dto)
         {
-            // Second, independent layer next to the per-address limit: the same e-mail
-            // address (trimmed, case-insensitive) can only be tried a few times per hour.
             throttle.EnsureRegistrationAllowedForEmail(dto.Email);
 
-            // One answer for every outcome that depends on the e-mail address or phone number
-            // (OD-59): no user id, and no hint whether an account already existed.
             await userServices.RegisterUser(dto);
             return Ok(new
             {
@@ -70,8 +63,6 @@ namespace MIO.API.Controllers
         }
 
 
-        // Sign-up requests from every self-registering role (students and
-        // trainers), pending and approved, for the admin Approvals page.
         [HttpGet("approvals")]
         [Authorize(Roles ="Admin")]
         public async Task<ActionResult<IEnumerable<ApprovalResponseDTO>>> GetApprovals()
@@ -101,8 +92,6 @@ namespace MIO.API.Controllers
             });
         }
 
-        // OD-57: the signed-in user asks to change their own e-mail address (password required).
-        // The current address stays in use until the link sent to the new one is opened.
         [HttpPost("me/email-change")]
         [Authorize]
         public async Task<ActionResult> RequestOwnEmailChange(MIO.Core.DTOs.EmailChangeRequest request)
@@ -125,8 +114,6 @@ namespace MIO.API.Controllers
             return Ok(new { message = AccountLinkService.EmailChangeRequested });
         }
 
-        // OD-57: an administrator starts the same change for an account in use. The account's
-        // owner still has to confirm at the new address; nothing changes before that.
         [HttpPost("{id:int}/email-change")]
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult> RequestEmailChange(int id, MIO.Core.DTOs.EmailChangeRequest request, [FromServices] AccountLinkService links)
@@ -135,7 +122,6 @@ namespace MIO.API.Controllers
             return Ok(new { message = AccountLinkService.EmailChangeRequested });
         }
 
-        // An administrator sends the activation link again (for example after it expired).
         [HttpPost("{id:int}/send-activation")]
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult> SendActivation(int id, [FromServices] AccountLinkService links)
@@ -144,7 +130,6 @@ namespace MIO.API.Controllers
             return Ok(new { message = "Activation link sent." });
         }
 
-        // The signed-in user changes their own password (current password required).
         [HttpPut("me/password")]
         [Authorize]
         public async Task<ActionResult> ChangeOwnPassword(MIO.Core.DTOs.UserDtos.ChangePasswordDTO dto)
@@ -153,7 +138,6 @@ namespace MIO.API.Controllers
             var sessionId = Guid.TryParseExact(User.FindFirstValue(MIO.Infrastructure.Services.AuthService.SessionClaim), "N", out var sid)
                 ? sid : (Guid?)null;
 
-            // Guessing the current password is limited exactly like guessing it at sign-in.
             var account = "user-id:" + userId;
             var address = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             throttle.EnsurePasswordCheckAllowed(account, address, countAttempt: false);

@@ -8,17 +8,6 @@ using MIO.Infrastructure.Media;
 
 namespace MIO.API.Media;
 
-/// <summary>
-/// Replaces stored image references in responses with short-lived delivery links (Phase 5,
-/// OD-19). Runs for every controller result, after the action has applied its own access
-/// rules, so a link is only ever created for data the caller was already allowed to
-/// receive. Properties are found by MediaReferenceAttribute; nothing else is rewritten.
-///
-/// * Anonymous callers never get a link (OD-27; no anonymous endpoint returns media).
-/// * A value that is not a registered, confirmed upload bound to one of the property's kinds
-///   (legacy values, OD-66) becomes null / "" — it is preserved in the database but not served.
-/// * A response carrying links is marked "Cache-Control: no-store" so shared caches keep none.
-/// </summary>
 public sealed class MediaLinkResultFilter(MediaService media) : IAsyncResultFilter
 {
     private sealed record Site(object Target, PropertyInfo Property, MediaReferenceAttribute Attribute, string? Value);
@@ -80,7 +69,6 @@ public sealed class MediaLinkResultFilter(MediaService media) : IAsyncResultFilt
         {
             if (attr != null)
             {
-                // Fail closed: a marked property that cannot be rewritten must not go out as stored.
                 if (prop.PropertyType != typeof(string) || !prop.CanWrite)
                     throw new InvalidOperationException($"{type.Name}.{prop.Name} is marked as a media reference but cannot be rewritten.");
                 sites.Add(new Site(node, prop, attr, prop.GetValue(node) as string));

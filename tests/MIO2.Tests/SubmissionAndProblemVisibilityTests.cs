@@ -7,7 +7,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>SEC-02 / BR-01: a student never receives another student's contest submission.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestSubmissionPrivacyTests(ApiFixture api)
 {
@@ -31,8 +30,8 @@ public class ContestSubmissionPrivacyTests(ApiFixture api)
     }
 
     [Theory]
-    [InlineData(-1, 1)]   // contest running
-    [InlineData(-3, -1)]  // contest ended
+    [InlineData(-1, 1)]
+    [InlineData(-3, -1)]
     public async Task Participant_never_receives_another_participants_contest_submission(int startsInHours, int endsInHours)
     {
         var s = await ArrangeAsync(startsInHours, endsInHours);
@@ -57,8 +56,6 @@ public class ContestSubmissionPrivacyTests(ApiFixture api)
             var response = await bob.GetAsync(route);
             Assert.DoesNotContain(s.AliceMarker, await response.Content.ReadAsStringAsync());
 
-            // While the contest is running, the bank-only list is refused outright for a
-            // participant (BR-19 / OD-22). Every other route still answers normally.
             var contestIsRunning = startsInHours < 0 && endsInHours > 0;
             if (contestIsRunning && route.EndsWith("/bank-submissions"))
             {
@@ -71,7 +68,6 @@ public class ContestSubmissionPrivacyTests(ApiFixture api)
             }
         }
 
-        // "Others" never carries contest submissions, even on request.
         var others = (await (await bob.GetAsync($"/api/Problems/{problem}/bank/solutions?includeOthers=true")).ReadJsonAsync())
             .GetProperty("others");
         Assert.Equal(0, others.GetProperty("contestSubmissions").GetArrayLength());
@@ -114,12 +110,10 @@ public class ContestSubmissionPrivacyTests(ApiFixture api)
         var s = await ArrangeAsync(-3, -1, contestOnlyProblem: true, bobSubmits: false);
         var problem = s.Contest.ProblemId;
 
-        // Bob took part but submitted nothing: the problem does not exist for him here.
         var bob = await api.Data.ClientForAsync(s.Bob);
         Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/api/Problems/{problem}/all-solutions")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/api/Problems/{problem}/my-drafts")).StatusCode);
 
-        // Alice submitted: she keeps her own history, and only hers.
         var alice = await api.Data.ClientForAsync(s.Alice);
         var response = await alice.GetAsync($"/api/Problems/{problem}/all-solutions");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -138,21 +132,18 @@ public class ContestSubmissionPrivacyTests(ApiFixture api)
         var otherTrainer = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
 
-        // Grading view: creator and admin yes, unrelated trainer no.
         Assert.Contains(s.AliceMarker, await (await creator.GetAsync($"/api/Problems/{problem}/submissions")).Content.ReadAsStringAsync());
         Assert.Contains(s.AliceMarker, await (await admin.GetAsync($"/api/Problems/{problem}/submissions")).Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Forbidden, (await otherTrainer.GetAsync($"/api/Problems/{problem}/submissions")).StatusCode);
 
-        // Solutions overview: same scope.
         Assert.Contains(s.AliceMarker, await (await creator.GetAsync($"/api/Problems/{problem}/all-solutions")).Content.ReadAsStringAsync());
         Assert.Contains(s.AliceMarker, await (await admin.GetAsync($"/api/Problems/{problem}/all-solutions")).Content.ReadAsStringAsync());
         var unrelated = await otherTrainer.GetAsync($"/api/Problems/{problem}/all-solutions");
-        Assert.Equal(HttpStatusCode.OK, unrelated.StatusCode); // a published bank problem is visible to any trainer…
-        Assert.DoesNotContain(s.AliceMarker, await unrelated.Content.ReadAsStringAsync()); // …its contest submissions are not.
+        Assert.Equal(HttpStatusCode.OK, unrelated.StatusCode);
+        Assert.DoesNotContain(s.AliceMarker, await unrelated.Content.ReadAsStringAsync());
     }
 }
 
-/// <summary>SEC-03 / BUG-16: one visibility rule for every endpoint that takes a problem id.</summary>
 [Collection(ApiCollection.Name)]
 public class ProblemVisibilityTests(ApiFixture api)
 {
@@ -199,7 +190,6 @@ public class ProblemVisibilityTests(ApiFixture api)
             Assert.DoesNotContain("SOMEONE-ELSES-", text);
         }
 
-        // Writing is refused the same way, and nothing is stored (BUG-16).
         var submit = await student.PostAsJsonAsync($"/api/Problems/{problemId}/bank-submit", new { solutionText = "x" });
         var comment = await student.PostAsJsonAsync($"/api/Problems/{problemId}/discussion", new { body = "hello" });
         Assert.Equal(HttpStatusCode.NotFound, submit.StatusCode);
@@ -310,7 +300,6 @@ public class ProblemVisibilityTests(ApiFixture api)
     }
 }
 
-/// <summary>SEC-04 / BR-02: contest statements appear at the start and stay available.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestStatementTimingTests(ApiFixture api)
 {
@@ -322,17 +311,14 @@ public class ContestStatementTimingTests(ApiFixture api)
         var contest = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), students: student);
         var route = $"/Contest/{contest.ContestId}/my-problems";
 
-        // Before the start: a successful, empty answer — no statement, title or image.
         var before = await (await api.Data.ClientForAsync(student)).GetAsync(route);
         Assert.Equal(HttpStatusCode.OK, before.StatusCode);
         Assert.Equal(0, (await before.ReadJsonAsync()).GetArrayLength());
         Assert.DoesNotContain("SECRET-STATEMENT", await before.Content.ReadAsStringAsync());
 
-        // One second before the start: still nothing.
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(59)))
             Assert.Equal(0, (await (await (await api.Data.ClientForAsync(student)).GetAsync(route)).ReadJsonAsync()).GetArrayLength());
 
-        // Running.
         using (api.Factory.Clock.Travel(TimeSpan.FromMinutes(61)))
         {
             var during = await (await (await api.Data.ClientForAsync(student)).GetAsync(route)).ReadJsonAsync();
@@ -340,7 +326,6 @@ public class ContestStatementTimingTests(ApiFixture api)
             Assert.Contains("SECRET-STATEMENT", during[0].GetProperty("statement").GetString());
         }
 
-        // After the end: still available for review.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(5)))
         {
             var after = await (await (await api.Data.ClientForAsync(student)).GetAsync(route)).ReadJsonAsync();

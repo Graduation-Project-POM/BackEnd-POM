@@ -13,10 +13,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// Throws once, at a chosen point, inside the application's own database work: the n-th
-/// command matching a predicate, or the next transaction commit. Also counts commands.
-/// </summary>
 public sealed class FaultInterceptor : DbCommandInterceptor, IDbTransactionInterceptor
 {
     private readonly object _gate = new();
@@ -48,7 +44,6 @@ public sealed class FaultInterceptor : DbCommandInterceptor, IDbTransactionInter
         lock (_gate)
         {
             if (_command == null) return;
-            // The text and the parameter values (lock resources are parameters).
             var text = command.CommandText + "\n--params: " +
                        string.Join(" | ", command.Parameters.Cast<DbParameter>().Select(p => Convert.ToString(p.Value)));
             if (!_command(text)) return;
@@ -112,17 +107,12 @@ public sealed class FaultHost : IAsyncLifetime
     }
 }
 
-/// <summary>
-/// Phase 6 (§26): a failure at any point of a statistics-changing write leaves the business
-/// row and every counter as they were, holds no lock afterwards, and the next attempt works.
-/// </summary>
 public class Phase6FailureInjectionTests(FaultHost host, Xunit.Abstractions.ITestOutputHelper output) : IClassFixture<FaultHost>
 {
     private PmoApiFactory F => host.Api;
     private FaultInterceptor Faults => host.Faults;
     private TestData Data => host.Data;
 
-    // Command-text predicates for the failure points.
     private static bool LockStudent(string sql) => sql.Contains("sp_getapplock") && sql.Contains("pmo:student-stats:");
     private static bool LockContest(string sql) => sql.Contains("sp_getapplock") && sql.Contains("pmo:contest-lifecycle:");
     private static bool InsertBank(string sql) => sql.Contains("INSERT INTO [ProblemBankSubmissions]");
@@ -159,7 +149,7 @@ public class Phase6FailureInjectionTests(FaultHost host, Xunit.Abstractions.ITes
     {
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("injected", body);       // no internal detail leaves the server
+        Assert.DoesNotContain("injected", body);
         Assert.DoesNotContain("sp_getapplock", body);
     }
 
@@ -171,7 +161,7 @@ public class Phase6FailureInjectionTests(FaultHost host, Xunit.Abstractions.ITes
         var user = await Data.CreateUserAsync(Role.Student);
         var student = await Data.ClientForAsync(user);
         var problem = await Data.CreateProblemAsync(trainer);
-        await P6.BankSubmitAsync(await Data.ClientForAsync(await Data.CreateUserAsync(Role.Student)), problem);   // an existing count to keep
+        await P6.BankSubmitAsync(await Data.ClientForAsync(await Data.CreateUserAsync(Role.Student)), problem);
 
         Arm(point, InsertBank);
         var response = await student.PostAsJsonAsync($"/api/Problems/{problem}/bank-submit", new { solutionText = "x" });
@@ -333,8 +323,6 @@ public class Phase6FailureInjectionTests(FaultHost host, Xunit.Abstractions.ITes
         Assert.True((await trainer.DeleteAsync($"/api/Problems/{problem}")).IsSuccessStatusCode);
     }
 
-    // ── Query counts (§25): statistics are batched, not one query per student ─────
-
     [Fact]
     public async Task Statistics_for_a_list_take_a_fixed_number_of_queries_whatever_its_size()
     {
@@ -351,7 +339,7 @@ public class Phase6FailureInjectionTests(FaultHost host, Xunit.Abstractions.ITes
 
         async Task<int> CountAsync(Func<Task<HttpResponseMessage>> request)
         {
-            await request();   // warm-up (sign-in checks, plan cache)
+            await request();
             var before = Volatile.Read(ref Faults.Commands);
             var response = await request();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);

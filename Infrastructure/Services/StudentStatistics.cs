@@ -7,47 +7,15 @@ using MIO2.Core.Entities;
 
 namespace MIO.Infrastructure.Services;
 
-/// <summary>Live solved counts of one student: the two sources, kept apart (REQ-09, D-14).</summary>
 public sealed record SolvedBreakdown(int BankSolved, int ContestSolved);
 
-/// <summary>
-/// Grades of one student's graded contest submissions (owner decision 2026-12-09): the same
-/// submissions whose grades make up TotalPoints, each against its problem's maximum points.
-/// </summary>
 public sealed record GradeSummary(int GradedCount, int EarnedPoints, int MaxPoints)
 {
-    /// <summary>Earned / maximum in percent, one decimal, half away from zero; null without graded work.</summary>
     public decimal? AveragePercent => GradedCount == 0 || MaxPoints <= 0
         ? null
         : Math.Round(100m * EarnedPoints / MaxPoints, 1, MidpointRounding.AwayFromZero);
 }
 
-/// <summary>
-/// The single definition of every student and problem statistic (Phase 6, P6-D01..D15).
-/// Counted per problem id: every version of a problem is a problem of its own.
-///
-///  Bank Solved     distinct problems with at least one published Problem Bank solution.
-///                  Drafts never count.
-///  Contest Solved  distinct problems with at least one contest submission (graded or not,
-///                  a zero grade included) in a contest that is not cancelled. Archived
-///                  contests, problems removed from the contest later, soft-deleted problems
-///                  and students who left the group or were deactivated all keep counting.
-///                  The contest submission's IsPublished flag plays no part.
-///  Total Unique    the union of both problem sets (stored in Students.ProblemSolved).
-///  TotalPoints     sum of the grades of graded contest submissions in contests that are not
-///                  cancelled (stored in Students.TotalPoints). Bank work never adds points.
-///  SolvedCount     per problem: distinct students with a qualifying bank solution or contest
-///                  submission (stored in Problems.SolvedCount).
-///  Rank            1 + the number of students in the ranking pool with more TotalPoints
-///                  (competition ranking 1, 2, 2, 4); none outside the pool.
-///
-/// The legacy columns Students.Score and ContestStudents.ProblemSolved/Score are kept but no
-/// longer written or read as results.
-///
-/// Writes: every change that can move a stored counter takes the statistics locks of the
-/// affected students and problems (after its other locks, in ascending id order), makes its
-/// business change and recomputes the counters from the source rows in the same transaction.
-/// </summary>
 public class StudentStatistics(AppDbContext db, IConfiguration? configuration = null)
 {
     public const int DefaultLockTimeoutMilliseconds = 15000;
@@ -55,24 +23,15 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
     private int LockTimeoutMilliseconds =>
         configuration?.GetValue<int?>("Statistics:LockTimeoutMilliseconds") ?? DefaultLockTimeoutMilliseconds;
 
-    // ── Definitions ──────────────────────────────────────────────────────────
-
-    /// <summary>Problem Bank solutions that count: published ones.</summary>
     public static IQueryable<ProblemBankSubmission> QualifyingBank(AppDbContext db) =>
         db.ProblemBankSubmissions.Where(b => b.IsPublished);
 
-    /// <summary>Contest submissions that count: those of contests that are not cancelled.</summary>
     public static IQueryable<ProblemStudent> QualifyingContest(AppDbContext db) =>
         db.ProblemStudents.Where(ps => ps.Contest.Status != ContestStatus.Cancelled);
 
-    /// <summary>Graded contest submissions that bring points.</summary>
     public static IQueryable<ProblemStudent> QualifyingGraded(AppDbContext db) =>
         QualifyingContest(db).Where(ps => ps.Score != null);
 
-    /// <summary>
-    /// The global ranking pool (P6-D05): accounts that are students now, accepted, active and
-    /// past e-mail verification (or exempt) — the same conditions that let a student sign in.
-    /// </summary>
     public static IQueryable<Student> RankingPool(AppDbContext db) =>
         db.Students.Where(s =>
             s.IsAccepted &&
@@ -80,9 +39,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
             s.User.IsActive &&
             (s.User.EmailVerifiedAt != null || s.User.EmailVerificationExempt));
 
-    // ── Reading ──────────────────────────────────────────────────────────────
-
-    /// <summary>Bank Solved and Contest Solved of several students: two grouped queries.</summary>
     public async Task<Dictionary<int, SolvedBreakdown>> BreakdownAsync(IReadOnlyCollection<int> studentIds)
     {
         var ids = studentIds.Distinct().ToList();
@@ -108,15 +64,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
             bank.GetValueOrDefault(id), contest.GetValueOrDefault(id)));
     }
 
-    /// <summary>
-    /// Average grade of several students in one grouped query. Only graded contest submissions
-    /// in contests that are not cancelled count (<see cref="QualifyingGraded"/>); bank work and
-    /// ungraded submissions never do. There is one submission per student, problem and contest
-    /// (a resubmission updates it), and every graded one counts — also the same problem graded
-    /// in several contests — exactly as for TotalPoints. Each is measured against its problem's
-    /// maximum points, which cannot change once a submission is graded (BR-14). Soft-deleted
-    /// problems and archived contests keep counting (P6-D02, P6-D15).
-    /// </summary>
     public async Task<Dictionary<int, GradeSummary>> GradesAsync(IReadOnlyCollection<int> studentIds)
     {
         var ids = studentIds.Distinct().ToList();
@@ -139,10 +86,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
             : new GradeSummary(0, 0, 0));
     }
 
-    /// <summary>
-    /// Global rank of each given student from the stored TotalPoints; null for a student
-    /// outside the ranking pool. At most two queries whatever the number of students.
-    /// </summary>
     public async Task<Dictionary<int, int?>> RanksAsync(IReadOnlyCollection<int> studentIds)
     {
         var ids = studentIds.Distinct().ToList();
@@ -165,7 +108,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
             return result;
         }
 
-        // Several different totals: read the totals above the lowest one once and count in memory.
         var lowest = thresholds.Min();
         var above = await pool.Where(s => s.TotalPoints > lowest).Select(s => s.TotalPoints).ToListAsync();
         above.Sort();
@@ -174,7 +116,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
         return result;
     }
 
-    // Index of the first element greater than value in a sorted list.
     private static int UpperBound(List<int> sorted, int value)
     {
         int lo = 0, hi = sorted.Count;
@@ -186,11 +127,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
         return lo;
     }
 
-    /// <summary>
-    /// Group-scoped solved count (P6-D08): distinct problems each member submitted to in the
-    /// contests currently assigned to the group that are not cancelled. Bank work is not
-    /// counted. One grouped query.
-    /// </summary>
     public async Task<Dictionary<int, int>> GroupSolvedAsync(int groupId)
     {
         var groupContestIds = db.GroupContests.Where(gc => gc.GroupId == groupId).Select(gc => gc.ContestId);
@@ -205,13 +141,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
             .ToDictionaryAsync(x => x.StudentId, x => x.Count);
     }
 
-    // ── Writing ──────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Recomputes Students.ProblemSolved and Students.TotalPoints of the given students from
-    /// the source rows in one set-based statement. Call inside the transaction of the change,
-    /// after <see cref="LockAsync"/>.
-    /// </summary>
     public async Task RecomputeStudentsAsync(IReadOnlyCollection<int> studentIds)
     {
         var ids = studentIds.Distinct().ToList();
@@ -233,7 +162,6 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
                     graded.Where(ps => ps.StudentId == s.Id).Sum(ps => ps.Score) ?? 0));
     }
 
-    /// <summary>Recomputes Problems.SolvedCount of the given problems in one set-based statement.</summary>
     public async Task RecomputeProblemsAsync(IReadOnlyCollection<int> problemIds)
     {
         var ids = problemIds.Distinct().ToList();
@@ -252,45 +180,21 @@ public class StudentStatistics(AppDbContext db, IConfiguration? configuration = 
                         .Count()));
     }
 
-    /// <summary>Recomputes the stored counters of the given students and problems.</summary>
     public async Task RecomputeAsync(IReadOnlyCollection<int> studentIds, IReadOnlyCollection<int> problemIds)
     {
         await RecomputeStudentsAsync(studentIds);
         await RecomputeProblemsAsync(problemIds);
     }
 
-    // ── Locks ────────────────────────────────────────────────────────────────
-    //
-    // Global order (see STATISTICS_AND_COUNTERS_DESIGN.md):
-    //   account → contest participation → bank submissions → uploads (+ user row)
-    //   → contest lifecycle → group (ascending id) → student statistics (ascending id)
-    //   → problem statistics (ascending id).
-    // Every lock is owned by the current transaction and released when it ends. All
-    // application locks of an operation are taken before its first business write.
-
-    /// <summary>
-    /// Serializes a contest's cancellation (exclusive) against submitting, withdrawing and
-    /// grading in it (shared), so a submission either commits before the cancellation or
-    /// sees the contest cancelled. Phase 7 (BUG-09 R3/R4): editing a contest and linking it to
-    /// a group take it exclusively too, so the contest's state and group are read and changed
-    /// by one writer at a time.
-    /// </summary>
     public Task LockContestAsync(int contestId, bool exclusive) =>
         AcquireAsync($"pmo:contest-lifecycle:{contestId}", exclusive ? "Exclusive" : "Shared");
 
-    /// <summary>
-    /// Phase 7 (BUG-09 R2/R3): serializes changes to a group's members, its contests and its
-    /// archived state, so membership and contest links are checked and written by one writer
-    /// at a time (no duplicate link, no contest in two groups, nothing added to a group that is
-    /// being archived). Several groups are locked in ascending id order.
-    /// </summary>
     public async Task LockGroupsAsync(IEnumerable<int> groupIds)
     {
         foreach (var id in groupIds.Distinct().Order())
             await AcquireAsync($"pmo:group:{id}", "Exclusive");
     }
 
-    /// <summary>Takes the statistics locks of the given students, then problems, in ascending id order.</summary>
     public async Task LockAsync(IEnumerable<int> studentIds, IEnumerable<int> problemIds)
     {
         foreach (var id in studentIds.Distinct().Order())

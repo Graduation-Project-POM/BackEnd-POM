@@ -10,7 +10,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>BR-19, D-10, OD-22: problem-bank content of a problem is hidden from a student sitting a contest that uses it.</summary>
 [Collection(ApiCollection.Name)]
 public class ActiveContestBankRestrictionTests(ApiFixture api)
 {
@@ -21,10 +20,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         int AliceBankId, int AliceDraftId, int CarolBankId, int CarolCommentId, int AliceCommentId,
         string AliceMarker, string DraftMarker, string CarolMarker, string CommentMarker);
 
-    /// <summary>
-    /// A published bank problem with solutions, a draft and a discussion; Alice is in the
-    /// group of a contest that uses it, Carol is not in any contest.
-    /// </summary>
     private async Task<Scenario> ArrangeAsync(int startsInHours, int endsInHours)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -64,12 +59,10 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         Assert.Equal(Code, await response.ErrorCodeAsync());
     }
 
-    /// <summary>Every way Alice could read or change bank content of the problem is closed.</summary>
     private async Task AssertRestrictedAsync(Scenario s, HttpClient alice)
     {
         var markers = new[] { s.AliceMarker, s.DraftMarker, s.CarolMarker, s.CommentMarker };
 
-        // Bank-only reads and every write are refused outright.
         await AssertRefusedAsync(await alice.GetAsync(P(s, "/bank-submissions")), "bank-submissions");
         await AssertRefusedAsync(await alice.GetAsync(P(s, "/bank/my-submissions")), "bank/my-submissions");
         await AssertRefusedAsync(await alice.GetAsync(P(s, "/discussion")), "discussion");
@@ -82,7 +75,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         await AssertRefusedAsync(await alice.PatchAsJsonAsync($"/api/Problems/bank-submissions/{s.AliceDraftId}/visibility", new { isPublished = true }), "publish draft");
         await AssertRefusedAsync(await alice.PatchAsJsonAsync($"/api/Problems/bank-submissions/{s.AliceBankId}/visibility", new { isPublished = false }), "hide solution");
 
-        // Mixed endpoints still answer (they also carry contest work) but without any bank content.
         foreach (var route in new[]
                  {
                      P(s, "/all-solutions"), P(s, "/my-solutions"), P(s, "/my-drafts"),
@@ -99,7 +91,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         foreach (var route in new[] { P(s, "/all-solutions"), P(s, "/my-solutions"), P(s, "/my-drafts"), P(s, "/bank/solutions?includeOthers=true") })
             Assert.True((await (await alice.GetAsync(route)).ReadJsonAsync()).GetProperty("bankRestricted").GetBoolean(), route);
 
-        // The statement itself stays available, flagged as restricted.
         var details = await (await alice.GetAsync(P(s))).ReadJsonAsync();
         Assert.True(details.GetProperty("bankRestricted").GetBoolean());
         Assert.StartsWith("SECRET-STATEMENT", details.GetProperty("statement").GetString());
@@ -107,7 +98,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
             .Single(p => p.GetProperty("id").GetInt32() == s.ProblemId).GetProperty("bankRestricted").GetBoolean());
     }
 
-    /// <summary>Normal problem-bank access: everything published is readable, own work is manageable.</summary>
     private async Task AssertUnrestrictedAsync(Scenario s, HttpClient student, string ownMarker, string othersMarker)
     {
         var list = await student.GetAsync(P(s, "/bank-submissions"));
@@ -131,7 +121,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
 
         await AssertRestrictedAsync(s, alice);
 
-        // Nothing was created, changed or removed by the refused requests.
         Assert.Equal(before, await CountRecordsAsync(s));
         Assert.Equal((true, false), await api.WithDbAsync(async db => (
             await db.ProblemBankSubmissions.Where(x => x.Id == s.AliceBankId).Select(x => x.IsPublished).SingleAsync(),
@@ -148,7 +137,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         var submit = await alice.PostAsJsonAsync(P(s, "/submit"), new { solutionText = marker, contestId = s.Contest.ContestId });
 
         Assert.Equal(HttpStatusCode.OK, submit.StatusCode);
-        // Her own contest work is still returned by the mixed endpoints.
         Assert.Contains(marker, await (await alice.GetAsync(P(s, "/bank/solutions"))).Content.ReadAsStringAsync());
         Assert.Contains(marker, await (await alice.GetAsync(P(s, "/my-solutions"))).Content.ReadAsStringAsync());
         Assert.Contains(marker, await (await alice.GetAsync($"/Contest/{s.Contest.ContestId}/my-problems")).Content.ReadAsStringAsync());
@@ -164,7 +152,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         Assert.True((await carol.PostAsJsonAsync(P(s, "/bank-submit"), new { solutionText = "carol again" })).IsSuccessStatusCode);
         Assert.True((await carol.PostAsJsonAsync(P(s, "/discussion"), new { body = "carol comments" })).IsSuccessStatusCode);
 
-        // A student who was removed from the group is no longer eligible, so not restricted.
         var dave = await api.Data.CreateUserAsync(Role.Student);
         await api.Data.AddBankSubmissionAsync(s.ProblemId, dave, "DAVE");
         Assert.Equal(HttpStatusCode.OK, (await (await api.Data.ClientForAsync(dave)).GetAsync(P(s, "/bank-submissions"))).StatusCode);
@@ -185,14 +172,11 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
         var alice = await api.Data.ClientForAsync(s.Alice);
         var before = await CountRecordsAsync(s);
 
-        // Upcoming: nothing is restricted yet.
         await AssertUnrestrictedAsync(s, alice, s.AliceMarker, s.CarolMarker);
 
-        // (Access tokens are short-lived, so a new login is needed after moving the clock.)
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(5)))
             await AssertRestrictedAsync(s, await api.Data.ClientForAsync(s.Alice));
 
-        // Ended: access is back and every record is still there.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(5)))
         {
             alice = await api.Data.ClientForAsync(s.Alice);
@@ -221,19 +205,15 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
     {
         var s = await ArrangeAsync(-1, 1);
         var alice = await api.Data.ClientForAsync(s.Alice);
-        // A second running contest (two hours long) with the same problem and Alice in its group.
         var second = await api.Data.CreateContestAsync(s.Trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(2), problemId: s.ProblemId, students: s.Alice);
         var trainer = await api.Data.ClientForAsync(s.Trainer);
 
-        // Cancelling the first one is not enough.
         Assert.Equal(HttpStatusCode.OK, (await trainer.PostAsync($"/Contest/{s.Contest.ContestId}/cancel", null)).StatusCode);
         await AssertRestrictedAsync(s, alice);
 
-        // Still restricted after the first one's original end …
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(5)))
             await AssertRefusedAsync(await (await api.Data.ClientForAsync(s.Alice)).GetAsync(P(s, "/bank-submissions")), "second still running");
 
-        // … and free once the second one has ended.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(5)))
             await AssertUnrestrictedAsync(s, await api.Data.ClientForAsync(s.Alice), s.AliceMarker, s.CarolMarker);
         Assert.NotEqual(s.Contest.ContestId, second.ContestId);
@@ -242,8 +222,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
     [Fact]
     public async Task Group_member_who_is_not_eligible_for_the_contest_is_not_restricted_by_it()
     {
-        // The restriction follows eligibility. A member whose acceptance was withdrawn
-        // cannot take part in the contest, so the contest does not restrict them either.
         var s = await ArrangeAsync(-1, 1);
         var member = await api.Data.CreateUserAsync(Role.Student);
         await api.WithDbAsync(async db =>
@@ -261,7 +239,6 @@ public class ActiveContestBankRestrictionTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-12: trainers work with names and results, never with contact or identity data.</summary>
 [Collection(ApiCollection.Name)]
 public class TrainerStudentPrivacyTests(ApiFixture api)
 {
@@ -315,7 +292,6 @@ public class TrainerStudentPrivacyTests(ApiFixture api)
         Assert.Equal(JsonValueKind.Null, body.GetProperty("nationalId").ValueKind);
         Assert.Equal(JsonValueKind.Null, body.GetProperty("basicUser").GetProperty("email").ValueKind);
         Assert.Equal(JsonValueKind.Null, body.GetProperty("basicUser").GetProperty("phoneNumber").ValueKind);
-        // Approved: name, grade level, school, governorate, account status, results.
         Assert.Equal("Test", body.GetProperty("basicUser").GetProperty("firstName").GetString());
         Assert.Equal("10", body.GetProperty("gradeLevel").GetString());
         Assert.Equal("Synthetic School", body.GetProperty("schoolName").GetString());
@@ -357,7 +333,6 @@ public class TrainerStudentPrivacyTests(ApiFixture api)
             AssertNoSensitiveData(await response.ReadJsonAsync(), s.Alice, route);
         }
 
-        // The lists still carry the student, so the check above is not vacuous.
         Assert.Contains((await responses["student directory"].ReadJsonAsync()).EnumerateArray(), x => x.GetProperty("id").GetInt32() == s.Alice.StudentId);
         Assert.Equal(1, (await responses["grading list"].ReadJsonAsync()).GetArrayLength());
         Assert.Equal(1, (await responses["student batch"].ReadJsonAsync()).GetProperty("students").GetArrayLength());
@@ -407,7 +382,6 @@ public class TrainerStudentPrivacyTests(ApiFixture api)
     }
 }
 
-/// <summary>D-12, OD-33: a trainer moderates comments only on problems they own or manage through a contest.</summary>
 [Collection(ApiCollection.Name)]
 public class CommentModerationTests(ApiFixture api)
 {
@@ -442,11 +416,9 @@ public class CommentModerationTests(ApiFixture api)
         Assert.True(await ExistsAsync(commentId));
         Assert.True(await ExistsAsync(replyId));
 
-        // They can read the public discussion, but the delete action is not offered.
         var seen = await (await stranger.GetAsync($"/api/Problems/{problemId}/discussion")).ReadJsonAsync();
         Assert.False(seen[0].GetProperty("canDelete").GetBoolean());
         Assert.False(seen[0].GetProperty("replies")[0].GetProperty("canDelete").GetBoolean());
-        // Editing someone else's comment is refused for every role.
         Assert.Equal(HttpStatusCode.Forbidden, (await stranger.PutAsJsonAsync(Comment(commentId), new { body = "rewritten" })).StatusCode);
     }
 
@@ -457,7 +429,6 @@ public class CommentModerationTests(ApiFixture api)
         var groupTrainer = await api.Data.CreateUserAsync(Role.Trainer);
         var student = await api.Data.CreateUserAsync(Role.Student);
         var problemId = await api.Data.CreateProblemAsync(owner);
-        // groupTrainer manages a contest that contains the problem without owning the problem.
         await api.Data.CreateContestAsync(groupTrainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), problemId: problemId);
 
         var moderators = new[]
@@ -520,7 +491,6 @@ public class CommentModerationTests(ApiFixture api)
         var owner = await api.Data.CreateUserAsync(Role.Trainer);
         var stranger = await api.Data.CreateUserAsync(Role.Trainer);
         var hidden = await api.Data.CreateProblemAsync(owner, published: false);
-        // The stranger's own comment, written while the problem was still visible to them.
         var ownComment = await AddCommentAsync(hidden, stranger);
         var othersComment = await AddCommentAsync(hidden, owner);
         var client = await api.Data.ClientForAsync(stranger);
@@ -534,7 +504,6 @@ public class CommentModerationTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-14: a contest always keeps exactly one group; only an upcoming contest can be moved.</summary>
 [Collection(ApiCollection.Name)]
 public class ContestGroupIntegrityTests(ApiFixture api)
 {
@@ -555,7 +524,6 @@ public class ContestGroupIntegrityTests(ApiFixture api)
         }
         Assert.Equal([contest.GroupId], await GroupsOfAsync(contest.ContestId));
 
-        // An unrelated trainer is refused for lack of rights, as before.
         var stranger = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         Assert.Equal(HttpStatusCode.Forbidden, (await stranger.DeleteAsync($"/Group/{contest.GroupId}/contests/{contest.ContestId}")).StatusCode);
     }
@@ -575,11 +543,9 @@ public class ContestGroupIntegrityTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal([target], await GroupsOfAsync(contest.ContestId));
         Assert.Equal(target, (await response.ReadJsonAsync()).GetProperty("groupId").GetInt32());
-        // The contest itself is unchanged.
         Assert.Equal([contest.ProblemId], await api.WithDbAsync(db =>
             db.Contests.Where(c => c.Id == contest.ContestId).SelectMany(c => c.Problems.Select(p => p.ID)).ToArrayAsync()));
 
-        // Eligibility follows the group: once it runs, the new group's member takes part, the old one does not.
         using (api.Factory.Clock.Travel(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(5)))
         {
             var submit = $"/api/Problems/{contest.ProblemId}/submit";
@@ -598,15 +564,11 @@ public class ContestGroupIntegrityTests(ApiFixture api)
         var foreignGroup = await api.Data.CreateGroupAsync(otherTrainer);
         var client = await api.Data.ClientForAsync(trainer);
 
-        // Into a group of another trainer.
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { groupId = foreignGroup })).StatusCode);
-        // Into a group that does not exist.
         Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { groupId = int.MaxValue })).StatusCode);
-        // By a trainer who does not manage the contest.
         var ownGroupOfOther = await api.Data.CreateGroupAsync(otherTrainer);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await (await api.Data.ClientForAsync(otherTrainer)).PutAsJsonAsync($"/Contest/{contest.ContestId}", new { groupId = ownGroupOfOther })).StatusCode);
-        // A valid group together with an invalid change: nothing is applied.
         var ownSecondGroup = await api.Data.CreateGroupAsync(trainer);
         var now = api.Factory.Clock.UtcNow;
         var invalid = await client.PutAsJsonAsync($"/Contest/{contest.ContestId}",
@@ -615,7 +577,6 @@ public class ContestGroupIntegrityTests(ApiFixture api)
 
         Assert.Equal([contest.GroupId], await GroupsOfAsync(contest.ContestId));
 
-        // An admin may move it anywhere.
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/Contest/{contest.ContestId}", new { groupId = foreignGroup })).StatusCode);
         Assert.Equal([foreignGroup], await GroupsOfAsync(contest.ContestId));
@@ -676,14 +637,11 @@ public class ContestGroupIntegrityTests(ApiFixture api)
         var student = await api.Data.CreateUserAsync(Role.Student);
         var client = await api.Data.ClientForAsync(trainer);
 
-        // With a running contest the group cannot be deleted at all.
         var running = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-1), TimeSpan.FromHours(1), students: student);
         var refused = await client.DeleteAsync($"/Group/{running.GroupId}");
         Assert.Equal("CONTEST_RUNNING", await refused.ErrorCodeAsync());
         Assert.Equal([running.GroupId], await GroupsOfAsync(running.ContestId));
 
-        // With an ended contest it cannot be deleted either (OD-46): the group, the link,
-        // the contest and its results all stay as they are.
         var ended = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), students: student);
         var submissionId = await api.Data.AddContestSubmissionAsync(ended, student, "kept", score: 5);
         Assert.Equal("GROUP_HAS_HISTORY", await (await client.DeleteAsync($"/Group/{ended.GroupId}")).ErrorCodeAsync());
@@ -691,8 +649,6 @@ public class ContestGroupIntegrityTests(ApiFixture api)
         Assert.False(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == ended.ContestId).Select(c => c.IsDeleted).SingleAsync()));
         Assert.Equal(5, await api.WithDbAsync(db => db.ProblemStudents.Where(ps => ps.Id == submissionId).Select(ps => ps.Score).SingleAsync()));
 
-        // A group with only an upcoming contest is deleted, and that contest is archived
-        // with it: none stays visible without a group.
         var upcoming = await api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2));
         Assert.True((await client.DeleteAsync($"/Group/{upcoming.GroupId}")).IsSuccessStatusCode);
         Assert.True(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == upcoming.ContestId).Select(c => c.IsDeleted).SingleAsync()));
@@ -700,7 +656,6 @@ public class ContestGroupIntegrityTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-17, OD-38, OD-39 and atomic bulk membership: decisions confirmed for the WP-3b behaviour.</summary>
 [Collection(ApiCollection.Name)]
 public class ApprovedParticipationEdgeCaseTests(ApiFixture api) : ParticipationTestBase(api)
 {
@@ -744,10 +699,8 @@ public class ApprovedParticipationEdgeCaseTests(ApiFixture api) : ParticipationT
         var client = await Api.Data.ClientForAsync(legacy);
 
         Assert.Equal((0, 0), await ParticipantsAsync(trainer, contest));
-        // No history, no leaderboard, no statements.
         Assert.False((await client.GetAsync($"/Contest/{contest.ContestId}/leaderboard")).IsSuccessStatusCode);
         Assert.DoesNotContain("SECRET-STATEMENT", await (await client.GetAsync($"/Contest/{contest.ContestId}/my-problems")).Content.ReadAsStringAsync());
-        // The record is untouched and no membership was created from it.
         Assert.Equal(1, await Api.WithDbAsync(db => db.ContestStudents.CountAsync(cs => cs.ContestId == contest.ContestId && cs.StudentId == legacy.StudentId)));
         Assert.Equal(0, await MembershipCountAsync(contest.GroupId, legacy));
     }
@@ -769,8 +722,6 @@ public class ApprovedParticipationEdgeCaseTests(ApiFixture api) : ParticipationT
         var formerClient = await Api.Data.ClientForAsync(former);
         Assert.Equal(HttpStatusCode.OK, (await formerClient.PutAsJsonAsync(grade, new { grade = 20, feedback = "by former" })).StatusCode);
 
-        // The group gets a new trainer. The former trainer's existing token is still valid,
-        // but the decision is taken from the current data on every request.
         await SetGroupTrainerAsync(contest.GroupId, current);
 
         var refused = await formerClient.PutAsJsonAsync(grade, new { grade = 99 });
@@ -782,7 +733,6 @@ public class ApprovedParticipationEdgeCaseTests(ApiFixture api) : ParticipationT
         Assert.Equal(HttpStatusCode.OK, (await (await Api.Data.ClientForAsync(current)).PutAsJsonAsync(grade, new { grade = 30, feedback = "by current" })).StatusCode);
         Assert.Equal(30, await ScoreAsync());
 
-        // The creator never led the group and still grades.
         Assert.Equal(HttpStatusCode.OK, (await (await Api.Data.ClientForAsync(creator)).PutAsJsonAsync(grade, new { grade = 40, feedback = "by creator" })).StatusCode);
         Assert.Equal(40, await ScoreAsync());
         Assert.Equal("by creator", await Api.WithDbAsync(db => db.ProblemStudents.Where(x => x.Id == submissionId).Select(x => x.Feedback).SingleAsync()));

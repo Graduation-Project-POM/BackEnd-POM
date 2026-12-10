@@ -4,10 +4,6 @@ using MIO.Infrastructure.Services;
 
 namespace MIO.Infrastructure.Events
 {
-    /// <summary>
-    /// Writes the "accepted" e-mail to the outbox. Call inside the transaction that records the
-    /// acceptance, then wake the dispatcher after the commit.
-    /// </summary>
     public class StudentAcceptedEmailHandler
     {
         private readonly EmailOutbox _outbox;
@@ -21,7 +17,6 @@ namespace MIO.Infrastructure.Events
             _signal = signal;
         }
 
-        /// <summary>Wakes the dispatcher; call after the transaction has committed.</summary>
         public void Committed() => _signal.Notify();
 
         public async Task Handle(StudentAcceptedEvent e, int? userId = null)

@@ -12,17 +12,6 @@ using MIO.Core.Interfaces;
 
 namespace MIO.Infrastructure.Services;
 
-/// <summary>
-/// Sign-in, token renewal and sign-out, built on independent device sessions
-/// (see SESSION_SECURITY_DESIGN.md).
-///
-///  - Every sign-in creates its own session; other sessions of the user are not touched.
-///  - A refresh token is valid once. Renewal replaces it and moves the session's expiry
-///    forward (sliding window). Nothing but a successful renewal extends a session.
-///  - Using a refresh token that was already replaced ends that one session.
-///  - Access tokens name their session, so ending a session stops its access tokens on
-///    the next request.
-/// </summary>
 public class AuthService : IAuthService
 {
     public const string SessionClaim = "sid";
@@ -42,17 +31,13 @@ public class AuthService : IAuthService
 
     private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
-    // ── Sign-in ──────────────────────────────────────────────────────────────
-
     public async Task<AuthResponseDTO> CreateToken(JwtOptions jwtOptions, User user, string? userAgent = null)
     {
-        // Callers verify the password first, so this doesn't reveal which accounts exist.
         if (!user.IsActive)
             throw new AppException(AccountAccess.Inactive, "Your account has been deactivated", StatusCodes.Status403Forbidden);
 
         var now = Now;
 
-        // Housekeeping for this user only: sessions that ended more than a month ago.
         var cutoff = now.AddDays(-KeepEndedSessionsDays);
         await _dbContext.UserSessions
             .Where(s => s.UserId == user.Id && (s.ExpiresAt < cutoff || (s.RevokedAt != null && s.RevokedAt < cutoff)))
@@ -99,9 +84,6 @@ public class AuthService : IAuthService
         return (session, refreshToken);
     }
 
-    // ── Renewal ──────────────────────────────────────────────────────────────
-
-    // Identified by the refresh token alone, so it works after the access token has expired.
     public async Task<AuthResponseDTO> Refresh(JwtOptions jwtOptions, RefreshRequest request, string? userAgent = null)
     {
         var token = request?.RefreshToken;
@@ -127,21 +109,16 @@ public class AuthService : IAuthService
         if (session.ExpiresAt <= now)
             throw new AppException("SESSION_EXPIRED", "This session has expired. Please sign in again.", StatusCodes.Status401Unauthorized);
 
-        // A genuine token of this session that is not the current one was replaced
-        // earlier and is being used again.
         if (parsed.Generation != session.Generation)
             throw await EndSessionAfterReuseAsync(session, now);
 
         if (Security.HashRefreshToken(token) != session.RefreshTokenHash)
             throw InvalidRefreshToken();
 
-        // Deactivated, no longer accepted or incomplete since sign-in: stop renewing.
         var denial = await AccountAccess.DenialAsync(_dbContext, session.User, StatusCodes.Status401Unauthorized);
         if (denial != null)
             throw denial;
 
-        // Replace the token in one conditional statement. Of several requests that present
-        // the same token at the same moment exactly one succeeds here.
         var nextGeneration = session.Generation + 1;
         var newRefreshToken = RefreshTokens.Create(jwtOptions.signingkey, session.Id, nextGeneration);
         var newHash = Security.HashRefreshToken(newRefreshToken);
@@ -155,8 +132,6 @@ public class AuthService : IAuthService
                 .SetProperty(s => s.LastUsedAt, now)
                 .SetProperty(s => s.ExpiresAt, newExpiry));
 
-        // Another request used this same token first: for the server that is the token
-        // being used twice.
         if (rotated == 0)
             throw await EndSessionAfterReuseAsync(session, now);
 
@@ -175,7 +150,6 @@ public class AuthService : IAuthService
                 .SetProperty(s => s.RevokedAt, now)
                 .SetProperty(s => s.RevokedReason, SessionRevocationReason.ReuseDetected));
 
-        // Security event. Identifiers only; never a token or a hash.
         if (ended > 0)
             _logger.LogWarning(
                 "Refresh token reuse detected. Session {SessionId} of user {UserId} was ended; the user's other sessions are unaffected.",
@@ -187,10 +161,6 @@ public class AuthService : IAuthService
             StatusCodes.Status401Unauthorized);
     }
 
-    /// <summary>
-    /// A refresh token issued before device sessions existed (stored on the user row) is
-    /// accepted exactly once and exchanged for a session, so nobody is signed out by the upgrade.
-    /// </summary>
     private async Task<AuthResponseDTO> UpgradeLegacyRefreshTokenAsync(JwtOptions jwtOptions, string token, string? userAgent)
     {
         var incomingHash = Security.HashRefreshToken(token);
@@ -210,7 +180,6 @@ public class AuthService : IAuthService
 
         await using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
-        // Consume the legacy token; only one request can do this.
         var consumed = await _dbContext.Users
             .Where(u => u.Id == user.Id && u.RefreshTokenHash == incomingHash && u.RefreshTokenRevokedAt == null)
             .ExecuteUpdateAsync(u => u
@@ -229,12 +198,6 @@ public class AuthService : IAuthService
         };
     }
 
-    // ── Sign-out and session management ──────────────────────────────────────
-
-    /// <summary>
-    /// Ends the session the request was made with. If a refresh token is sent as well it
-    /// has to belong to that same session.
-    /// </summary>
     public async Task<bool> LogOut(JwtOptions jwtOptions, LogoutRequest? request, int userId, Guid? sessionId)
     {
         if (sessionId == null)
@@ -272,7 +235,6 @@ public class AuthService : IAuthService
             .ToListAsync();
     }
 
-    /// <summary>Ends one of the caller's own sessions. Someone else's session id is "not found".</summary>
     public async Task RevokeSession(int userId, Guid sessionId)
     {
         var exists = await _dbContext.UserSessions.AnyAsync(s => s.Id == sessionId && s.UserId == userId);
@@ -294,8 +256,6 @@ public class AuthService : IAuthService
 
     private static AppException InvalidRefreshToken() =>
         new("Invalid refresh token", StatusCodes.Status401Unauthorized);
-
-    // ── Access token ─────────────────────────────────────────────────────────
 
     private string GenerateAccessToken(JwtOptions jwtOptions, User user, Guid sessionId)
     {
@@ -323,14 +283,8 @@ public class AuthService : IAuthService
     }
 }
 
-/// <summary>Ending all sessions of a user; shared by sign-out-everywhere and account changes.</summary>
 public static class SessionRevocation
 {
-    /// <summary>
-    /// Ends every active session of the user (optionally keeping one) and disables a
-    /// refresh token from before device sessions. Returns the number of sessions ended.
-    /// Takes part in the caller's transaction if there is one.
-    /// </summary>
     public static async Task<int> RevokeAllAsync(
         AppDbContext db, int userId, string reason, DateTime now, Guid? exceptSessionId = null)
     {
@@ -346,11 +300,6 @@ public static class SessionRevocation
     }
 }
 
-/// <summary>
-/// A coarse label so a user can recognise their sessions ("Chrome on Windows"). Derived
-/// from the User-Agent header; the header itself, the IP address and any other
-/// identifying detail are not kept.
-/// </summary>
 public static class DeviceLabels
 {
     public static string FromUserAgent(string? userAgent)

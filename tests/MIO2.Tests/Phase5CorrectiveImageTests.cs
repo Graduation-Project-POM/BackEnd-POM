@@ -15,12 +15,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>
-/// P5-Fix §4/§5 — JPEG metadata in every position (before, between and after scans) of real
-/// encoder output, and orientation from EXIF and XMP. The fixtures are synthetic images made by
-/// a real encoder (Fixtures/Images/generate_fixtures.py); the scan walker below is an
-/// independent oracle, not the production parser.
-/// </summary>
 public class CorrectiveJpegAndOrientationTests
 {
     private static readonly MediaOptions Limits = new();
@@ -32,11 +26,10 @@ public class CorrectiveJpegAndOrientationTests
     {
         var info = ImageInspector.Inspect(image, Limits);
         var clean = ImageSanitizer.Sanitize(image, info);
-        Assert.Equal(info, ImageInspector.Inspect(clean, Limits));                     // revalidation
+        Assert.Equal(info, ImageInspector.Inspect(clean, Limits));
         return clean;
     }
 
-    /// <summary>The upload is refused by the inspector or by the sanitizer: nothing passes through.</summary>
     private static void RefusedSomewhere(byte[] image)
     {
         var error = Assert.Throws<ImageInspector.InvalidImageException>(() =>
@@ -49,14 +42,11 @@ public class CorrectiveJpegAndOrientationTests
 
     private static void SanitizerRefuses(byte[] image)
     {
-        var info = ImageInspector.Inspect(image, Limits);                               // structurally valid image
+        var info = ImageInspector.Inspect(image, Limits);
         var error = Assert.Throws<ImageInspector.InvalidImageException>(() => ImageSanitizer.Sanitize(image, info));
         Assert.Equal("INVALID_IMAGE", error.Code);
     }
 
-    // ── Independent oracle: JPEG walker ─────────────────────────────────────
-
-    /// <summary>Each scan: its SOS header plus entropy-coded data, up to the next real marker.</summary>
     public static List<byte[]> Scans(byte[] jpeg)
     {
         var scans = new List<byte[]>();
@@ -77,7 +67,6 @@ public class CorrectiveJpegAndOrientationTests
         return scans;
     }
 
-    /// <summary>Offsets of each SOS marker and of EOI.</summary>
     public static (List<int> Sos, int Eoi) Positions(byte[] jpeg)
     {
         var sos = new List<int>();
@@ -103,10 +92,6 @@ public class CorrectiveJpegAndOrientationTests
     private static readonly string[] Leaks =
         [MetadataImages.Secret, "FixtureCam", "Fixture Author", "ns.adobe.com", "Photoshop", "THUMBNAIL", "Camera"];
 
-    /// <summary>
-    /// No known metadata text, and for JPEG: outside the scans only decoder segments remain, and the
-    /// only EXIF block is the 26-byte orientation-only one (so no GPS IFD, device tag or thumbnail).
-    /// </summary>
     private static void NoLeaks(byte[] clean)
     {
         foreach (var leak in Leaks) Assert.False(MetadataImages.Contains(clean, leak), $"'{leak}' is still present");
@@ -117,11 +102,10 @@ public class CorrectiveJpegAndOrientationTests
                 $"segment 0x{marker:X2} kept");
             if (marker == 0xE1)
                 Assert.Contains(segment, Enumerable.Range(1, 8).Select(o => MetadataImages.ExifSegment(ImageSanitizer.OrientationOnlyTiff(o))));
-            if (marker == 0xE0) Assert.Equal(18, segment.Length);                             // JFIF without thumbnail
+            if (marker == 0xE0) Assert.Equal(18, segment.Length);
         }
     }
 
-    /// <summary>Oracle: every marker segment outside the entropy-coded data (header only for SOS).</summary>
     private static IEnumerable<(byte Marker, byte[] Segment)> Segments(byte[] jpeg)
     {
         var pos = 2;
@@ -138,14 +122,11 @@ public class CorrectiveJpegAndOrientationTests
         }
     }
 
-    /// <summary>EXIF with GPS, device and thumbnail, XMP, COM and IPTC: the metadata planted at each position.</summary>
     private static byte[][] AllMetadata(int? exifOrientation = null) =>
     [
         MetadataImages.ExifSegment(MetadataImages.Tiff(exifOrientation)), MetadataImages.XmpSegment(null),
         MetadataImages.Comment, MetadataImages.Iptc, MetadataImages.Ducky,
     ];
-
-    // ── Real encoder output ─────────────────────────────────────────────────
 
     public static TheoryData<string, int, int> RealJpegs() => new()
     {
@@ -165,10 +146,10 @@ public class CorrectiveJpegAndOrientationTests
         var clean = Sanitize(image);
 
         Assert.Equal(scans, Scans(image).Count);
-        Assert.Equal(Scans(image), Scans(clean));                                          // compressed data, stuffing, restart markers
+        Assert.Equal(Scans(image), Scans(clean));
         Assert.Equal(orientation, MetadataImages.JpegOrientation(clean));
         NoLeaks(clean);
-        Assert.Equal(clean, Sanitize(clean));                                              // idempotent
+        Assert.Equal(clean, Sanitize(clean));
     }
 
     public static TheoryData<string, string> Placements()
@@ -201,7 +182,7 @@ public class CorrectiveJpegAndOrientationTests
         var clean = Sanitize(planted);
 
         NoLeaks(clean);
-        Assert.Equal(Sanitize(image), clean);                                              // exactly as if never planted
+        Assert.Equal(Sanitize(image), clean);
         Assert.Equal(Scans(image), Scans(clean));
     }
 
@@ -220,8 +201,6 @@ public class CorrectiveJpegAndOrientationTests
             NoLeaks(clean);
         }
     }
-
-    // ── XMP orientation ─────────────────────────────────────────────────────
 
     private static byte[] XmpRaw(string body) => MetadataImages.Segment(0xE1, [.. "http://ns.adobe.com/xap/1.0/\0"u8, .. Encoding.UTF8.GetBytes(body)]);
 
@@ -242,7 +221,7 @@ public class CorrectiveJpegAndOrientationTests
         {
             Assert.Equal(orientation, MetadataImages.JpegOrientation(clean));
             var plain = Sanitize(image);
-            Assert.Equal(0xE0, plain[3]);                                                      // SOI, JFIF (18 bytes), then the EXIF block
+            Assert.Equal(0xE0, plain[3]);
             Assert.Equal(orientation == 1 ? plain : Splice(plain, 2 + 18, MetadataImages.ExifSegment(ImageSanitizer.OrientationOnlyTiff(orientation))), clean);
             NoLeaks(clean);
         }
@@ -255,12 +234,11 @@ public class CorrectiveJpegAndOrientationTests
         Assert.Equal(6, MetadataImages.JpegOrientation(Sanitize(AfterSoi(image,
             MetadataImages.ExifSegment(MetadataImages.Tiff(6)), MetadataImages.XmpSegment(6), MetadataImages.XmpSegment(6)))));
 
-        SanitizerRefuses(AfterSoi(image, MetadataImages.ExifSegment(MetadataImages.Tiff(6)), MetadataImages.XmpSegment(8)));     // EXIF ≠ XMP
-        SanitizerRefuses(AfterSoi(image, MetadataImages.XmpSegment(6), MetadataImages.XmpSegment(3)));                           // XMP ≠ XMP
+        SanitizerRefuses(AfterSoi(image, MetadataImages.ExifSegment(MetadataImages.Tiff(6)), MetadataImages.XmpSegment(8)));
+        SanitizerRefuses(AfterSoi(image, MetadataImages.XmpSegment(6), MetadataImages.XmpSegment(3)));
         SanitizerRefuses(AfterSoi(image, MetadataImages.ExifSegment(MetadataImages.Tiff(6)), MetadataImages.ExifSegment(MetadataImages.Tiff(3))));
-        // An EXIF block without the tag means 1 to every decoder; an XMP 8 beside it is a conflict.
         SanitizerRefuses(AfterSoi(image, MetadataImages.ExifSegment(MetadataImages.Tiff(null)), MetadataImages.XmpSegment(8)));
-        SanitizerRefuses(AfterSoi(image, XmpRaw(Rdf("<tiff:Orientation>6</tiff:Orientation>", " tiff:Orientation=\"8\""))));     // two values in one packet
+        SanitizerRefuses(AfterSoi(image, XmpRaw(Rdf("<tiff:Orientation>6</tiff:Orientation>", " tiff:Orientation=\"8\""))));
         Assert.Equal(6, MetadataImages.JpegOrientation(Sanitize(AfterSoi(image,
             XmpRaw(Rdf("<tiff:Orientation>6</tiff:Orientation>", " tiff:Orientation=\"6\""))))));
     }
@@ -309,23 +287,21 @@ public class CorrectiveJpegAndOrientationTests
 
         var whole = Sanitize(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid)));
         var split = Sanitize(AfterSoi(image, standard,
-            MetadataImages.ExtendedXmpSegment(packet, guid, offset: (uint)half),                 // pieces in any order
+            MetadataImages.ExtendedXmpSegment(packet, guid, offset: (uint)half),
             MetadataImages.ExtendedXmpSegment(packet, guid, take: half)));
         Assert.Equal(7, MetadataImages.JpegOrientation(whole));
         Assert.Equal(whole, split);
         NoLeaks(split);
 
-        SanitizerRefuses(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid, take: half)));                       // incomplete
+        SanitizerRefuses(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid, take: half)));
         SanitizerRefuses(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid, take: half + 5),
-            MetadataImages.ExtendedXmpSegment(packet, guid, offset: (uint)half)));                                                     // overlap
+            MetadataImages.ExtendedXmpSegment(packet, guid, offset: (uint)half)));
         SanitizerRefuses(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid, take: half - 3),
-            MetadataImages.ExtendedXmpSegment(packet, guid, offset: (uint)half)));                                                     // gap
-        SanitizerRefuses(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid, fullLength: 50_000_000)));          // claims more than the file
-        SanitizerRefuses(AfterSoi(image, MetadataImages.XmpSegment(6), MetadataImages.ExtendedXmpSegment(packet, guid)));              // 6 ≠ 7
-        SanitizerRefuses(AfterSoi(image, MetadataImages.Segment(0xE1, [.. "http://ns.adobe.com/xmp/extension/\0"u8, .. "short"u8])));   // no header
+            MetadataImages.ExtendedXmpSegment(packet, guid, offset: (uint)half)));
+        SanitizerRefuses(AfterSoi(image, standard, MetadataImages.ExtendedXmpSegment(packet, guid, fullLength: 50_000_000)));
+        SanitizerRefuses(AfterSoi(image, MetadataImages.XmpSegment(6), MetadataImages.ExtendedXmpSegment(packet, guid)));
+        SanitizerRefuses(AfterSoi(image, MetadataImages.Segment(0xE1, [.. "http://ns.adobe.com/xmp/extension/\0"u8, .. "short"u8])));
     }
-
-    // ── Metadata after the first scan ───────────────────────────────────────
 
     [Fact]
     public void An_orientation_after_the_first_scan_must_agree_with_the_one_decoders_apply()
@@ -335,16 +311,12 @@ public class CorrectiveJpegAndOrientationTests
         var plainEoi = Positions(plain).Eoi;
         var rotatedEoi = Positions(rotated).Eoi;
 
-        // Decoders ignore it: a different value would make the file mean different things to different tools.
         SanitizerRefuses(Splice(plain, plainEoi, MetadataImages.ExifSegment(MetadataImages.Tiff(6))));
         SanitizerRefuses(Splice(rotated, rotatedEoi, MetadataImages.XmpSegment(8)));
         SanitizerRefuses(Splice(Fixture("progressive.jpg"), Positions(Fixture("progressive.jpg")).Sos[3], MetadataImages.XmpSegment(5)));
-        // Agreeing (or silent) declarations are just removed.
         Assert.Equal(Sanitize(rotated), Sanitize(Splice(rotated, rotatedEoi, MetadataImages.ExifSegment(MetadataImages.Tiff(6)), MetadataImages.XmpSegment(6))));
         Assert.Equal(Sanitize(plain), Sanitize(Splice(plain, plainEoi, MetadataImages.ExifSegment(MetadataImages.Tiff(1)), MetadataImages.ExifSegment(MetadataImages.Tiff(null)))));
     }
-
-    // ── Structures that cannot be processed unambiguously ───────────────────
 
     [Fact]
     public void Reserved_markers_stray_restart_markers_and_malformed_or_truncated_segments_are_refused()
@@ -352,16 +324,16 @@ public class CorrectiveJpegAndOrientationTests
         var image = Fixture("progressive.jpg");
         var (sos, eoi) = Positions(image);
 
-        RefusedSomewhere(AfterSoi(image, MetadataImages.Segment(0x50, MetadataImages.SecretBytes)));          // reserved marker before the scans
-        RefusedSomewhere(Splice(image, sos[2], MetadataImages.Segment(0x7F, MetadataImages.SecretBytes)));    // reserved marker between scans
-        RefusedSomewhere(Splice(image, sos[2], MetadataImages.Segment(0xC8, MetadataImages.SecretBytes)));    // JPG (reserved)
-        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xD3]));                                               // restart marker outside a scan
-        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xE1, 0x00, 0x01]));                                   // malformed inter-scan segment (length 1)
-        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xE1, 0x7F, 0xFF, 0x01]));                             // inter-scan segment running past the end
-        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xD8]));                                               // second SOI
-        RefusedSomewhere(image[..(sos[1] + 40)]);                                                           // truncated inside a scan
-        RefusedSomewhere(image[..eoi]);                                                                     // no EOI
-        RefusedSomewhere([0xFF, 0xD8, .. MetadataImages.ScanAndData, .. MetadataImages.Dqt, .. MetadataImages.Sof, 0xFF, 0xD9]);   // scan before the frame
+        RefusedSomewhere(AfterSoi(image, MetadataImages.Segment(0x50, MetadataImages.SecretBytes)));
+        RefusedSomewhere(Splice(image, sos[2], MetadataImages.Segment(0x7F, MetadataImages.SecretBytes)));
+        RefusedSomewhere(Splice(image, sos[2], MetadataImages.Segment(0xC8, MetadataImages.SecretBytes)));
+        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xD3]));
+        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xE1, 0x00, 0x01]));
+        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xE1, 0x7F, 0xFF, 0x01]));
+        RefusedSomewhere(Splice(image, sos[2], [0xFF, 0xD8]));
+        RefusedSomewhere(image[..(sos[1] + 40)]);
+        RefusedSomewhere(image[..eoi]);
+        RefusedSomewhere([0xFF, 0xD8, .. MetadataImages.ScanAndData, .. MetadataImages.Dqt, .. MetadataImages.Sof, 0xFF, 0xD9]);
     }
 
     [Fact]
@@ -374,8 +346,6 @@ public class CorrectiveJpegAndOrientationTests
         Assert.Equal(Sanitize(image), clean);
         Assert.Equal(Scans(image), Scans(clean));
     }
-
-    // ── PNG, WebP, GIF ──────────────────────────────────────────────────────
 
     private static byte[] PngWith(params byte[][] chunks) =>
         [.. MetadataImages.PngSignature, .. MetadataImages.Ihdr(), .. chunks.SelectMany(c => c), .. MetadataImages.PngIdat, .. MetadataImages.PngIend];
@@ -401,8 +371,8 @@ public class CorrectiveJpegAndOrientationTests
 
         SanitizerRefuses(PngWith(MetadataImages.PngChunk("eXIf", MetadataImages.Tiff(6)), Itxt(MetadataImages.XmpPacket(8), true)));
         SanitizerRefuses(PngWith(Itxt("<broken"u8.ToArray(), false)));
-        SanitizerRefuses(PngWith(MetadataImages.PngChunk("iTXt", [.. "XML:com.adobe.xmp\0"u8, 1, 0, 0, 0, 0x78, 0x9C, 0xFF, 0xFF])));   // corrupt zlib
-        SanitizerRefuses(PngWith(Itxt(new byte[9 * 1024 * 1024], compressed: true)));                                                   // inflates past the bound
+        SanitizerRefuses(PngWith(MetadataImages.PngChunk("iTXt", [.. "XML:com.adobe.xmp\0"u8, 1, 0, 0, 0, 0x78, 0x9C, 0xFF, 0xFF])));
+        SanitizerRefuses(PngWith(Itxt(new byte[9 * 1024 * 1024], compressed: true)));
     }
 
     [Fact]
@@ -419,9 +389,9 @@ public class CorrectiveJpegAndOrientationTests
         var webp = Sanitize(Fixture("webp_xmp_only.webp"));
         var chunks = MetadataImages.WebpChunks(webp).ToList();
         Assert.Equal(MetadataImages.WebpChunk("EXIF", ImageSanitizer.OrientationOnlyTiff(8)), chunks[^1].Bytes);
-        Assert.Equal(0x08, chunks[0].Bytes[8] & 0x0C);                                         // EXIF flag only
+        Assert.Equal(0x08, chunks[0].Bytes[8] & 0x0C);
         NoLeaks(webp);
-        SanitizerRefuses(Fixture("webp_exif_xmp.webp"));                                         // EXIF 6, XMP 8
+        SanitizerRefuses(Fixture("webp_exif_xmp.webp"));
         Assert.Equal(Fixture("webp_simple.webp"), Sanitize(Fixture("webp_simple.webp")));
     }
 
@@ -438,6 +408,6 @@ public class CorrectiveJpegAndOrientationTests
         Assert.Equal(plain, Sanitize(Gif(MetadataImages.GifXmp())));
         Assert.Equal(plain, Sanitize(Gif(MetadataImages.GifXmp(1))));
         SanitizerRefuses(Gif(MetadataImages.GifXmp(6)));
-        SanitizerRefuses(Gif([0x21, 0xFF, 0x0B, .. "XMP DataXMP"u8, (byte)MetadataImages.SecretBytes.Length, .. MetadataImages.SecretBytes, 0x00]));   // no magic trailer
+        SanitizerRefuses(Gif([0x21, 0xFF, 0x0B, .. "XMP DataXMP"u8, (byte)MetadataImages.SecretBytes.Length, .. MetadataImages.SecretBytes, 0x00]));
     }
 }

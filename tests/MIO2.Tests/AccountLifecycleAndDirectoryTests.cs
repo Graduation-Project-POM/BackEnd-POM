@@ -10,7 +10,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>SEC-12, SEC-16, SEC-11, BUG-08, OD-30: who may sign in, and when a role may change.</summary>
 [Collection(ApiCollection.Name)]
 public class AccountLifecycleTests(ApiFixture api)
 {
@@ -120,7 +119,6 @@ public class AccountLifecycleTests(ApiFixture api)
         var usersBefore = await api.WithDbAsync(db => db.Users.MaxAsync(u => u.Id));
         var registered = await anonymous.PostAsJsonAsync("/User/register", Body((int)Role.Student));
         Assert.True(registered.IsSuccessStatusCode, $"register -> {(int)registered.StatusCode}");
-        // The answer no longer carries the new id (OD-59); the account is found in the data.
         Assert.False((await registered.ReadJsonAsync()).TryGetProperty("userId", out _));
         var userId = await api.WithDbAsync(db => db.Users.Where(u => u.Id > usersBefore && u.FirstName == "Synthetic" && u.LastName == "Applicant").MaxAsync(u => u.Id));
         Assert.False(await api.WithDbAsync(db => db.Students.Where(s => s.UserId == userId).Select(s => s.IsAccepted).SingleAsync()));
@@ -159,7 +157,6 @@ public class AccountLifecycleTests(ApiFixture api)
             Assert.False(await api.WithDbAsync(db => db.Trainers.AnyAsync(t => t.UserId == student.UserId)));
         }
 
-        // Nothing was removed to make a change possible.
         Assert.Equal(3, await api.WithDbAsync(db => db.ProblemStudents.Where(x => x.StudentId == contestant.StudentId).Select(x => x.Score).SingleAsync()));
         Assert.True(await api.WithDbAsync(db => db.GroupStudents.AnyAsync(x => x.StudentId == member.StudentId)));
     }
@@ -177,7 +174,6 @@ public class AccountLifecycleTests(ApiFixture api)
 
         var organiser = await api.Data.CreateUserAsync(Role.Trainer);
         var contest = await api.Data.CreateContestAsync(organiser, TimeSpan.FromHours(1), TimeSpan.FromHours(2), problemId: problemId);
-        // Leave the organiser with the contest only: its group goes to someone else.
         await api.WithDbAsync(db => db.Groups.Where(g => g.Id == contest.GroupId).ExecuteUpdateAsync(u => u.SetProperty(g => g.TrainerId, groupLeader.TrainerId)));
 
         foreach (var trainer in new[] { groupLeader, author, organiser })
@@ -209,24 +205,20 @@ public class AccountLifecycleTests(ApiFixture api)
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(Role.Trainer, await RoleOfAsync(user));
-        // The new role has its profile; the old profile row is kept, not destroyed.
         Assert.True(await api.WithDbAsync(db => db.Trainers.AnyAsync(t => t.UserId == user.UserId && t.IsAccepted)));
         Assert.True(await api.WithDbAsync(db => db.Students.AnyAsync(s => s.Id == user.StudentId)));
 
-        // The token issued for the old role is refused at once, on every kind of route.
         Assert.Equal(HttpStatusCode.Unauthorized, (await oldClient.GetAsync("/Student/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await oldClient.GetAsync("/api/Problems")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await api.Data.AnonymousClient().PostAsJsonAsync("/Auth/refresh", new { refreshToken = oldLogin.GetProperty("refreshToken").GetString() })).StatusCode);
 
-        // A new sign-in carries the new role and no longer the old permissions.
         var newLogin = await api.Data.LoginAsync(user);
         Assert.Equal("Trainer", newLogin.GetProperty("role").GetString());
         var newClient = await api.Data.ClientForAsync(user);
         Assert.Equal(HttpStatusCode.Forbidden, (await newClient.GetAsync("/Student/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await newClient.GetAsync("/Trainer/me")).StatusCode);
 
-        // The former student account is no longer in the trainer-facing student directory.
         var directory = await (await newClient.GetAsync("/Student/accepted")).ReadJsonAsync();
         Assert.DoesNotContain(directory.EnumerateArray(), s => s.GetProperty("id").GetInt32() == user.StudentId);
     }
@@ -245,7 +237,6 @@ public class AccountLifecycleTests(ApiFixture api)
         }
         Assert.Equal(HttpStatusCode.Unauthorized, (await api.Data.AnonymousClient().PutAsJsonAsync($"/User/{target.UserId}", payload)).StatusCode);
 
-        // A student cannot promote themself through their own profile update either.
         var self = await api.Data.ClientForAsync(target);
         Assert.True((await self.PutAsJsonAsync("/User/me", payload)).IsSuccessStatusCode);
         Assert.Equal(Role.Student, await RoleOfAsync(target));
@@ -265,7 +256,7 @@ public class AccountLifecycleTests(ApiFixture api)
         var payload = await AdminEditAsync(user);
         payload["roleID"] = (int)Role.Trainer;
         payload["firstName"] = "Renamed";
-        payload["userName"] = other.UserName;   // already taken
+        payload["userName"] = other.UserName;
 
         var response = await admin.PutAsJsonAsync($"/User/{user.UserId}", payload);
 
@@ -296,7 +287,6 @@ public class AccountLifecycleTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-43, OD-44, OD-48: what trainers see of students, and what students see of trainers.</summary>
 [Collection(ApiCollection.Name)]
 public class DirectoryScopeTests(ApiFixture api)
 {
@@ -317,7 +307,6 @@ public class DirectoryScopeTests(ApiFixture api)
 
     private static void AssertDirectoryRecord(JsonElement record, TestUser student, bool withDetail)
     {
-        // Approved for every accepted student: name, username, grade level, school, governorate, status.
         var user = record.GetProperty("basicUser");
         Assert.Equal("Test", user.GetProperty("firstName").GetString());
         Assert.Equal(student.UserName, user.GetProperty("userName").GetString());
@@ -326,12 +315,10 @@ public class DirectoryScopeTests(ApiFixture api)
         Assert.Equal("Testville", record.GetProperty("city").GetString());
         Assert.True(record.GetProperty("isAccepted").GetBoolean());
 
-        // Never for a trainer.
         Assert.Equal(JsonValueKind.Null, record.GetProperty("nationalId").ValueKind);
         Assert.Equal(JsonValueKind.Null, user.GetProperty("email").ValueKind);
         Assert.Equal(JsonValueKind.Null, user.GetProperty("phoneNumber").ValueKind);
 
-        // Results only for students of the trainer's own groups.
         Assert.Equal(withDetail, record.GetProperty("problemSolved").ValueKind != JsonValueKind.Null);
         Assert.Equal(withDetail, record.GetProperty("score").ValueKind != JsonValueKind.Null);
         Assert.Equal(withDetail, record.GetProperty("joinYear").ValueKind != JsonValueKind.Null);
@@ -356,11 +343,9 @@ public class DirectoryScopeTests(ApiFixture api)
             JsonElement Row(TestUser u) => list.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == u.StudentId);
             AssertDirectoryRecord(Row(s.Mine), s.Mine, withDetail: true);
             AssertDirectoryRecord(Row(s.Other), s.Other, withDetail: false);
-            // The directory holds accepted students only.
             Assert.True(list.EnumerateArray().All(x => x.GetProperty("id").GetInt32() != s.Pending.StudentId), name);
         }
 
-        // Direct-id access follows the same rules.
         AssertDirectoryRecord(await (await trainer.GetAsync($"/Student/{s.Mine.StudentId}")).ReadJsonAsync(), s.Mine, withDetail: true);
         var unrelated = await (await trainer.GetAsync($"/Student/{s.Other.StudentId}")).ReadJsonAsync();
         AssertDirectoryRecord(unrelated, s.Other, withDetail: false);
@@ -382,7 +367,6 @@ public class DirectoryScopeTests(ApiFixture api)
             Assert.Equal(JsonValueKind.Number, record.GetProperty("problemSolved").ValueKind);
             Assert.Equal(JsonValueKind.Number, record.GetProperty("rank").ValueKind);
         }
-        // An admin still sees pending students.
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/Student/{s.Pending.StudentId}")).StatusCode);
     }
 
@@ -390,20 +374,16 @@ public class DirectoryScopeTests(ApiFixture api)
     public async Task Contests_of_a_student_are_shown_to_the_student_admins_and_the_trainer_of_their_group_only()
     {
         var s = await ArrangeAsync();
-        // The trainer's own group gets a contest too; "mine" is also in the other trainer's contest.
         var ownContest = await api.Data.CreateContestAsync(s.Trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), students: s.Mine);
         var route = $"/Group/student/{s.Mine.StudentId}/contests";
         static int[] Ids(JsonElement list) => list.EnumerateArray().Select(c => c.GetProperty("contestId").GetInt32()).OrderBy(i => i).ToArray();
         var both = new[] { s.OtherContest.ContestId, ownContest.ContestId }.OrderBy(i => i).ToArray();
 
-        // The student themself and an admin: everything.
         Assert.Equal(both, Ids(await (await (await api.Data.ClientForAsync(s.Mine)).GetAsync(route)).ReadJsonAsync()));
         Assert.Equal(both, Ids(await (await (await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin))).GetAsync(route)).ReadJsonAsync()));
 
-        // The trainer: only the contests of their own groups.
         Assert.Equal([ownContest.ContestId], Ids(await (await (await api.Data.ClientForAsync(s.Trainer)).GetAsync(route)).ReadJsonAsync()));
 
-        // Another student, and a trainer who leads none of the student's groups: refused.
         Assert.Equal(HttpStatusCode.Forbidden, (await (await api.Data.ClientForAsync(s.Other)).GetAsync(route)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await (await api.Data.ClientForAsync(s.Trainer)).GetAsync($"/Group/student/{s.Other.StudentId}/contests")).StatusCode);
@@ -427,14 +407,12 @@ public class DirectoryScopeTests(ApiFixture api)
             Assert.DoesNotContain(trainerPhone, text);
         }
 
-        // Basic trainer information is still there.
         var group = (await (await student.GetAsync("/Group/my")).ReadJsonAsync()).EnumerateArray().Single(g => g.GetProperty("id").GetInt32() == s.GroupId);
         Assert.StartsWith("Test", group.GetProperty("trainerName").GetString());
         Assert.Equal(JsonValueKind.Null, group.GetProperty("trainerEmail").ValueKind);
         var profile = await (await student.GetAsync($"/Trainer/{s.Trainer.TrainerId}")).ReadJsonAsync();
         Assert.Equal(s.Trainer.UserName, profile.GetProperty("basicUser").GetProperty("userName").GetString());
 
-        // The trainer themself and an admin still see the address.
         foreach (var client in new[] { await api.Data.ClientForAsync(s.Trainer), await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin)) })
         {
             Assert.Equal(s.Trainer.Email, (await (await client.GetAsync($"/Group/{s.GroupId}")).ReadJsonAsync()).GetProperty("trainerEmail").GetString());
@@ -444,13 +422,12 @@ public class DirectoryScopeTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-45, OD-46, OD-47: archiving with history, and the defaults of a new version.</summary>
 [Collection(ApiCollection.Name)]
 public class HistoricalArchiveTests(ApiFixture api)
 {
     [Theory]
-    [InlineData(false)]  // ended
-    [InlineData(true)]   // cancelled after its start
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Group_whose_contests_have_history_cannot_be_deleted(bool cancelAfterStart)
     {
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -470,7 +447,6 @@ public class HistoricalArchiveTests(ApiFixture api)
             Assert.Equal("GROUP_HAS_HISTORY", await response.ErrorCodeAsync());
         }
 
-        // Group, membership, link, contest and submission are all exactly as before.
         Assert.True(await api.WithDbAsync(db => db.Groups.AnyAsync(g => g.Id == contest.GroupId && g.TrainerId == trainer.TrainerId)));
         Assert.True(await api.WithDbAsync(db => db.GroupStudents.AnyAsync(gs => gs.GroupId == contest.GroupId && gs.StudentId == student.StudentId)));
         Assert.True(await api.WithDbAsync(db => db.GroupContests.AnyAsync(gc => gc.GroupId == contest.GroupId && gc.ContestId == contest.ContestId)));
@@ -505,7 +481,6 @@ public class HistoricalArchiveTests(ApiFixture api)
             Assert.True((await owner.DeleteAsync($"/Group/{groupId}")).IsSuccessStatusCode);
             Assert.False(await api.WithDbAsync(db => db.Groups.AnyAsync(g => g.Id == groupId)));
         }
-        // Their contests were archived with them, never left visible without a group.
         Assert.True(await api.WithDbAsync(db => db.Contests.Where(c => c.Id == upcoming.ContestId || c.Id == cancelledEarly.ContestId).AllAsync(c => c.IsDeleted)));
     }
 
@@ -541,12 +516,10 @@ public class HistoricalArchiveTests(ApiFixture api)
         Assert.True(await api.WithDbAsync(db => db.ProblemComments.AnyAsync(x => x.Id == commentId)));
         Assert.Equal(contest.ProblemId, await api.WithDbAsync(db => db.Problems.Where(p => p.ID == versionId).Select(p => p.OriginProblemId).SingleAsync()));
 
-        // Still protected: it cannot be edited, and it is gone from the active problem list.
         var payload = new { title = "x", statement = "y", difficulty = 1, topic = "t", points = 100, isPublished = true };
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync($"/api/Problems/{contest.ProblemId}", payload)).StatusCode);
         Assert.DoesNotContain((await (await owner.GetAsync("/api/Problems")).ReadJsonAsync()).EnumerateArray(), p => p.GetProperty("id").GetInt32() == contest.ProblemId);
 
-        // The student still reaches their own work and result; staff still reach the submissions.
         var studentClient = await api.Data.ClientForAsync(student);
         Assert.Contains(marker, await (await studentClient.GetAsync("/api/Problems/my/submissions")).Content.ReadAsStringAsync());
         Assert.Contains(marker, await (await studentClient.GetAsync($"/api/Problems/{contest.ProblemId}/all-solutions")).Content.ReadAsStringAsync());

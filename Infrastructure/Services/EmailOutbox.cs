@@ -10,7 +10,6 @@ using MIO.Core.Settings;
 
 namespace MIO.Infrastructure.Services;
 
-/// <summary>Wakes the dispatcher when a message has been written, instead of waiting for the next poll.</summary>
 public sealed class EmailOutboxSignal
 {
     private TaskCompletionSource _pulse = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,10 +21,6 @@ public sealed class EmailOutboxSignal
         Interlocked.Exchange(ref _pulse, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
     }
 
-    /// <summary>
-    /// True for a few seconds after a signal. The writing transaction may commit a little after
-    /// the signal (an outer transaction), so the dispatcher keeps looking for a short while.
-    /// </summary>
     public bool RecentlySignalled(TimeSpan window) => Environment.TickCount64 - Interlocked.Read(ref _lastSignal) < window.TotalMilliseconds;
 
     public async Task WaitAsync(TimeSpan timeout, CancellationToken cancellationToken)
@@ -35,10 +30,6 @@ public sealed class EmailOutboxSignal
     }
 }
 
-/// <summary>
-/// Writes messages to the outbox inside the caller's unit of work (call SaveChanges in the same
-/// transaction as the change the message reports, then <see cref="EmailOutboxSignal.Notify"/>).
-/// </summary>
 public sealed class EmailOutbox(AppDbContext db, TimeProvider time, EmailSettings settings)
 {
     public EmailOutboxMessage Add(string kind, string recipient, int? userId, int? userTokenId = null,
@@ -61,10 +52,6 @@ public sealed class EmailOutbox(AppDbContext db, TimeProvider time, EmailSetting
         return message;
     }
 
-    /// <summary>
-    /// The account's messages that have not been delivered yet are not sent any more (administrator
-    /// recovery, address correction). Takes part in the caller's transaction.
-    /// </summary>
     public static Task<int> SupersedePendingAsync(AppDbContext db, int userId, DateTime now) =>
         db.EmailOutbox
             .Where(m => m.UserId == userId &&
@@ -76,22 +63,10 @@ public sealed class EmailOutbox(AppDbContext db, TimeProvider time, EmailSetting
                 .SetProperty(m => m.LastError, "superseded-by-account-change"));
 }
 
-/// <summary>Counts for operators; contains no address, content or token.</summary>
 public sealed record EmailOutboxSummary(
     IReadOnlyDictionary<string, int> ByState, double? OldestWaitingMinutes,
     IReadOnlyDictionary<string, int> RecentErrors, IReadOnlyList<string> Providers, string Environment);
 
-/// <summary>
-/// Delivers due outbox messages. Safe with several instances: a message is claimed with an
-/// update that skips rows another instance holds (READPAST) and stamps a lease; every later
-/// change requires that lease. A message whose lease ran out was interrupted (restart, crash)
-/// and is claimed again — pinned to the provider it was being sent through.
-///
-/// Delivery is at least once with mitigations, not exactly once: a provider can accept a
-/// message and the answer be lost. Such an attempt is "ambiguous"; it is retried only through
-/// the same provider, and a message with a link gets a NEW token on every attempt, so if both
-/// copies arrive only the newest link works.
-/// </summary>
 public sealed class EmailOutboxProcessor(
     AppDbContext db, IEmailService email, EmailSettings settings, AccountLinkSettings links,
     TimeProvider time, IHostEnvironment environment, ILogger<EmailOutboxProcessor> logger)
@@ -99,7 +74,6 @@ public sealed class EmailOutboxProcessor(
     private DateTime Now => time.GetUtcNow().UtcDateTime;
     private EmailOutboxSettings Options => settings.Outbox;
 
-    /// <summary>Processes due messages until none is left (bounded). Returns how many were handled.</summary>
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
         var handled = 0;
@@ -127,7 +101,6 @@ public sealed class EmailOutboxProcessor(
         {
             await using var command = connection.CreateCommand();
             command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
-            // Old values are read in SET, so an expired "Processing" row is recognised as interrupted.
             command.CommandText = @"
 WITH due AS (
     SELECT TOP (@batch) * FROM [EmailOutbox] WITH (UPDLOCK, READPAST, ROWLOCK)
@@ -166,12 +139,6 @@ OUTPUT inserted.[Id];";
 
     private DateTime LeaseEnd(DateTime now) => now.AddSeconds(Math.Max(30, Options.LeaseSeconds));
 
-    /// <summary>
-    /// Extends this worker's lease. A batch is handled one message after another, so a message
-    /// late in the batch would otherwise reach the end of the lease it got when it was claimed,
-    /// and another instance could take it over while this one sends it. False when the message
-    /// has already been taken over (its lease id changed): then this worker must not touch it.
-    /// </summary>
     private Task<int> RenewLeaseAsync(long id, Guid lease, string? provider = null)
     {
         var until = LeaseEnd(Now);
@@ -183,9 +150,9 @@ OUTPUT inserted.[Id];";
 
     private async Task ProcessAsync(long id, Guid lease, CancellationToken cancellationToken)
     {
-        if (await RenewLeaseAsync(id, lease) == 0) return;   // taken over by another instance
+        if (await RenewLeaseAsync(id, lease) == 0) return;
         var message = await db.EmailOutbox.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id && m.LeaseId == lease, cancellationToken);
-        if (message == null) return;   // lease lost
+        if (message == null) return;
 
         try
         {
@@ -223,9 +190,6 @@ OUTPUT inserted.[Id];";
             EmailDeliveryResult? result = null;
             foreach (var provider in providers)
             {
-                // Recorded before the attempt, with a fresh lease: if this process stops now, the next
-                // claim knows which provider may already have the message and uses only that one.
-                // If another instance has taken the message over, this one sends nothing.
                 if (await RenewLeaseAsync(id, lease, provider) == 0)
                 {
                     logger.LogWarning("Outbox e-mail {MessageId} was taken over by another instance before sending; not sent here.", id);
@@ -238,14 +202,13 @@ OUTPUT inserted.[Id];";
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    throw;   // shutting down: the lease runs out and the message is retried (pinned)
+                    throw;
                 }
                 catch (Exception ex)
                 {
                     result = EmailDeliveryResult.Ambiguous(provider, "exception:" + ex.GetType().Name);
                 }
 
-                // Only a certain "not sent" allows the next provider; anything else stops here.
                 if (result.Outcome != EmailDeliveryOutcome.NotSent) break;
             }
 
@@ -279,7 +242,6 @@ OUTPUT inserted.[Id];";
         }
         catch (Exception ex)
         {
-            // Database trouble while handling: leave the lease to expire; the message is retried.
             logger.LogError("Outbox e-mail {MessageId} could not be processed ({Error}).", id, ex.GetType().Name);
         }
     }
@@ -296,7 +258,7 @@ OUTPUT inserted.[Id];";
         var first = Math.Max(1, Options.FirstRetrySeconds);
         var max = Math.Max(first, Options.MaxRetrySeconds);
         var backoff = Math.Min(max, first * Math.Pow(2, Math.Max(0, message.Attempts - 1)));
-        backoff *= 0.8 + Random.Shared.NextDouble() * 0.4;   // jitter, so instances do not retry in step
+        backoff *= 0.8 + Random.Shared.NextDouble() * 0.4;
         var delay = TimeSpan.FromSeconds(backoff);
         if (result.RetryAfter is { } asked && asked > delay)
             delay = asked > TimeSpan.FromHours(6) ? TimeSpan.FromHours(6) : asked;
@@ -338,8 +300,6 @@ OUTPUT inserted.[Id];";
 
     private static string? Truncate(string? value) => value == null ? null : value.Length <= 200 ? value : value[..200];
 
-    // ── Content, built at delivery time ──────────────────────────────────────
-
     private async Task<(OutgoingEmail? Content, (string State, string Reason)? Skip)> RenderAsync(EmailOutboxMessage message, DateTime now)
     {
         var parameters = message.Parameters == null
@@ -371,14 +331,11 @@ OUTPUT inserted.[Id];";
             if (remaining < TimeSpan.FromMinutes(Math.Max(1, Options.MinimumRemainingMinutes)))
                 return (null, (EmailOutboxState.Expired, "link-expired-before-delivery"));
 
-            // Links for the account's own address go only to the address it has now: after an
-            // address correction nothing more goes to the old one. A change confirmation goes to the new one.
             if (message.Kind != EmailOutboxKind.EmailChange && !SentToCurrentAddress())
                 return (null, (EmailOutboxState.Superseded, "account-address-changed"));
             if (message.Kind is EmailOutboxKind.PasswordReset or EmailOutboxKind.Activation or EmailOutboxKind.EmailChange && !user.IsActive)
                 return (null, (EmailOutboxState.Superseded, "account-deactivated"));
 
-            // A new token for every attempt: the previous attempt's link (if it arrived after all) stops working.
             var raw = AccountTokenService.NewToken();
             var minted = await db.UserTokens
                 .Where(t => t.Id == token.Id && t.UsedAt == null && t.RevokedAt == null && t.ExpiresAt > now)
@@ -400,7 +357,6 @@ OUTPUT inserted.[Id];";
 
         EmailContent? notice = message.Kind switch
         {
-            // Goes to the address the account had when the change was requested, even if it has changed since.
             EmailOutboxKind.EmailChangeNotice => AccountEmails.EmailChangeRequested(firstName, parameters.GetValueOrDefault("newEmail") ?? string.Empty),
             EmailOutboxKind.RegistrationAttempt when SentToCurrentAddress() => AccountEmails.RegistrationAttempt(firstName, links.FrontendBaseUrl),
             EmailOutboxKind.Accepted when user == null || SentToCurrentAddress() => AccountEmails.Accepted(firstName),
@@ -412,15 +368,12 @@ OUTPUT inserted.[Id];";
             : (notice.ToOutgoing(message.Recipient, message.Kind), null);
     }
 
-    /// <summary>What the e-mail says about validity: never more than is really left.</summary>
     public static TimeSpan DisplayedValidity(TimeSpan remaining)
     {
         if (remaining >= TimeSpan.FromHours(1))
             return TimeSpan.FromHours(Math.Floor((remaining + TimeSpan.FromMinutes(2)).TotalHours));
         return TimeSpan.FromMinutes(Math.Max(1, Math.Floor((remaining + TimeSpan.FromSeconds(30)).TotalMinutes)));
     }
-
-    // ── Housekeeping and visibility ──────────────────────────────────────────
 
     public Task<int> CleanupAsync()
     {
@@ -448,7 +401,6 @@ OUTPUT inserted.[Id];";
     }
 }
 
-/// <summary>Runs the outbox processor in the background of every web instance.</summary>
 public sealed class EmailOutboxDispatcher(
     IServiceScopeFactory scopes, EmailOutboxSignal signal, EmailSettings settings, ILogger<EmailOutboxDispatcher> logger)
     : BackgroundService
@@ -486,7 +438,6 @@ public sealed class EmailOutboxDispatcher(
             }
             catch (Exception ex)
             {
-                // The database may be briefly unavailable: keep the application running, try again later.
                 failures++;
                 if (failures <= 3 || failures % 20 == 0)
                     logger.LogError("The e-mail outbox could not be processed ({Error}); it is tried again.", ex.GetType().Name);

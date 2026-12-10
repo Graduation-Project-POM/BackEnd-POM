@@ -4,11 +4,6 @@ using MIO.Infrastructure;
 
 namespace MIO.API.Extensions;
 
-/// <summary>
-/// Fails start-up with a clear message when required configuration is missing or
-/// unsafe, instead of failing later on the first request. Messages name settings,
-/// never their values.
-/// </summary>
 public static class StartupConfigurationValidator
 {
     public const int MinimumSigningKeyBytes = 32;
@@ -49,7 +44,6 @@ public static class StartupConfigurationValidator
 
         errors.AddRange(MIO.Infrastructure.Services.AccountLinkSettings.Problems(configuration, environment));
 
-        // Writing e-mails to a folder instead of sending them is for local testing only.
         if (!string.IsNullOrWhiteSpace(configuration["Email:PickupDirectory"]) &&
             !LocalDatabaseGuard.RequiresLocalDatabase(environment.EnvironmentName))
         {
@@ -61,8 +55,6 @@ public static class StartupConfigurationValidator
         }
         errors.AddRange(MIO.Infrastructure.Services.EmailConfiguration.CorsProblems(configuration, environment));
 
-        // Phase 5 media settings (OD-68, OD-70, OD-71). With Provider=S3 the AWS settings must
-        // be real and the owner must have confirmed the private prefix policy.
         var aws = configuration.GetSection("AWS").Get<S3Settings>() ?? new S3Settings();
         var awsConfigured = !string.IsNullOrWhiteSpace(aws.AccessKey) && !string.IsNullOrWhiteSpace(aws.SecretKey) &&
                             !string.IsNullOrWhiteSpace(aws.BucketName) && !string.IsNullOrWhiteSpace(aws.Region) &&

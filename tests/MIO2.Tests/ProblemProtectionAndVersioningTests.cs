@@ -13,7 +13,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>Helpers shared by the WP-3c problem tests.</summary>
 public abstract class ProblemTestBase(ApiFixture api)
 {
     protected ApiFixture Api { get; } = api;
@@ -21,7 +20,6 @@ public abstract class ProblemTestBase(ApiFixture api)
     protected static string Problem(int id) => $"/api/Problems/{id}";
     protected static string Versions(int id) => $"/api/Problems/{id}/versions";
 
-    /// <summary>A complete update payload; by default it repeats what the test builders store.</summary>
     protected static Dictionary<string, object?> Edit(Problem current) => new()
     {
         ["title"] = current.Title,
@@ -38,7 +36,6 @@ public abstract class ProblemTestBase(ApiFixture api)
     protected Task<Problem> LoadAsync(int id) =>
         Api.WithDbAsync(db => db.Problems.AsNoTracking().SingleAsync(p => p.ID == id));
 
-    /// <summary>Everything about a problem row that must never change once it is protected.</summary>
     protected async Task<string> FingerprintAsync(int id)
     {
         var p = await LoadAsync(id);
@@ -56,7 +53,6 @@ public abstract class ProblemTestBase(ApiFixture api)
         db.Contests.Where(c => c.Id == contestId).SelectMany(c => c.Problems.Select(p => p.ID)).OrderBy(id => id).ToArrayAsync());
 }
 
-/// <summary>D-11, OD-25, BR-14: a problem a contest relies on is frozen for everyone.</summary>
 [Collection(ApiCollection.Name)]
 public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
 {
@@ -106,8 +102,8 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
     }
 
     [Theory]
-    [InlineData(-1, 1)]   // running
-    [InlineData(-3, -1)]  // ended
+    [InlineData(-1, 1)]
+    [InlineData(-3, -1)]
     public async Task Problem_of_a_started_contest_is_frozen_for_trainer_and_admin(int startsInHours, int endsInHours)
     {
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
@@ -133,7 +129,6 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
         var owner = await Api.Data.ClientForAsync(trainer);
 
         await AssertEditableAsync(owner, contest.ProblemId);
-        // (Access tokens are short-lived, so a new login is needed after moving the clock.)
         using (Api.Factory.Clock.Travel(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(5)))
             await AssertFrozenAsync(await Api.Data.ClientForAsync(trainer), contest.ProblemId);
     }
@@ -152,7 +147,6 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
         await AssertFrozenAsync(owner, started.ProblemId);
         await AssertEditableAsync(owner, notStarted.ProblemId);
 
-        // Still editable after the cancelled contest's original start time has passed.
         using (Api.Factory.Clock.Travel(TimeSpan.FromHours(3)))
             await AssertEditableAsync(await Api.Data.ClientForAsync(trainer), notStarted.ProblemId);
     }
@@ -177,10 +171,8 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
         await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(5), TimeSpan.FromHours(6), problemId: problemId);
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync($"/Contest/{cancelledEarly.ContestId}/cancel", null)).StatusCode);
 
-        // Only a contest cancelled before its start and an upcoming one: editable.
         await AssertEditableAsync(owner, problemId);
 
-        // A third contest that has ended makes the same problem protected.
         await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), problemId: problemId);
         await AssertFrozenAsync(owner, problemId);
     }
@@ -245,7 +237,6 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1));
         var owner = await Api.Data.ClientForAsync(trainer);
 
-        // No submissions at all: before WP-3c this removed the row and the contest link.
         var response = await owner.DeleteAsync(Problem(contest.ProblemId));
 
         Assert.True(response.IsSuccessStatusCode, $"delete -> {(int)response.StatusCode}");
@@ -270,7 +261,6 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
     [Fact]
     public async Task Points_cannot_change_once_a_submission_is_graded_but_other_fields_still_can()
     {
-        // BR-14 on its own: a graded submission exists although no contest protects the problem.
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var student = await Api.Data.CreateUserAsync(Role.Student);
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(1), TimeSpan.FromHours(2), students: student);
@@ -311,13 +301,11 @@ public class ProblemProtectionTests(ApiFixture api) : ProblemTestBase(api)
     }
 }
 
-/// <summary>D-11, OD-26: a protected problem changes through a new version, a problem of its own.</summary>
 [Collection(ApiCollection.Name)]
 public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
 {
     private sealed record Scenario(TestUser Trainer, TestUser Student, TestContest Contest, int SubmissionId, int BankSubmissionId, int CommentId);
 
-    /// <summary>An ended contest whose problem has a graded submission, a bank solution and a comment.</summary>
     private async Task<Scenario> ArrangeAsync()
     {
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
@@ -354,7 +342,6 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         Assert.Equal(2, body.GetProperty("versionNumber").GetInt32());
         Assert.False(body.GetProperty("isPublished").GetBoolean());
 
-        // The original is untouched, still in its contest, and keeps all its history.
         Assert.Equal(before, await FingerprintAsync(original));
         Assert.Equal([original], await ContestProblemIdsAsync(s.Contest.ContestId));
         var (submission, bank, comment) = await Api.WithDbAsync(async db => (
@@ -365,7 +352,6 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         Assert.Equal(original, bank.ProblemId);
         Assert.Equal(original, comment.ProblemId);
 
-        // The version copies the content, belongs to the same owner and starts empty.
         var (source, version) = (await LoadAsync(original), await LoadAsync(versionId));
         Assert.Equal((source.Title, source.Statement, source.Topic, source.Difficulty, source.Points, source.TrainerID),
             (version.Title, version.Statement, version.Topic, version.Difficulty, version.Points, version.TrainerID));
@@ -392,14 +378,12 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         var root = s.Contest.ProblemId;
         var second = (await (await admin.PostAsync(Versions(root), null)).ReadJsonAsync()).GetProperty("id").GetInt32();
 
-        // Version 2 becomes protected itself by being used in an ended contest.
         await Api.Data.CreateContestAsync(s.Trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1), problemId: second);
         var third = await (await admin.PostAsync(Versions(second), null)).ReadJsonAsync();
 
         Assert.Equal(second, third.GetProperty("sourceProblemId").GetInt32());
         Assert.Equal(root, third.GetProperty("originProblemId").GetInt32());
         Assert.Equal(3, third.GetProperty("versionNumber").GetInt32());
-        // An admin's version keeps the original owner.
         Assert.Equal(s.Trainer.TrainerId, (await LoadAsync(third.GetProperty("id").GetInt32())).TrainerID);
     }
 
@@ -412,12 +396,10 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         var student = await Api.Data.ClientForAsync(s.Student);
         var countBefore = await Api.WithDbAsync(db => db.Problems.CountAsync());
 
-        // Another trainer can see the published bank problem but does not own it.
         var foreign = await otherTrainer.PostAsync(Versions(original), null);
         Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
         Assert.Equal("FORBIDDEN", await foreign.ErrorCodeAsync());
 
-        // A private problem of someone else does not exist for them, so it cannot be copied.
         var privateContest = await Api.Data.CreateContestAsync(s.Trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1),
             problemId: await Api.Data.CreateProblemAsync(s.Trainer, published: false, bankProblem: false));
         Assert.Equal(HttpStatusCode.NotFound, (await otherTrainer.PostAsync(Versions(privateContest.ProblemId), null)).StatusCode);
@@ -427,13 +409,11 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         Assert.Equal(HttpStatusCode.NotFound,
             (await (await Api.Data.ClientForAsync(s.Trainer)).PostAsync(Versions(int.MaxValue), null)).StatusCode);
 
-        // An unprotected problem is edited directly; no version is created for it.
         var free = await Api.Data.CreateProblemAsync(s.Trainer);
         var notNeeded = await (await Api.Data.ClientForAsync(s.Trainer)).PostAsync(Versions(free), null);
         Assert.Equal(HttpStatusCode.Conflict, notNeeded.StatusCode);
         Assert.Equal("PROBLEM_NOT_PROTECTED", await notNeeded.ErrorCodeAsync());
 
-        // +2: the problem and the free problem created by this test; no version among them.
         Assert.Equal(countBefore + 2, await Api.WithDbAsync(db => db.Problems.CountAsync()));
         Assert.Equal(0, await Api.WithDbAsync(db => db.Problems.CountAsync(p => p.OriginProblemId == original)));
     }
@@ -463,7 +443,6 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         var original = s.Contest.ProblemId;
         var versionId = (await (await owner.PostAsync(Versions(original), null)).ReadJsonAsync()).GetProperty("id").GetInt32();
 
-        // Draft: invisible to students and to other trainers, on every route.
         foreach (var client in new[] { student, otherTrainer })
         {
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Problem(versionId))).StatusCode);
@@ -474,7 +453,6 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         Assert.Equal(HttpStatusCode.NotFound,
             (await student.PostAsJsonAsync($"{Problem(versionId)}/bank-submit", new { solutionText = "x" })).StatusCode);
 
-        // The owner edits and publishes it like any unprotected problem.
         var payload = Edit(await LoadAsync(versionId));
         payload["statement"] = "corrected statement";
         payload["points"] = 80;
@@ -482,13 +460,11 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(Problem(versionId), payload)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await student.GetAsync(Problem(versionId))).StatusCode);
 
-        // The original keeps its statement and points; its contest is not switched.
         var source = await LoadAsync(original);
         Assert.StartsWith("SECRET-STATEMENT", source.Statement);
         Assert.Equal(100, source.Points);
         Assert.Equal([original], await ContestProblemIdsAsync(s.Contest.ContestId));
 
-        // The version can be attached to a new, upcoming contest.
         var groupId = await Api.Data.CreateGroupAsync(s.Trainer);
         var now = Api.Factory.Clock.UtcNow;
         var created = await owner.PostAsJsonAsync("/Contest", new
@@ -525,16 +501,13 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
         await SubmitAsync(original);
         Assert.Equal(1, await SolvedAsync());
 
-        // A second solution to the same version does not count again.
         await SubmitAsync(original);
         Assert.Equal(1, await SolvedAsync());
 
-        // A solution to the other version is a second solved problem.
         var onVersion = await SubmitAsync(versionId);
         Assert.Equal(2, await SolvedAsync());
         Assert.Equal(1, (await LoadAsync(versionId)).SolvedCount);
 
-        // Turned into a draft, it no longer counts; published again, it does.
         var visibility = $"/api/Problems/bank-submissions/{onVersion}/visibility";
         Assert.True((await client.PatchAsJsonAsync(visibility, new { isPublished = false })).IsSuccessStatusCode);
         Assert.Equal(1, await SolvedAsync());
@@ -546,7 +519,6 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
     [Fact]
     public async Task Root_with_versions_is_never_hard_deleted()
     {
-        // No submission exists, so only protection and the lineage keep the row.
         var trainer = await Api.Data.CreateUserAsync(Role.Trainer);
         var owner = await Api.Data.ClientForAsync(trainer);
         var contest = await Api.Data.CreateContestAsync(trainer, TimeSpan.FromHours(-3), TimeSpan.FromHours(-1));
@@ -559,7 +531,6 @@ public class ProblemVersioningTests(ApiFixture api) : ProblemTestBase(api)
     }
 }
 
-/// <summary>M-02: the lineage columns, their constraints, and the migration itself.</summary>
 [Collection(ApiCollection.Name)]
 public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
 {
@@ -606,24 +577,18 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
             await db.SaveChangesAsync();
         });
 
-        // A root is version 1; a later version has an origin and is 2 or higher.
         await AssertRejectedAsync(db => { db.Problems.Add(NewProblem(null, 2)); return Task.CompletedTask; }, "CK_Problems_VersionLineage");
         await AssertRejectedAsync(db => { db.Problems.Add(NewProblem(root, 1)); return Task.CompletedTask; }, "CK_Problems_VersionLineage");
-        // One number per lineage.
         await AssertRejectedAsync(db => { db.Problems.Add(NewProblem(root, 2)); return Task.CompletedTask; }, "IX_Problems_OriginProblemId_VersionNumber");
-        // The origin must exist.
         await AssertRejectedAsync(db => { db.Problems.Add(NewProblem(int.MaxValue, 2)); return Task.CompletedTask; }, "FK_Problems_Problems_OriginProblemId");
-        // A problem is never its own origin.
         await AssertRejectedAsync(async db =>
         {
             var row = await db.Problems.SingleAsync(p => p.ID == otherRoot);
             row.OriginProblemId = otherRoot;
             row.VersionNumber = 2;
         }, "CK_Problems_OriginNotSelf");
-        // Removing a root never removes (or is allowed to orphan) its versions.
         await AssertRejectedAsync(async db => db.Problems.Remove(await db.Problems.SingleAsync(p => p.ID == root)), "FK_Problems_Problems_OriginProblemId");
 
-        // The same number in another lineage is fine.
         await Api.WithDbAsync(async db =>
         {
             db.Problems.Add(NewProblem(otherRoot, 2));
@@ -640,7 +605,6 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
         {
             var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(database.ConnectionString).Options;
 
-            // Populate a database through the current model …
             await using (var db = new AppDbContext(options))
             {
                 await db.Database.MigrateAsync();
@@ -689,14 +653,12 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
             Assert.Equal(2, Scalar(database, columnQuery));
             Assert.Equal(4, Scalar(database, objectQuery));
 
-            // … roll the lineage migration back: only its own objects go, every row stays.
             await using (var db = new AppDbContext(options))
                 await db.GetService<IMigrator>().MigrateAsync(PreviousMigration);
             Assert.Equal(0, Scalar(database, columnQuery));
             Assert.Equal(0, Scalar(database, objectQuery));
             Assert.Equal(populated, Query(database, dataQuery));
 
-            // … and apply it to that populated pre-M-02 database.
             await using (var db = new AppDbContext(options))
             {
                 await db.GetService<IMigrator>().MigrateAsync(LineageMigration);
@@ -705,7 +667,6 @@ public class ProblemLineageSchemaTests(ApiFixture api) : ProblemTestBase(api)
             Assert.Equal(populated, Query(database, dataQuery));
             Assert.Equal(2, Scalar(database, columnQuery));
             Assert.Equal(4, Scalar(database, objectQuery));
-            // Every existing problem is the first version of its own lineage.
             Assert.Equal(3, Scalar(database, "SELECT COUNT(*) FROM Problems WHERE OriginProblemId IS NULL AND VersionNumber = 1"));
             Assert.Equal(3, Scalar(database, "SELECT COUNT(*) FROM Problems"));
         }

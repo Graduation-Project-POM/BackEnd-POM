@@ -9,11 +9,8 @@ public class ProblemStudentConfiguration : IEntityTypeConfiguration<ProblemStude
     public void Configure(EntityTypeBuilder<ProblemStudent> builder)
     {
         
-        // One submission per student per problem *per contest*.
         builder.HasIndex(ps => new { ps.ContestId, ps.ProblemId, ps.StudentId }).IsUnique();
 
-        // Contests are archived, never hard-deleted, so a submission always keeps
-        // its contest; Restrict guarantees that at the database level.
         builder.HasOne(ps => ps.Contest)
             .WithMany()
             .HasForeignKey(ps => ps.ContestId)

@@ -35,8 +35,6 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
             return BadRequest("Please enter your login data");
         }
 
-        // Limits are keyed on what was typed (trimmed, case-insensitive) and on the client
-        // address, and are checked before any password hashing.
         var account = MIO.Infrastructure.Services.Identifiers.Login(request.UserName);
         var address = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         throttle.EnsurePasswordCheckAllowed(account, address, countAttempt: true);
@@ -53,7 +51,6 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         }
         catch (AppException)
         {
-            // The password was right; the account is pending, deactivated or incomplete.
             throttle.RecordSuccessfulPassword(account);
             throw;
         }
@@ -70,18 +67,12 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
 
     [HttpPost("refresh")]
     [EnableRateLimiting(RateLimiterExtensions.RefreshPolicy)]
-    // Anonymous on purpose: it's called once the access token has expired. The
-    // refresh token itself is the credential.
     [AllowAnonymous]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest request)
     {
         var refreshedToken = await authService.Refresh(jwtOptions, request, UserAgent);
         return Ok(refreshedToken);
     }
-
-    // ── E-mailed account links ───────────────────────────────────────────────
-    // All anonymous. Requests for a link always get the same answer, whether or not an
-    // account exists; a link that cannot be used always gets the same error.
 
     private const string LinkRequested = "If this address belongs to an account that needs it, a message has been sent.";
 
@@ -112,8 +103,6 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         return Ok(new { message = "Your account is activated. You can sign in now." });
     }
 
-    // OD-57, step 2: the owner of the new address opens the link. The address is replaced,
-    // every session of the account ends, and the user signs in again.
     [HttpPost("confirm-email-change")]
     [AllowAnonymous]
     [EnableRateLimiting("AuthLimiter")]
@@ -141,7 +130,6 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         return Ok(new { message = "Your password has been changed. Please sign in." });
     }
 
-    // Ends the session this request was made with. Other devices stay signed in.
     [HttpPost("logout")]
     public async Task<IActionResult> Logout([FromBody] LogoutRequest? request)
     {
@@ -153,7 +141,6 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         }
     }
 
-    // Ends every session of the caller, on all devices, including this one.
     [HttpPost("logout-all")]
     public async Task<IActionResult> LogoutAll()
     {
@@ -161,12 +148,10 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         return Ok(new { message = "Signed out on all devices", sessionsEnded = ended });
     }
 
-    // The caller's own active sessions.
     [HttpGet("sessions")]
     public async Task<ActionResult<IReadOnlyList<SessionDto>>> GetSessions() =>
         Ok(await authService.GetSessions(CurrentUserId, CurrentSessionId));
 
-    // Ends one of the caller's own sessions (for example a lost phone).
     [HttpDelete("sessions/{sessionId:guid}")]
     public async Task<IActionResult> RevokeSession(Guid sessionId)
     {

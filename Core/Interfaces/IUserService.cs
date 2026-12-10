@@ -13,8 +13,6 @@ namespace MIO.Core.Interfaces
 
         Task<IEnumerable<ApprovalResponseDTO>> GetApprovalsService();
 
-        //Task<bool> IsUserExist(AuthenticationRequest request);
-
         Task<User?> GetUserService(AuthenticationRequest request);
 
          Task<UserResponseDTO?> GetUserByIDService(int UserId);
@@ -26,7 +24,7 @@ namespace MIO.Core.Interfaces
         Task<User?> UpdateUserService(int id, AdminUpdateUserDTO userDTO);
 
 
-        Task<User> DeleteUserService(int id);   // throws 404 when missing
+        Task<User> DeleteUserService(int id);
 
         Task<UserResponseDTO?> GetCurrentUserService();
         Task<User?> UpdateCurrentUserService(UpdateUserDTO userDTO);

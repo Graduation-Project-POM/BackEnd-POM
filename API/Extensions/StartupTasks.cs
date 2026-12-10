@@ -3,17 +3,6 @@ using MIO.Infrastructure;
 
 namespace MIO.API.Extensions;
 
-/// <summary>
-/// Checks that may run when the application starts. Start-up never writes to the database
-/// (ARCH-06): the first administrator is created explicitly with the seed-admin command
-/// (<see cref="MIO.Infrastructure.Maintenance.AdminBootstrap"/>).
-///   StartupTasks:ReportAccountInconsistencies (default true)
-///                                        log how many accounts lack the profile their role needs.
-///                                        Read-only: nothing is created or changed. Such accounts
-///                                        cannot sign in until an administrator completes them.
-/// The former settings StartupTasks:SeedAdmin and Seed:AdminPassword have no effect any more;
-/// when either is still configured, a warning says so.
-/// </summary>
 public static class StartupTasks
 {
     public static void Run(

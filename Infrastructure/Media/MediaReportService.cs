@@ -3,15 +3,9 @@ using MIO.Core.Entities;
 
 namespace MIO.Infrastructure.Media;
 
-/// <summary>
-/// Read-only reports for administrators (OD-66, OD-69). Nothing is deleted, moved, changed
-/// or served by them. They return identifiers and counts only: no file contents, no stored
-/// reference values (legacy values may be URLs or paths) and no delivery links.
-/// </summary>
 public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, TimeProvider time, MediaOptions options,
     MIO.Core.Interfaces.IS3Service s3)
 {
-    /// <summary>One stored image reference of a record.</summary>
     private sealed record Reference(string Table, string Column, int RecordId, string Value, bool Historical);
 
     private async Task<List<Reference>> LoadReferencesAsync()
@@ -21,7 +15,6 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
                 .Where(p => p.PhotoFileKey != null && p.PhotoFileKey != "")
                 .Select(p => new { Id = p.ID, p.PhotoFileKey, p.IsDeleted }).ToListAsync())
             .Select(p => new Reference("Problems", "PhotoFileKey", p.Id, p.PhotoFileKey!, p.IsDeleted)));
-        // Contest submissions are kept as evaluation history.
         refs.AddRange((await db.ProblemStudents.AsNoTracking()
                 .Where(s => s.SubmittedSolutionPhotoKey != null && s.SubmittedSolutionPhotoKey != "")
                 .Select(s => new { s.Id, s.SubmittedSolutionPhotoKey }).ToListAsync())
@@ -57,7 +50,6 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
         return "Other";
     }
 
-    /// <summary>OD-66: references that are not registered uploads. They are kept, never served.</summary>
     public async Task<object> LegacyReportAsync()
     {
         var refs = await LoadReferencesAsync();
@@ -80,7 +72,6 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
         };
     }
 
-    /// <summary>OD-69: report only. Nothing is cleaned up.</summary>
     public async Task<object> OrphanReportAsync(bool checkStorage)
     {
         var refs = await LoadReferencesAsync();
@@ -108,7 +99,7 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
                 else detached.Add(u.Id);
             }
             else if (using_.All(r => r.Historical)) historicalOnly.Add(u.Id);
-            if (u.OwnerUserId == null) ownerMissing.Add(u.Id);       // owner account deleted (OD-75)
+            if (u.OwnerUserId == null) ownerMissing.Add(u.Id);
         }
 
         var legacy = refs.Where(r => !IsRegistered(r.Value, known)).ToList();
@@ -131,10 +122,6 @@ public sealed class MediaReportService(AppDbContext db, IMediaStorage storage, T
         }
         else missing = new { checkedProvider = (string?)null, note = "Pass checkStorage=true to check the active provider." };
 
-        // AWS-D7 (reporting only). Direct uploads are recognisable from the metadata alone: an
-        // upload through the application is created verified (VerifiedAt == CreatedAt); a direct
-        // upload starts unverified and, if verified, later. Each direct upload had one staging
-        // object key (derived from its id); each verified upload has one finalized object key.
         var now = time.GetUtcNow().UtcDateTime;
         var direct = uploads.Where(u => u.Provider == MediaProvider.S3 && u.Purpose == MediaPurpose.Gallery &&
                                         (u.VerifiedAt == null || u.VerifiedAt != u.CreatedAt)).ToList();

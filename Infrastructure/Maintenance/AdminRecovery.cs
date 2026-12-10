@@ -9,29 +9,6 @@ using MIO.Infrastructure.Services;
 
 namespace MIO.Infrastructure.Maintenance;
 
-/// <summary>
-/// Recovery of the existing "admin" account (owner approval 2026-12-09): sets a new password
-/// and, optionally, corrects the account's e-mail address. Nothing is created or deleted: the
-/// account keeps its id, user name, role, verification exemption and all its data.
-///
-///   dotnet MIO2.dll reset-admin-password --confirm-target &lt;database&gt; --password-prompt [--set-email &lt;address&gt;]
-///   dotnet MIO2.dll reset-admin-password --confirm-target &lt;database&gt; --dry-run [--set-email &lt;address&gt;]
-///
-/// The password is typed twice at a masked prompt (or, for automation, read from standard input
-/// as two lines, or from an environment variable). It is never accepted on the command line and
-/// never printed. The connection string comes from an environment variable (default
-/// ConnectionStrings__DefaultConnection) and is never printed either.
-///
-/// In ONE transaction, under the account lock: password hash replaced, "must change password"
-/// cleared, the address replaced (when asked; refused if another account has it), every session
-/// and refresh token ended, every unused e-mailed link cancelled, and every e-mail of the account
-/// still waiting in the outbox withdrawn, so no recovery link can go to the old address. Any
-/// failure rolls everything back. --dry-run checks everything and shows the changes, writing nothing.
-///
-/// Exit codes: 0 done (or dry run passed); 3 usage; 4 target refused; 5 schema not up to date;
-/// 6 failed (nothing written); 7 password rejected; 8 address belongs to another account;
-/// 9 no "admin" administrator account.
-/// </summary>
 public static class AdminRecovery
 {
     public const string Command = "reset-admin-password";
@@ -45,22 +22,18 @@ public static class AdminRecovery
     public const int ExitEmailInUse = 8;
     public const int ExitNoAdmin = 9;
 
-    // Databases this tool never touches: the project's protected ones and the unrelated hosted database.
     private static readonly string[] Forbidden = ["PMO_Demo", "MIO", "db42154"];
     private const string LockName = "PMO_AdminRecovery";
 
-    /// <summary>Test seams. <see cref="BeforeCommit"/> runs inside the transaction, after all changes.</summary>
     public sealed class Hooks
     {
         public Func<AppDbContext, Task>? BeforeCommit { get; init; }
     }
 
-    /// <param name="prompt">Reads one secret without echoing it (the console prompt); a seam for tests.</param>
     public static async Task<int> RunAsync(
         string[] args, TextReader input, TextWriter output, Func<string, string?> environment,
         Func<string, string?>? prompt = null, TimeProvider? time = null, Hooks? hooks = null)
     {
-        // ── Arguments ───────────────────────────────────────────────────────────
         string? confirmTarget = null, passwordVariable = null, newEmail = null, auditFile = null;
         var connectionVariable = AdminBootstrap.DefaultConnectionVariable;
         bool fromStdin = false, fromPrompt = false, dryRun = false;
@@ -110,9 +83,7 @@ public static class AdminRecovery
 
         var database = builder.InitialCatalog;
         output.WriteLine("PMO administrator recovery" + (dryRun ? " (dry run: nothing is written)" : ""));
-        output.WriteLine($"Target: server {builder.DataSource}, database {database}");   // never the connection string
-
-        // ── Target ──────────────────────────────────────────────────────────────
+        output.WriteLine($"Target: server {builder.DataSource}, database {database}");
         if (string.IsNullOrWhiteSpace(database))
             return Refused(output, "The connection string must name a database.");
         if (Forbidden.Any(f => string.Equals(f, database, StringComparison.OrdinalIgnoreCase)))
@@ -120,7 +91,6 @@ public static class AdminRecovery
         if (!string.Equals(confirmTarget, database, StringComparison.Ordinal))
             return Refused(output, "--confirm-target must be the exact name of the target database.");
 
-        // ── Password (read only after the target is accepted; never echoed) ────────
         string? chosen = null;
         if (!dryRun)
         {
@@ -133,10 +103,9 @@ public static class AdminRecovery
             }
             else if (fromStdin)
             {
-                // Windows PowerShell 5.1 puts a byte order mark in front of piped text; never part of the password.
                 chosen = input.ReadLine()?.TrimStart('﻿');
                 confirmation = input.ReadLine();
-                confirmation ??= chosen;   // one line is accepted from a pipe (the caller confirmed it)
+                confirmation ??= chosen;
             }
             else
             {
@@ -161,7 +130,6 @@ public static class AdminRecovery
         {
             await using var db = new AppDbContext(options);
 
-            // ── Schema ──────────────────────────────────────────────────────────
             var known = db.Database.GetMigrations().ToList();
             var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
             if (known.Except(applied).Any() || applied.Except(known).Any())
@@ -221,7 +189,6 @@ public static class AdminRecovery
                 return ExitOk;
             }
 
-            // ── Changes (all or nothing) ───────────────────────────────────────────
             var updated = await db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u
                 .SetProperty(x => x.PasswordHash, hash!)
                 .SetProperty(x => x.PasswordSalt, salt!)
@@ -230,7 +197,6 @@ public static class AdminRecovery
             if (updated != 1) throw new InvalidOperationException("The account changed during recovery.");
 
             if (changeEmail)
-                // The new address has not been proven (the account stays exempt, as approved).
                 await db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u
                     .SetProperty(x => x.Email, newEmail!)
                     .SetProperty(x => x.EmailVerifiedAt, (DateTime?)null));
@@ -244,7 +210,6 @@ public static class AdminRecovery
             if (hooks?.BeforeCommit != null) await hooks.BeforeCommit(db);
             await tx.CommitAsync();
 
-            // ── Verification (read back) ──────────────────────────────────────────
             var after = await db.Users.AsNoTracking().SingleAsync(u => u.Id == admin.Id);
             var passwordWorks = Security.VerifyPasswordHash(chosen!, after.PasswordHash, after.PasswordSalt);
             var sessionsLeft = await db.UserSessions.CountAsync(s => s.UserId == admin.Id && s.RevokedAt == null);
@@ -276,13 +241,11 @@ public static class AdminRecovery
         }
         catch (Exception ex) when (ex is SqlException or DbUpdateException or InvalidOperationException)
         {
-            // Type only: messages can contain server details. The transaction was not committed.
             output.WriteLine($"FAILED ({ex.GetType().Name}). Nothing was written.");
             return ExitFailed;
         }
     }
 
-    /// <summary>a***@example.org — enough to recognise, not to reveal.</summary>
     public static string Mask(string email)
     {
         var at = email.IndexOf('@');
@@ -312,7 +275,6 @@ public static class AdminRecovery
         return ExitTargetRefused;
     }
 
-    /// <summary>Reads a line from the console without showing it (asterisks instead).</summary>
     public static string? ReadMasked(string label)
     {
         if (Console.IsInputRedirected) return null;

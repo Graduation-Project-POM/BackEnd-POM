@@ -5,9 +5,6 @@ using System.Security.Claims;
 
 namespace MIO.API.Authorization;
 
-// Checks whether the current user is either:
-// - An Admin or Trainer (full access), OR
-// - A Student who belongs to the requested group
 public class GroupMemberHandler
     : AuthorizationHandler<GroupMemberRequirment>
 {
@@ -42,7 +39,6 @@ public class GroupMemberHandler
         if (!int.TryParse(routeId, out int groupId) ||
             !int.TryParse(userId, out int currentUserId)) return;
 
-        // Check if the current user is a student that belongs to this group
         var isMember = await _dbContext.GroupStudents
             .AnyAsync(gs => gs.GroupId == groupId && gs.Student.UserId == currentUserId);
 

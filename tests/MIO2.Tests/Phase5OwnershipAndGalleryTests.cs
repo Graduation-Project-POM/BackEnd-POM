@@ -17,7 +17,6 @@ using Xunit;
 
 namespace MIO2.Tests;
 
-/// <summary>Helpers shared by the OD-75 / OD-77 / OD-74 / OD-76 tests.</summary>
 internal static class Owned
 {
     public static async Task<(int Id, string Key)> GalleryItemAsync(ApiFixture api, HttpClient admin, bool publish = false)
@@ -45,11 +44,6 @@ internal static class Owned
     }
 }
 
-/// <summary>
-/// OD-75 (Option 2) and OD-75d: upload records, files and history survive an eligible account
-/// deletion; current ownership is cleared, never transferred or restored; the original
-/// uploader is kept for audit only and grants nothing.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class UploadOwnershipTests(ApiFixture api)
 {
@@ -62,15 +56,15 @@ public class UploadOwnershipTests(ApiFixture api)
         var keys = new[] { await Media.FileKeyAsync(client), await Media.FileKeyAsync(client), await Media.FileKeyAsync(client, Media.ProfileRoute) };
         var profile = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.UserId));
         var payload = new Dictionary<string, object?> { ["firstName"] = profile.FirstName, ["lastName"] = profile.LastName, ["email"] = profile.Email, ["userName"] = profile.UserName, ["phoneNumber"] = profile.PhoneNumber, ["profileImageUrl"] = keys[2] };
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/User/me", payload)).StatusCode);   // one attached upload
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/User/me", payload)).StatusCode);
 
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/User/{user.UserId}")).StatusCode);
 
         foreach (var key in keys)
         {
             var row = await Owned.UploadRowAsync(api, key);
-            Assert.Null(row.OwnerUserId);                                   // ownership cleared
-            Assert.Equal(user.UserId, row.UploadedByUserId);                // history kept
+            Assert.Null(row.OwnerUserId);
+            Assert.Equal(user.UserId, row.UploadedByUserId);
             Assert.NotNull(row.VerifiedAt);
             Assert.True(File.Exists(Path.Combine(api.Factory.MediaRoot, row.StorageKey.Replace('/', Path.DirectorySeparatorChar))), "file kept");
         }
@@ -80,9 +74,6 @@ public class UploadOwnershipTests(ApiFixture api)
     [Fact]
     public async Task Problem_image_stays_visible_when_its_trainer_cannot_be_deleted_and_on_legacy_unowned_problems()
     {
-        // Owner decision 2026-12-09: a trainer who owns a problem is no longer deleted (it used to
-        // be, leaving the problem unowned). The image stays owned and visible; problems left
-        // unowned by the old rule (simulated below) keep showing their image too.
         var admin = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Admin));
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
         var trainerClient = await api.Data.ClientForAsync(trainer);
@@ -104,7 +95,6 @@ public class UploadOwnershipTests(ApiFixture api)
         Assert.StartsWith($"/media/{key}?", link);
         Assert.Equal(HttpStatusCode.OK, (await student.GetAsync(link)).StatusCode);
 
-        // Legacy data from before the decision: problem and upload without an owner.
         await api.WithDbAsync(db => db.Problems.Where(p => p.ID == problemId).ExecuteUpdateAsync(s => s.SetProperty(p => p.TrainerID, (int?)null)));
         var uploadId = Media.Id(key);
         await api.WithDbAsync(db => db.Uploads.Where(u => u.Id == uploadId).ExecuteUpdateAsync(s => s.SetProperty(u => u.OwnerUserId, (int?)null)));
@@ -121,19 +111,16 @@ public class UploadOwnershipTests(ApiFixture api)
         var key = await Media.FileKeyAsync(await api.Data.ClientForAsync(user));
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/User/{user.UserId}")).StatusCode);
 
-        // Identifier reuse is simulated at the service level: whatever account might ever carry the
-        // deleted account's numeric id, it owns nothing and starts with an empty quota.
         using (var scope = api.Factory.Services.CreateScope())
         {
             var media = scope.ServiceProvider.GetRequiredService<MediaService>();
             var error = await Assert.ThrowsAsync<AppException>(() => media.ResolveAsync(key, null, MediaAttachKind.Problem, user.UserId));
             Assert.Equal("INVALID_MEDIA_REFERENCE", error.ErrorCode);
-            await media.EnsureStoredQuotaAsync(user.UserId);                // would throw if the old uploads counted
+            await media.EnsureStoredQuotaAsync(user.UserId);
         }
         Assert.Equal(0, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.OwnerUserId == user.UserId)));
         Assert.Equal(1, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.UploadedByUserId == user.UserId)));
 
-        // Another account (an administrator included) cannot use it either.
         var other = await api.Data.ClientForAsync(await api.Data.CreateUserAsync(Role.Trainer));
         var response = await other.PostAsJsonAsync("/api/Problems", new Dictionary<string, object?>
         {
@@ -151,7 +138,6 @@ public class UploadOwnershipTests(ApiFixture api)
         var other = await api.Data.CreateUserAsync(Role.Student);
         var key = await Media.FileKeyAsync(await api.Data.ClientForAsync(user));
 
-        // Application level: any change saved through the change tracker is refused.
         foreach (var property in new[] { nameof(MediaUpload.OwnerUserId), nameof(MediaUpload.UploadedByUserId), nameof(MediaUpload.StorageKey), nameof(MediaUpload.Purpose) })
         {
             using var scope = api.Factory.Services.CreateScope();
@@ -167,7 +153,6 @@ public class UploadOwnershipTests(ApiFixture api)
             await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
         }
 
-        // Database level: ownership can only be the uploader or nothing.
         Assert.ThrowsAny<Exception>(() => Owned.Sql(api, $"UPDATE Uploads SET OwnerUserId = {other.UserId} WHERE Id = '{Media.Id(key)}'"));
         var row2 = await Owned.UploadRowAsync(api, key);
         Assert.Equal(user.UserId, row2.OwnerUserId);
@@ -182,7 +167,6 @@ public class UploadOwnershipTests(ApiFixture api)
         var client = await api.Data.ClientForAsync(user);
         var key = await Media.FileKeyAsync(client);
 
-        // Role change (no dependent data): uploads are untouched and still usable by their owner.
         var row = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.UserId));
         var payload = new Dictionary<string, object?> { ["firstName"] = row.FirstName, ["lastName"] = row.LastName, ["email"] = row.Email, ["userName"] = row.UserName, ["phoneNumber"] = row.PhoneNumber, ["profileImageUrl"] = "", ["roleID"] = (int)Role.Trainer };
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{user.UserId}", payload)).StatusCode);
@@ -196,7 +180,6 @@ public class UploadOwnershipTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Created, problem.StatusCode);
         var problemId = (await problem.ReadJsonAsync()).GetProperty("problemId").GetInt32();
 
-        // Deactivation: ownership unchanged, the account can no longer upload, the attachment stays visible.
         await api.WithDbAsync(db => db.Users.Where(u => u.Id == user.UserId).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, false)));
         Assert.Equal(HttpStatusCode.Unauthorized, (await Media.UploadAsync(asTrainer, TestImages.Png())).StatusCode);
         Assert.Equal(user.UserId, (await Owned.UploadRowAsync(api, key)).OwnerUserId);
@@ -229,9 +212,6 @@ public class UploadOwnershipTests(ApiFixture api)
             else Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
         Assert.Equal(accepted + 1, await api.WithDbAsync(db => db.Uploads.CountAsync(u => u.UploadedByUserId == user.UserId)));
 
-        // Owner decision 2026-12-09: an owned problem is protected history of a trainer. If the
-        // problem was created first, the deletion is refused and nothing is disowned; otherwise
-        // the deletion wins, the problem is refused, and every upload is kept but disowned.
         if ((await attach).StatusCode == HttpStatusCode.Created || (await attach).StatusCode == HttpStatusCode.OK)
         {
             Assert.Equal(HttpStatusCode.Conflict, (await deletion).StatusCode);
@@ -281,11 +261,6 @@ public class UploadOwnershipTests(ApiFixture api)
     }
 }
 
-/// <summary>
-/// BR-09 / D-06 with OD-15 unresolved: permanent deletion is refused (fail closed) for any
-/// account whose student profile has contest submissions, participation records or bank
-/// submissions, on every deletion endpoint; nothing is changed by a refused deletion.
-/// </summary>
 [Collection(ApiCollection.Name)]
 public class HistoricalDataDeletionGuardTests(ApiFixture api)
 {
@@ -324,7 +299,6 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
         Assert.Equal("good", submission.Feedback);
         Assert.Equal(student.UserId, (await Owned.UploadRowAsync(api, key)).OwnerUserId);
 
-        // Deactivation remains available and keeps everything.
         var row = await api.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == student.UserId));
         var payload = new Dictionary<string, object?> { ["firstName"] = row.FirstName, ["lastName"] = row.LastName, ["email"] = row.Email, ["userName"] = row.UserName, ["phoneNumber"] = row.PhoneNumber, ["profileImageUrl"] = "", ["isActive"] = false };
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{student.UserId}", payload)).StatusCode);
@@ -369,8 +343,6 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
         var applicant = await api.Data.CreateUserAsync(Role.Student, accepted: false);
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Student/{applicant.StudentId}")).StatusCode);
 
-        // Owner decision 2026-12-09: a trainer without groups, contests or problems is deleted;
-        // one who owns a problem is refused and keeps it (it used to be deleted, problem unowned).
         var emptyTrainer = await api.Data.CreateUserAsync(Role.Trainer);
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Trainer/{emptyTrainer.TrainerId}")).StatusCode);
         var trainer = await api.Data.CreateUserAsync(Role.Trainer);
@@ -398,8 +370,6 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
         Assert.True((int)(await delete).StatusCode < 500, $"delete {(int)(await delete).StatusCode}");
         var stored = await api.WithDbAsync(db => db.ProblemBankSubmissions.CountAsync(b => b.StudentId == student.StudentId));
         var exists = await api.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == student.UserId));
-        // Either the submission landed first (deletion refused, everything kept) or the deletion won
-        // and the submission was refused; never a stored submission that the deletion erased.
         if ((await submit).StatusCode == HttpStatusCode.OK)
         {
             Assert.True(exists);
@@ -414,7 +384,6 @@ public class HistoricalDataDeletionGuardTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-74 + M-12: publication, editing, removal; who sees what.</summary>
 [Collection(ApiCollection.Name)]
 public class GalleryPublicationTests(ApiFixture api)
 {
@@ -447,7 +416,6 @@ public class GalleryPublicationTests(ApiFixture api)
             Assert.Equal("no-store, private", read.Headers.CacheControl?.ToString());
         }
 
-        // Unpublishing stops new links at once; the audit of the last publication is kept.
         Assert.Equal(HttpStatusCode.OK, (await admin.PatchAsJsonAsync($"/Gallery/{id}/publication", new { isPublished = false })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/Gallery/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await student.GetAsync($"/Gallery/{id}")).StatusCode);
@@ -455,7 +423,6 @@ public class GalleryPublicationTests(ApiFixture api)
         Assert.False(row.IsPublished);
         Assert.Equal(adminUser.UserId, row.PublishedByUserId);
 
-        // Removal unpublishes, keeps the record and the file; a removed record cannot be published.
         Assert.Equal(HttpStatusCode.OK, (await admin.PatchAsJsonAsync($"/Gallery/{id}/publication", new { isPublished = true })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"/Gallery/{id}")).StatusCode);
         row = await Owned.GalleryRowAsync(api, id);
@@ -539,7 +506,6 @@ public class GalleryPublicationTests(ApiFixture api)
     }
 }
 
-/// <summary>OD-77: deleting an eligible administrator keeps every gallery record, file and state.</summary>
 [Collection(ApiCollection.Name)]
 public class GalleryAdministratorDeletionTests(ApiFixture api)
 {
@@ -572,9 +538,7 @@ public class GalleryAdministratorDeletionTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync((await read.ReadJsonAsync()).GetProperty("mediaUrl").GetString())).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/Gallery/{draftId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/Gallery/{removedId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await keeper.GetAsync($"/Gallery/{draftId}")).StatusCode);   // still manageable
-
-        // Uploads kept, ownerless, not re-attachable by the remaining administrator.
+        Assert.Equal(HttpStatusCode.OK, (await keeper.GetAsync($"/Gallery/{draftId}")).StatusCode);
         foreach (var key in new[] { publishedKey, draftKey })
         {
             var row = await Owned.UploadRowAsync(api, key);
@@ -606,11 +570,6 @@ public class GalleryAdministratorDeletionTests(ApiFixture api)
     }
 }
 
-/// <summary>
-/// OD-76: direct (S3) gallery uploads — fake storage only. The link targets a staging key; the
-/// served object is written by the server from exactly the bytes it verified, so a reused link
-/// cannot replace verified content.
-/// </summary>
 public class DirectUploadReplacementTests
 {
     private sealed class S3Factory : PmoApiFactory
@@ -625,7 +584,6 @@ public class DirectUploadReplacementTests
             ["AWS:Region"] = "eu-north-1",
         };
 
-        // Exercises the protections a future, size-enforcing direct upload would rely on (AWS-D6).
         protected override void ConfigureExtraServices(IServiceCollection services)
         {
             services.RemoveAll<MIO.Infrastructure.Media.IDirectUploadPolicy>();
@@ -668,20 +626,17 @@ public class DirectUploadReplacementTests
             var (key, staging, final) = await LinkAsync(factory, admin);
             var original = TestImages.Png(3, 3);
             factory.S3.Objects[staging] = (original, "image/png");
-            Assert.False(factory.S3.Objects.ContainsKey(final));                 // nothing served before verification
-
-            // The client swaps the staging object right after the backend read it.
+            Assert.False(factory.S3.Objects.ContainsKey(final));
             factory.S3.AfterRead = k => { if (k == staging) factory.S3.Objects[staging] = ("<script>x</script>"u8.ToArray(), "image/png"); };
             var added = await admin.PostAsJsonAsync("/Gallery/upload-media", Item(key));
             factory.S3.AfterRead = null;
             Assert.Equal(HttpStatusCode.OK, added.StatusCode);
-            Assert.Equal(original, factory.S3.Objects[final].Content);           // exactly the verified bytes
+            Assert.Equal(original, factory.S3.Objects[final].Content);
             var id = (await added.ReadJsonAsync()).GetProperty("mediatId").GetInt32();
 
-            // Reusing the upload link after verification only changes the staging object.
             factory.S3.Objects[staging] = (TestImages.Png(9, 9), "image/png");
             Assert.Equal(HttpStatusCode.OK, (await admin.PatchAsJsonAsync($"/Gallery/{id}/publication", new { isPublished = true })).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(key))).StatusCode);   // reuse: no re-verification
+            Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(key))).StatusCode);
             Assert.Equal(original, factory.S3.Objects[final].Content);
             using var scope = factory.Services.CreateScope();
             var row = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Uploads.AsNoTracking().SingleAsync(u => u.Id == Media.Id(key));
@@ -711,7 +666,7 @@ public class DirectUploadReplacementTests
             var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => admin.PostAsJsonAsync("/Gallery/upload-media", Item(key))));
             factory.S3.AfterRead = null;
             Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
-            Assert.Equal(1, writes);                                             // one verification read, one write
+            Assert.Equal(1, writes);
             Assert.Equal(TestImages.Png(4, 4), factory.S3.Objects[final].Content);
         }
         finally
@@ -734,7 +689,7 @@ public class DirectUploadReplacementTests
                 new { fileName = "x.png", contentType = "image/png", size = 100, category = (int)MediaCategory.GalleryImage })).StatusCode);
 
             var (wrongKey, wrongStaging, wrongFinal) = await LinkAsync(factory, admin);
-            factory.S3.Objects[wrongStaging] = (TestImages.Gif(), "image/png");             // declared PNG, stored GIF
+            factory.S3.Objects[wrongStaging] = (TestImages.Gif(), "image/png");
             Assert.Equal("UNSUPPORTED_MEDIA_TYPE", await (await admin.PostAsJsonAsync("/Gallery/upload-media", Item(wrongKey))).ErrorCodeAsync());
             Assert.False(factory.S3.Objects.ContainsKey(wrongFinal));
 
@@ -793,24 +748,20 @@ public class DirectUploadReplacementTests
     }
 }
 
-/// <summary>Characterizes what structural inspection does not do (documented limitation, not a goal).</summary>
 public class ImageValidationScopeTests
 {
     [Fact]
     public void Known_limitation_compressed_pixel_data_is_not_decoded()
     {
         var options = new MediaOptions();
-        // PNG whose IDAT is not a valid zlib stream but whose chunk checksums are correct.
         var png = TestImages.PngWithRawIdat([0xDE, 0xAD, 0xBE, 0xEF]);
         Assert.Equal("png", ImageInspector.Inspect(png, options).Format);
-        // A flipped bit inside a checksummed chunk is still caught.
         var corrupted = TestImages.Png();
         corrupted[^20] ^= 0x01;
         Assert.Throws<ImageInspector.InvalidImageException>(() => ImageInspector.Inspect(corrupted, options));
     }
 }
 
-/// <summary>M-12 on disposable databases: fresh, populated upgrade, constraints, rollback and refusals.</summary>
 [Collection(ApiCollection.Name)]
 public class GalleryPublicationMigrationTests(ApiFixture api)
 {
@@ -840,7 +791,6 @@ public class GalleryPublicationMigrationTests(ApiFixture api)
     {
         var applied = await api.WithDbAsync(async db => (await db.Database.GetAppliedMigrationsAsync()).ToList());
         Assert.Equal(applied.IndexOf(Previous) + 1, applied.IndexOf(Publication));
-        // Only the e-mail outbox (approved 2026-12-09) has been added after it.
         Assert.Equal(["20261209181216_AddEmailOutbox"], applied.Skip(applied.IndexOf(Publication) + 1));
         Assert.False(await api.WithDbAsync(db => Task.FromResult(db.Database.HasPendingModelChanges())));
     }
@@ -888,21 +838,18 @@ public class GalleryPublicationMigrationTests(ApiFixture api)
                 "SELECT CONCAT((SELECT COUNT(*) FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID('Gallery')), ':', (SELECT TOP 1 delete_referential_action_desc COLLATE DATABASE_DEFAULT FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID('Gallery')), ':', (SELECT IS_NULLABLE COLLATE DATABASE_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Gallery' AND COLUMN_NAME = 'UploadedByID'))"));
             Assert.Equal("1", Scalar(database, "SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID('Gallery') AND name = 'IX_Gallery_Published' AND has_filter = 1"));
 
-            // Constraints.
             Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET IsPublished = 1, PublishedAt = SYSUTCDATETIME(), PublishedByUserId = 1 WHERE IsDeleted = 1"));
-            Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET IsPublished = 1 WHERE Title = 'Visible legacy'"));   // no audit
-            Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET PublishedAt = SYSUTCDATETIME() WHERE Title = 'Visible legacy'"));   // half audit
-            Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET UploadedByID = (SELECT MAX(Id) FROM Users) WHERE Title = 'Visible legacy'"));   // transfer
+            Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET IsPublished = 1 WHERE Title = 'Visible legacy'"));
+            Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET PublishedAt = SYSUTCDATETIME() WHERE Title = 'Visible legacy'"));
+            Assert.Throws<SqlException>(() => Execute(database, "UPDATE Gallery SET UploadedByID = (SELECT MAX(Id) FROM Users) WHERE Title = 'Visible legacy'"));
             Assert.Equal(before, Scalar(database, checksum));
 
-            // No meaningful new state: rollback and re-apply are clean.
             await MigrateAsync(Previous);
             Assert.Equal("0", Scalar(database, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Gallery' AND COLUMN_NAME IN ('IsPublished', 'PublishedAt', 'PublishedByUserId', 'AddedByUserId')"));
             Assert.Equal("NO", Scalar(database, "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Gallery' AND COLUMN_NAME = 'UploadedByID'"));
             Assert.Equal(before, Scalar(database, checksum));
             await MigrateAsync(Publication);
 
-            // Each kind of meaningful state refuses the rollback and loses nothing.
             var states = new (string Name, string Set, string Reset)[]
             {
                 ("published", "UPDATE Gallery SET IsPublished = 1, PublishedAt = SYSUTCDATETIME(), PublishedByUserId = 7 WHERE Title = 'Visible legacy'",
