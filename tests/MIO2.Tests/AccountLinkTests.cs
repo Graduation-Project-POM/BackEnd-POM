@@ -145,10 +145,15 @@ public class EmailVerificationTests(ApiFixture api) : AccountLinkTestBase
         Assert.Null((await UserAsync(name)).EmailVerifiedAt);
         Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(name, ChosenPassword)).StatusCode);
 
-        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/verify-email", new { token })).StatusCode);
+        var first = await PostAsync("/Auth/verify-email", new { token });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.False((await first.ReadJsonAsync()).GetProperty("alreadyConfirmed").GetBoolean());
         var verifiedAt = (await UserAsync(name)).EmailVerifiedAt;
 
-        await AssertInvalidLinkAsync(await PostAsync("/Auth/verify-email", new { token }));
+        // Opened again: nothing changes, and the owner is told the address is already confirmed.
+        var again = await PostAsync("/Auth/verify-email", new { token });
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.True((await again.ReadJsonAsync()).GetProperty("alreadyConfirmed").GetBoolean());
         Assert.Equal(verifiedAt, (await UserAsync(name)).EmailVerifiedAt);
 
         // Only a hash is stored.
@@ -165,8 +170,11 @@ public class EmailVerificationTests(ApiFixture api) : AccountLinkTestBase
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => PostAsync("/Auth/verify-email", new { token })));
 
-        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
-        Assert.Equal(5, responses.Count(r => r.StatusCode == HttpStatusCode.BadRequest));
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        var already = new List<bool>();
+        foreach (var r in responses)
+            already.Add((await r.ReadJsonAsync()).GetProperty("alreadyConfirmed").GetBoolean());
+        Assert.Single(already, a => !a);
         Assert.NotNull((await UserAsync(name)).EmailVerifiedAt);
         Assert.Equal(1, await DbAsync(db => db.UserTokens.CountAsync(t => t.User.UserName == name && t.UsedAt != null)));
     }
@@ -272,6 +280,11 @@ public class EmailVerificationTests(ApiFixture api) : AccountLinkTestBase
         await AssertInvalidLinkAsync(await PostAsync("/Auth/verify-email", new { token = first }));
         Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/verify-email", new { token = second })).StatusCode);
         Assert.Equal(0, await DbAsync(db => db.UserTokens.CountAsync(t => t.User.UserName == name && t.UsedAt == null && t.RevokedAt == null)));
+
+        // The cancelled first link, opened after the address was confirmed with the newer one.
+        var late = await PostAsync("/Auth/verify-email", new { token = first });
+        Assert.Equal(HttpStatusCode.OK, late.StatusCode);
+        Assert.True((await late.ReadJsonAsync()).GetProperty("alreadyConfirmed").GetBoolean());
     }
 
     [Fact]
@@ -690,6 +703,57 @@ public class PasswordRecoveryTests(ApiFixture api) : AccountLinkTestBase
             new { currentPassword = TestSecrets.UserPassword, newPassword = ChosenPassword })).StatusCode);
 
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/User/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Changing_the_password_while_signed_in_cancels_an_unused_recovery_link()
+    {
+        var user = await Data.CreateUserAsync(Role.Student);
+        var token = await RequestLinkAsync(user);
+        var client = With((await (await LoginAsync(user.UserName)).ReadJsonAsync()).GetProperty("accessToken").GetString()!);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/User/me/password",
+            new { currentPassword = TestSecrets.UserPassword, newPassword = ChosenPassword })).StatusCode);
+
+        await AssertInvalidLinkAsync(await PostAsync("/Auth/reset-password", new { token, newPassword = "Yet-Another-Passw0rd!" }));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(user.UserName, ChosenPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Password_set_by_an_administrator_cancels_an_unused_recovery_link()
+    {
+        var admin = await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin));
+        var user = await Data.CreateUserAsync(Role.Student);
+        var token = await RequestLinkAsync(user);
+        var row = await UserAsync(user.UserName);
+
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/User/{user.UserId}", new
+        {
+            firstName = row.FirstName, lastName = row.LastName, email = row.Email, userName = row.UserName,
+            phoneNumber = row.PhoneNumber, profileImageUrl = "", newPassword = "Set-By-The-Admin-1!",
+        })).StatusCode);
+
+        await AssertInvalidLinkAsync(await PostAsync("/Auth/reset-password", new { token, newPassword = ChosenPassword }));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(user.UserName, "Set-By-The-Admin-1!")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Activating_an_account_cancels_a_recovery_link_asked_for_before()
+    {
+        var admin = await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin));
+        var name = NewName("act");
+        var email = $"{name}@example.test";
+        Assert.True((await admin.PostAsJsonAsync("/User", RegistrationBody(name, password: null, role: (int)Role.Trainer))).IsSuccessStatusCode);
+        var activation = await TokenFromMailAsync(email, ActivateSubject);
+
+        // "Forgot password" before activating: a recovery link is sent too.
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/forgot-password", new { email })).StatusCode);
+        var recovery = await TokenFromMailAsync(email, ResetSubject);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/activate", new { token = activation, newPassword = ChosenPassword })).StatusCode);
+
+        await AssertInvalidLinkAsync(await PostAsync("/Auth/reset-password", new { token = recovery, newPassword = "Yet-Another-Passw0rd!" }));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(name, ChosenPassword)).StatusCode);
     }
 }
 

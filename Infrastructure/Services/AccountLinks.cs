@@ -167,6 +167,17 @@ public sealed class AccountTokenService(AppDbContext db, TimeProvider time, Acco
     }
 
     /// <summary>
+    /// The stored token of exactly this purpose, used or not, without changing it. Null
+    /// for an unknown token or another purpose.
+    /// </summary>
+    public async Task<UserToken?> FindAsync(string? token, string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 200) return null;
+        var hash = Hash(token);
+        return await db.UserTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash && t.Purpose == purpose);
+    }
+
+    /// <summary>
     /// Whose token this is, without using it up. Used to take that account's lock before
     /// the token is consumed. Null for an unknown token or another purpose.
     /// </summary>
@@ -627,15 +638,30 @@ public sealed class AccountLinkService(
     /// Records that the owner of the address the link was sent to has proven it. Changes
     /// nothing else: approval and deactivation stay exactly as they are.
     /// </summary>
-    public async Task VerifyEmailAsync(string? token)
+    /// <returns>
+    /// False when this call confirmed the address. True when the link cannot be used any
+    /// more but the address it was sent to is already confirmed (the link was opened
+    /// again, or a newer link was used): the owner is told so instead of getting an error.
+    /// Only the holder of a link sent to that address learns this.
+    /// </returns>
+    public async Task<bool> VerifyEmailAsync(string? token)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         await LockOwnerAsync(token, UserTokenPurpose.EmailVerification);
 
-        var used = await tokens.ConsumeAsync(token, UserTokenPurpose.EmailVerification) ?? throw InvalidLink();
-        await MarkVerifiedAsync(used);
+        var used = await tokens.ConsumeAsync(token, UserTokenPurpose.EmailVerification);
+        if (used == null)
+        {
+            var known = await tokens.FindAsync(token, UserTokenPurpose.EmailVerification) ?? throw InvalidLink();
+            var confirmed = await db.Users.AnyAsync(u =>
+                u.Id == known.UserId && u.Email == known.Email && u.EmailVerifiedAt != null);
+            if (!confirmed) throw InvalidLink();
+            return true;
+        }
 
+        await MarkVerifiedAsync(used);
         await transaction.CommitAsync();
+        return false;
     }
 
     /// <summary>Proves the address and sets the first password, in one step. Does not sign the user in.</summary>
@@ -656,6 +682,8 @@ public sealed class AccountLinkService(
             .SetProperty(x => x.PasswordSalt, salt)
             .SetProperty(x => x.MustChangePassword, false)
             .SetProperty(x => x.LastUpdatedAt, now));
+        // The password has just been chosen: a recovery link asked for earlier is not needed any more.
+        await tokens.RevokeAllAsync(used.UserId, UserTokenPurpose.PasswordReset);
         await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(db, used.UserId, SessionRevocationReason.PasswordChanged, now);
 
         await transaction.CommitAsync();

@@ -451,14 +451,29 @@ namespace MIO.Infrastructure.Services
             });
 
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+            // Same lock as "using an e-mailed link", so the two never deadlock on the account.
+            await AccountTokenService.LockAccountAsync(_dbContext, user.Id);
             user.PasswordHash = hash;
             user.PasswordSalt = salt;
             user.MustChangePassword = false;
             user.LastUpdatedAt = _time.GetUtcNow().UtcDateTime;
             await _dbContext.SaveChangesAsync();
+            await RevokeRecoveryLinksAsync(user.Id);
             await MIO.Infrastructure.Services.SessionRevocation.RevokeAllAsync(
                 _dbContext, user.Id, SessionRevocationReason.PasswordChanged, _time.GetUtcNow().UtcDateTime, keepSessionId);
             await transaction.CommitAsync();
+        }
+
+        /// <summary>
+        /// The password has just changed, so a recovery link asked for earlier is not needed
+        /// any more and must not be able to replace the new password.
+        /// </summary>
+        private Task RevokeRecoveryLinksAsync(int userId)
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            return _dbContext.UserTokens
+                .Where(t => t.UserId == userId && t.Purpose == UserTokenPurpose.PasswordReset && t.UsedAt == null && t.RevokedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, (DateTime?)now));
         }
 
         public async Task<UserResponseDTO?> GetUserByIDService(int UserId)
@@ -689,6 +704,8 @@ namespace MIO.Infrastructure.Services
             }
 
             await SaveUserChangesAsync();
+            if (passwordChanged)
+                await RevokeRecoveryLinksAsync(existingUser.Id);
 
             // End every session so the new password / role / status takes effect at once:
             // the open sessions' access tokens stop working on their next request.

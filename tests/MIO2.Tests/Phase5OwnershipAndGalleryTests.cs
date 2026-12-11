@@ -840,7 +840,8 @@ public class GalleryPublicationMigrationTests(ApiFixture api)
     {
         var applied = await api.WithDbAsync(async db => (await db.Database.GetAppliedMigrationsAsync()).ToList());
         Assert.Equal(applied.IndexOf(Previous) + 1, applied.IndexOf(Publication));
-        Assert.Equal(Publication, applied[^1]);
+        // Later migrations may follow it; only the order of these two is checked.
+        Assert.True(applied.IndexOf(Previous) >= 0, "the uploads migration was not applied");
         Assert.False(await api.WithDbAsync(db => Task.FromResult(db.Database.HasPendingModelChanges())));
     }
 

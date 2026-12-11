@@ -90,8 +90,12 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
     [EnableRateLimiting("AuthLimiter")]
     public async Task<IActionResult> VerifyEmail([FromBody] LinkTokenRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
     {
-        await links.VerifyEmailAsync(request?.Token);
-        return Ok(new { message = "Your e-mail address has been confirmed." });
+        var alreadyConfirmed = await links.VerifyEmailAsync(request?.Token);
+        return Ok(new
+        {
+            message = alreadyConfirmed ? "Your e-mail address is already confirmed." : "Your e-mail address has been confirmed.",
+            alreadyConfirmed,
+        });
     }
 
     [HttpPost("resend-verification")]
