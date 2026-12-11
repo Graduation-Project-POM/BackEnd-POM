@@ -98,6 +98,15 @@ public class AuthController(JwtOptions jwtOptions,IUserService userServices, IAu
         });
     }
 
+    /// <summary>What the page of an e-mailed link should show. Uses nothing up.</summary>
+    [HttpPost("link-status")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthLimiter")]
+    public async Task<IActionResult> LinkStatus([FromBody] LinkStatusRequest request, [FromServices] MIO.Infrastructure.Services.AccountLinkService links)
+    {
+        return Ok(new { state = await links.LinkStatusAsync(request?.Token, request?.Kind) });
+    }
+
     [HttpPost("resend-verification")]
     [AllowAnonymous]
     [EnableRateLimiting("AuthLimiter")]

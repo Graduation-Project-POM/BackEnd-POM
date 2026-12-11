@@ -632,6 +632,53 @@ public sealed class AccountLinkService(
         await transaction.CommitAsync();
     }
 
+    // ── Looking at a link ────────────────────────────────────────────────────
+
+    public const string LinkValid = "valid";
+    public const string LinkDone = "done";
+    public const string LinkInvalid = "invalid";
+
+    /// <summary>
+    /// What the page of an e-mailed link should show, without using the link: "valid" (show
+    /// the button or form), "done" (an address-confirming link whose address is already
+    /// confirmed: say so, nothing to do) or "invalid" (say the link is no longer valid).
+    /// Changes nothing, so mail scanners that open links do no harm. Using the link still
+    /// checks everything again.
+    /// </summary>
+    public async Task<string> LinkStatusAsync(string? token, string? kind)
+    {
+        var purpose = kind switch
+        {
+            "verify" => UserTokenPurpose.EmailVerification,
+            "activate" => UserTokenPurpose.AccountActivation,
+            "reset" => UserTokenPurpose.PasswordReset,
+            "emailChange" => UserTokenPurpose.EmailChange,
+            _ => null,
+        };
+        if (purpose == null) return LinkInvalid;
+
+        var row = await tokens.FindAsync(token, purpose);
+        if (row == null) return LinkInvalid;
+
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.Id == row.UserId)
+            .Select(u => new { u.Email, u.IsActive, u.EmailVerifiedAt })
+            .FirstOrDefaultAsync();
+        if (user == null) return LinkInvalid;
+
+        var provesAddress = purpose is UserTokenPurpose.EmailVerification or UserTokenPurpose.AccountActivation;
+        var usable = row.UsedAt == null && row.RevokedAt == null && row.ExpiresAt > Now &&
+                     (provesAddress ? user.Email == row.Email : user.IsActive);
+        if (usable) return LinkValid;
+
+        // Opened again after it was used, or after a newer link was used: the address it was
+        // sent to is confirmed, so there is nothing left to do with it.
+        if (provesAddress && user.Email == row.Email && user.EmailVerifiedAt != null)
+            return LinkDone;
+
+        return LinkInvalid;
+    }
+
     // ── Using links ──────────────────────────────────────────────────────────
 
     /// <summary>

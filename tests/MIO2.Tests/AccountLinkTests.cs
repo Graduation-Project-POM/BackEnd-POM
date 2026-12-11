@@ -757,6 +757,93 @@ public class PasswordRecoveryTests(ApiFixture api) : AccountLinkTestBase
     }
 }
 
+/// <summary>
+/// What the page of an e-mailed link shows when it opens: the button or form only while the
+/// link can be used; otherwise just a message. Looking never uses a link up.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public class LinkStatusTests(ApiFixture api) : AccountLinkTestBase
+{
+    protected override PmoApiFactory Host => api.Factory;
+    protected override TestData Data => api.Data;
+
+    private async Task<string> StatusAsync(string? token, string? kind)
+    {
+        var response = await PostAsync("/Auth/link-status", new { token, kind });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.ReadJsonAsync()).GetProperty("state").GetString()!;
+    }
+
+    [Fact]
+    public async Task Verification_link_is_valid_until_used_and_then_reports_the_address_as_confirmed()
+    {
+        var name = await RegisterAsync();
+        var token = await TokenFromMailAsync($"{name}@example.test", VerifySubject);
+
+        // Looking (as often as anyone likes) uses nothing up.
+        Assert.Equal("valid", await StatusAsync(token, "verify"));
+        Assert.Equal("valid", await StatusAsync(token, "verify"));
+        Assert.Null((await UserAsync(name)).EmailVerifiedAt);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/verify-email", new { token })).StatusCode);
+        Assert.Equal("done", await StatusAsync(token, "verify"));
+
+        // Another kind of page, or a broken token, is never valid.
+        Assert.Equal("invalid", await StatusAsync(token, "activate"));
+        Assert.Equal("invalid", await StatusAsync(token, "reset"));
+        foreach (var (bad, kind) in new (string?, string?)[] { (null, "verify"), ("", "verify"), ("nope", "verify"), (token + "x", "verify"), (new string('A', 500), "verify"), (token, null), (token, "other") })
+            Assert.Equal("invalid", await StatusAsync(bad, kind));
+    }
+
+    [Fact]
+    public async Task Replaced_verification_link_is_invalid_until_the_newer_one_is_used()
+    {
+        var name = await RegisterAsync();
+        var email = $"{name}@example.test";
+        var first = await TokenFromMailAsync(email, VerifySubject);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/resend-verification", new { email })).StatusCode);
+        var second = await TokenFromMailAsync(email, VerifySubject, expectedCount: 2);
+
+        Assert.Equal("invalid", await StatusAsync(first, "verify"));
+        Assert.Equal("valid", await StatusAsync(second, "verify"));
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/verify-email", new { token = second })).StatusCode);
+        Assert.Equal("done", await StatusAsync(first, "verify"));
+    }
+
+    [Fact]
+    public async Task Activation_link_shows_the_form_once_and_afterwards_only_says_the_account_is_activated()
+    {
+        var admin = await Data.ClientForAsync(await Data.CreateUserAsync(Role.Admin));
+        var name = NewName("lst");
+        var email = $"{name}@example.test";
+        Assert.True((await admin.PostAsJsonAsync("/User", RegistrationBody(name, password: null, role: (int)Role.Trainer))).IsSuccessStatusCode);
+        var token = await TokenFromMailAsync(email, ActivateSubject);
+
+        Assert.Equal("valid", await StatusAsync(token, "activate"));
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/activate", new { token, newPassword = ChosenPassword })).StatusCode);
+        Assert.Equal("done", await StatusAsync(token, "activate"));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(name, ChosenPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Used_or_expired_recovery_link_is_invalid()
+    {
+        var user = await Data.CreateUserAsync(Role.Student);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/forgot-password", new { email = user.Email })).StatusCode);
+        var token = await TokenFromMailAsync(user.Email, ResetSubject);
+
+        Assert.Equal("valid", await StatusAsync(token, "reset"));
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/reset-password", new { token, newPassword = ChosenPassword })).StatusCode);
+        Assert.Equal("invalid", await StatusAsync(token, "reset"));
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync("/Auth/forgot-password", new { email = user.Email })).StatusCode);
+        var expired = await TokenFromMailAsync(user.Email, ResetSubject, expectedCount: 2);
+        using (Host.Clock.Travel(TimeSpan.FromMinutes(31)))
+            Assert.Equal("invalid", await StatusAsync(expired, "reset"));
+    }
+}
+
 /// <summary>Limits and configuration of the link workflows, each on its own host.</summary>
 [Collection(ApiCollection.Name)]
 public class AccountLinkLimitAndConfigurationTests(ApiFixture api)

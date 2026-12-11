@@ -6,6 +6,16 @@ public class LinkTokenRequest
     public string? Token { get; set; }
 }
 
+/// <summary>
+/// A token from an e-mailed link and the page it was opened on: "verify", "activate",
+/// "reset" or "emailChange".
+/// </summary>
+public class LinkStatusRequest
+{
+    public string? Token { get; set; }
+    public string? Kind { get; set; }
+}
+
 /// <summary>A token from an e-mailed link plus the password its owner chooses.</summary>
 public class LinkPasswordRequest
 {
