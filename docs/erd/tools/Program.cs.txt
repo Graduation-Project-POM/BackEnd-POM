@@ -1,0 +1,57 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.EntityFrameworkCore.Storage;
+using MIO.Infrastructure;
+
+var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer("Server=no-such-host.invalid;Database=none").Options;
+using var ctx = new AppDbContext(opts);
+var design = ctx.GetService<IDesignTimeModel>().Model;
+var asm = ctx.GetService<IMigrationsAssembly>();
+var differ = ctx.GetService<IMigrationsModelDiffer>();
+var init = ctx.GetService<IModelRuntimeInitializer>();
+
+IModel Prep(IModel m) { if (m is IMutableModel mm) m = mm.FinalizeModel(); return init.Initialize(m, designTime: true); }
+var snap = Prep(asm.ModelSnapshot.Model);
+string Desc(MigrationOperation o) => o.GetType().Name + " " + string.Join(" ", new[]{"Table","Name"}.Select(p => o.GetType().GetProperty(p)?.GetValue(o)?.ToString()));
+var drift = differ.GetDifferences(snap.GetRelationalModel(), design.GetRelationalModel()).Select(Desc).ToList();
+
+var ids = asm.Migrations.Keys.OrderBy(k => k).ToList();
+var last = asm.CreateMigration(asm.Migrations[ids.Last(k => asm.Migrations[k].Assembly.GetTypes().Any())], ctx.Database.ProviderName);
+var lastDrift = differ.GetDifferences(Prep(last.TargetModel).GetRelationalModel(), snap.GetRelationalModel()).Select(Desc).ToList();
+
+var rel = design.GetRelationalModel();
+var model = rel.Tables.OrderBy(t => t.Name).Select(t => new {
+  name = t.Name,
+  entity = t.EntityTypeMappings.First().TypeBase.ClrType.Name,
+  shared = t.EntityTypeMappings.First().TypeBase.ClrType == typeof(Dictionary<string, object>),
+  columns = t.Columns.Select(c => new { name = c.Name, type = c.StoreType, nullable = c.IsNullable,
+      identity = c.PropertyMappings.First().Property.GetValueGenerationStrategy(StoreObjectIdentifier.Table(t.Name, t.Schema)) == SqlServerValueGenerationStrategy.IdentityColumn,
+      def = c.TryGetDefaultValue(out var d) ? d?.ToString() : null }).ToList(),
+  pk = t.PrimaryKey.Columns.Select(c => c.Name).ToList(),
+  indexes = t.Indexes.Select(i => new { name = i.Name, cols = i.Columns.Select(c => c.Name).ToList(), unique = i.IsUnique, filter = i.Filter }).ToList(),
+  fks = t.ForeignKeyConstraints.Select(f => new { name = f.Name, cols = f.Columns.Select(c => c.Name).ToList(), refTable = f.PrincipalTable.Name, refCols = f.PrincipalColumns.Select(c => c.Name).ToList(), onDelete = f.OnDeleteAction.ToString() }).ToList(),
+  checks = design.GetEntityTypes().Where(e => e.GetTableName() == t.Name).SelectMany(e => e.GetCheckConstraints()).Select(c => new { name = c.Name, sql = c.Sql }).ToList(),
+}).ToList();
+
+var ops = new List<object>();
+foreach (var id in ids) {
+  var mig = asm.CreateMigration(asm.Migrations[id], ctx.Database.ProviderName);
+  foreach (var o in mig.UpOperations)
+    ops.Add(new { mig = id, type = o.GetType().Name, op = JsonSerializer.SerializeToElement(o, o.GetType(), new JsonSerializerOptions{ Converters = { new TypeConv(), new ObjConv() }, ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles }) });
+}
+File.WriteAllText(args[0], JsonSerializer.Serialize(new { migrations = ids, drift, lastDesignerDrift = lastDrift, lastDesigner = ids.Last(), model, ops }, new JsonSerializerOptions{ WriteIndented = true }));
+File.WriteAllText(args[1], ctx.Database.GenerateCreateScript());
+Console.WriteLine($"migrations={ids.Count} tables={model.Count} fks={model.Sum(m=>m.fks.Count)} drift={drift.Count} lastDrift={lastDrift.Count}");
+
+class TypeConv : System.Text.Json.Serialization.JsonConverter<Type> {
+  public override Type Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => null;
+  public override void Write(Utf8JsonWriter w, Type v, JsonSerializerOptions o) => w.WriteStringValue(v.Name);
+}
+class ObjConv : System.Text.Json.Serialization.JsonConverter<object> {
+  public override object Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => null;
+  public override void Write(Utf8JsonWriter w, object v, JsonSerializerOptions o) => w.WriteStringValue(v.ToString());
+}

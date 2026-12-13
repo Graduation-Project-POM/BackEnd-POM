@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using MIO.Core.Settings;
 using MIO.Core.Interfaces;
 using MIO.Infrastructure.Services;
@@ -53,6 +53,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IContestService, ContestService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IGroupService, GroupService>();
+        services.AddScoped<IReportService, ReportService>();
         
         services.AddScoped<IAuthorizationHandler, GroupMemberHandler>();
         services.AddScoped<IAuthorizationHandler, ContestOwnerHandler>();

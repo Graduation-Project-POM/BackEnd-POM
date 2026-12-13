@@ -1,0 +1,403 @@
+// PMO platform database (SQL Server, EF Core 9). Generated from the model at migration 20261209181216_AddEmailOutbox.
+// Paste into https://dbdiagram.io or parse with @dbml/core.
+
+Project PMO {
+  database_type: 'SQL Server'
+}
+
+Table "ContestProblem" {
+  "ContestsId" "int" [not null]
+  "ProblemsID" "int" [not null]
+
+  indexes {
+    ("ContestsId", "ProblemsID") [pk]
+    "ProblemsID" [name: 'IX_ContestProblem_ProblemsID']
+  }
+}
+
+Table "Contests" {
+  "Id" "int" [pk, increment, not null]
+  "CancelledAt" "datetime2" [null]
+  "DeletedAt" "datetime2" [null]
+  "Description" "nvarchar(2000)" [null]
+  "Difficulty" "int" [not null, note: 'enum Difficulty: 1=Easy, 2=Medium, 3=Hard']
+  "EndAt" "datetime2" [not null]
+  "IsDeleted" "bit" [not null]
+  "StartAt" "datetime2" [not null]
+  "Status" "int" [not null, note: 'enum ContestStatus: 1=Upcoming, 2=Running, 3=Ended, 4=Cancelled']
+  "Title" "nvarchar(200)" [not null]
+  "TrainerId" "int" [null]
+
+  indexes {
+    "TrainerId" [name: 'IX_Contests_TrainerId']
+  }
+}
+
+Table "ContestStudents" {
+  "Id" "int" [pk, increment, not null]
+  "ContestId" "int" [not null]
+  "ProblemSolved" "int" [not null]
+  "Score" "int" [not null]
+  "StudentId" "int" [not null]
+  "TimeToFinishTheContest" "float" [not null]
+
+  indexes {
+    ("ContestId", "StudentId") [name: 'IX_ContestStudents_ContestId_StudentId', unique]
+    "StudentId" [name: 'IX_ContestStudents_StudentId']
+  }
+}
+
+Table "EmailOutbox" {
+  "Id" "bigint" [pk, increment, not null]
+  "Attempts" "int" [not null]
+  "CompletedAt" "datetime2" [null]
+  "CreatedAt" "datetime2" [not null]
+  "ExpiresAt" "datetime2" [not null]
+  "Kind" "nvarchar(32)" [not null]
+  "LastAttemptAt" "datetime2" [null]
+  "LastError" "nvarchar(200)" [null]
+  "LeaseId" "uniqueidentifier" [null]
+  "LeaseUntil" "datetime2" [null]
+  "NextAttemptAt" "datetime2" [not null]
+  "Parameters" "nvarchar(2000)" [null]
+  "Provider" "nvarchar(16)" [null]
+  "ProviderMessageId" "nvarchar(200)" [null]
+  "ProviderPinned" "bit" [not null]
+  "Recipient" "nvarchar(256)" [not null]
+  "SentAt" "datetime2" [null]
+  "State" "nvarchar(16)" [not null]
+  "UserId" "int" [null, note: 'logical reference to Users.Id (no FK)']
+  "UserTokenId" "int" [null, note: 'logical reference to UserTokens.Id (no FK)']
+
+  indexes {
+    "CompletedAt" [name: 'IX_EmailOutbox_CompletedAt']
+    ("State", "NextAttemptAt") [name: 'IX_EmailOutbox_State_NextAttemptAt']
+    ("UserId", "State") [name: 'IX_EmailOutbox_UserId_State']
+  }
+
+  Note: '''
+  Check constraints:
+  CK_EmailOutbox_Attempts: [Attempts] >= 0
+  CK_EmailOutbox_State: [State] IN (\'Pending\', \'Processing\', \'RetryScheduled\', \'Sent\', \'Failed\', \'Expired\', \'Superseded\', \'Suppressed\')
+  '''
+}
+
+Table "Gallery" {
+  "Id" "int" [pk, increment, not null]
+  "AddedByUserId" "int" [not null, note: 'logical reference to Users.Id (no FK)']
+  "Category" "int" [not null, note: 'enum MediaCategory 1..7']
+  "Description" "nvarchar(2000)" [null]
+  "FileKey" "nvarchar(500)" [not null]
+  "IsDeleted" "bit" [not null]
+  "IsPublished" "bit" [not null]
+  "PublishedAt" "datetime2" [null]
+  "PublishedByUserId" "int" [null, note: 'logical reference to Users.Id (no FK)']
+  "RefID" "int" [not null, note: 'polymorphic logical reference, discriminated by RefType (no FK)']
+  "RefType" "nvarchar(50)" [not null]
+  "Size" "bigint" [null]
+  "Title" "nvarchar(200)" [null]
+  "Type" "nvarchar(1)" [not null]
+  "UploadedByID" "int" [null]
+
+  indexes {
+    "Id" [name: 'IX_Gallery_Published', note: 'filtered: [IsPublished] = 1 AND [IsDeleted] = 0']
+    "UploadedByID" [name: 'IX_Gallery_UploadedByID']
+  }
+
+  Note: '''
+  Check constraints:
+  CK_Gallery_PublicationAudit: ([PublishedAt] IS NULL AND [PublishedByUserId] IS NULL) OR ([PublishedAt] IS NOT NULL AND [PublishedByUserId] IS NOT NULL)
+  CK_Gallery_PublishedHasAudit: [IsPublished] = 0 OR [PublishedAt] IS NOT NULL
+  CK_Gallery_PublishedNotRemoved: [IsPublished] = 0 OR [IsDeleted] = 0
+  CK_Gallery_Uploader: [UploadedByID] IS NULL OR [UploadedByID] = [AddedByUserId]
+  '''
+}
+
+Table "GroupContests" {
+  "Id" "int" [pk, increment, not null]
+  "AddDate" "date" [not null]
+  "ContestId" "int" [not null]
+  "GroupId" "int" [not null]
+
+  indexes {
+    "ContestId" [name: 'IX_GroupContests_ContestId']
+    ("GroupId", "ContestId") [name: 'IX_GroupContests_GroupId_ContestId', unique]
+  }
+}
+
+Table "Groups" {
+  "Id" "int" [pk, increment, not null]
+  "ArchivedAt" "datetime2" [null]
+  "Description" "nvarchar(2000)" [null]
+  "IsArchived" "bit" [not null]
+  "Name" "nvarchar(150)" [not null]
+  "StartDate" "date" [not null]
+  "TrainerId" "int" [null]
+
+  indexes {
+    "TrainerId" [name: 'IX_Groups_TrainerId']
+  }
+}
+
+Table "GroupStudents" {
+  "Id" "int" [pk, increment, not null]
+  "GroupId" "int" [not null]
+  "JoinDate" "date" [not null]
+  "StudentId" "int" [not null]
+
+  indexes {
+    ("GroupId", "StudentId") [name: 'IX_GroupStudents_GroupId_StudentId', unique]
+    "StudentId" [name: 'IX_GroupStudents_StudentId']
+  }
+}
+
+Table "ProblemBankSubmissions" {
+  "Id" "int" [pk, increment, not null]
+  "IsPublished" "bit" [not null]
+  "ProblemId" "int" [not null]
+  "SolutionPhotoKey" "nvarchar(max)" [null]
+  "SolutionText" "nvarchar(max)" [null]
+  "StudentId" "int" [not null]
+  "SubmittedAt" "datetime2" [not null]
+
+  indexes {
+    "ProblemId" [name: 'IX_ProblemBankSubmissions_ProblemId']
+    "StudentId" [name: 'IX_ProblemBankSubmissions_StudentId']
+    ("StudentId", "ProblemId") [name: 'IX_ProblemBankSubmissions_StudentId_ProblemId']
+  }
+}
+
+Table "ProblemComments" {
+  "Id" "int" [pk, increment, not null]
+  "Body" "nvarchar(4000)" [null]
+  "CreatedAt" "datetime2" [not null]
+  "ParentCommentId" "int" [null]
+  "PhotoFileKey" "nvarchar(max)" [null]
+  "ProblemId" "int" [not null]
+  "UpdatedAt" "datetime2" [null]
+  "UserId" "int" [not null]
+
+  indexes {
+    "ParentCommentId" [name: 'IX_ProblemComments_ParentCommentId']
+    ("ProblemId", "CreatedAt") [name: 'IX_ProblemComments_ProblemId_CreatedAt']
+    "UserId" [name: 'IX_ProblemComments_UserId']
+  }
+}
+
+Table "Problems" {
+  "ID" "int" [pk, increment, not null]
+  "Constraints" "nvarchar(max)" [null]
+  "CreatedAt" "datetime2" [not null]
+  "DeletedAt" "datetime2" [null]
+  "Difficulty" "int" [not null, note: 'enum Difficulty: 1=Easy, 2=Medium, 3=Hard']
+  "Examples" "nvarchar(max)" [null]
+  "IsBankProblem" "bit" [not null]
+  "IsBankVisible" "bit" [not null]
+  "IsDeleted" "bit" [not null]
+  "IsPublished" "bit" [not null]
+  "OriginProblemId" "int" [null]
+  "PhotoFileKey" "nvarchar(500)" [null]
+  "Points" "int" [not null]
+  "SolvedCount" "int" [not null]
+  "Statement" "nvarchar(max)" [not null]
+  "Title" "nvarchar(255)" [not null]
+  "Topic" "nvarchar(255)" [not null]
+  "TrainerID" "int" [null]
+  "UpdatedAt" "datetime2" [not null]
+  "VersionNumber" "int" [not null, default: 1]
+
+  indexes {
+    ("OriginProblemId", "VersionNumber") [name: 'IX_Problems_OriginProblemId_VersionNumber', unique, note: 'filtered: [OriginProblemId] IS NOT NULL']
+    "TrainerID" [name: 'IX_Problems_TrainerID']
+  }
+
+  Note: '''
+  Check constraints:
+  CK_Problems_OriginNotSelf: [OriginProblemId] IS NULL OR [OriginProblemId] <> [ID]
+  CK_Problems_VersionLineage: ([OriginProblemId] IS NULL AND [VersionNumber] = 1) OR ([OriginProblemId] IS NOT NULL AND [VersionNumber] >= 2)
+  '''
+}
+
+Table "ProblemStudents" {
+  "Id" "int" [pk, increment, not null]
+  "ContestId" "int" [not null]
+  "Feedback" "nvarchar(max)" [null]
+  "GradedAt" "datetime2" [null]
+  "IsPublished" "bit" [not null]
+  "ProblemId" "int" [not null]
+  "Score" "int" [null]
+  "StudentId" "int" [not null]
+  "SubmittedAt" "datetime2" [not null]
+  "SubmittedSolutionPhotoKey" "nvarchar(max)" [null]
+  "SubmittedSolutionText" "nvarchar(max)" [null]
+
+  indexes {
+    ("ContestId", "ProblemId", "StudentId") [name: 'IX_ProblemStudents_ContestId_ProblemId_StudentId', unique]
+    "ProblemId" [name: 'IX_ProblemStudents_ProblemId']
+    "StudentId" [name: 'IX_ProblemStudents_StudentId']
+  }
+}
+
+Table "Students" {
+  "Id" "int" [pk, increment, not null]
+  "City" "nvarchar(100)" [not null]
+  "GradeLevel" "nvarchar(50)" [not null]
+  "IsAccepted" "bit" [not null]
+  "JoinYear" "date" [not null]
+  "NationalId" "nvarchar(20)" [not null]
+  "ProblemSolved" "int" [not null]
+  "SchoolName" "nvarchar(150)" [not null]
+  "Score" "int" [not null]
+  "TotalPoints" "int" [not null]
+  "UserId" "int" [not null]
+
+  indexes {
+    "UserId" [name: 'IX_Students_UserId', unique]
+  }
+}
+
+Table "SystemSettings" {
+  "Key" "nvarchar(100)" [pk, not null]
+  "UpdatedAt" "datetime2" [not null]
+  "UpdatedByUserId" "int" [null, note: 'logical reference to Users.Id (no FK)']
+  "Value" "nvarchar(400)" [not null]
+}
+
+Table "Trainers" {
+  "Id" "int" [pk, increment, not null]
+  "IsAccepted" "bit" [not null]
+  "Specialization" "nvarchar(150)" [not null]
+  "UserId" "int" [not null]
+
+  indexes {
+    "UserId" [name: 'IX_Trainers_UserId', unique]
+  }
+}
+
+Table "Uploads" {
+  "Id" "uniqueidentifier" [pk, not null]
+  "AttachedKind" "nvarchar(30)" [null]
+  "ContentType" "nvarchar(100)" [not null]
+  "CreatedAt" "datetime2" [not null]
+  "FirstAttachedAt" "datetime2" [null]
+  "OwnerUserId" "int" [null]
+  "Provider" "nvarchar(10)" [not null]
+  "Purpose" "nvarchar(20)" [not null]
+  "SizeBytes" "bigint" [not null]
+  "StorageKey" "nvarchar(300)" [not null]
+  "UploadedByUserId" "int" [not null, note: 'logical reference to Users.Id (no FK)']
+  "VerifiedAt" "datetime2" [null]
+
+  indexes {
+    ("OwnerUserId", "CreatedAt") [name: 'IX_Uploads_OwnerUserId_CreatedAt']
+    "StorageKey" [name: 'IX_Uploads_StorageKey', unique]
+    ("UploadedByUserId", "CreatedAt") [name: 'IX_Uploads_UploadedByUserId_CreatedAt']
+  }
+
+  Note: '''
+  Check constraints:
+  CK_Uploads_AttachedKind: [AttachedKind] IS NULL OR [AttachedKind] IN (\'Problem\', \'ContestSolution\', \'BankSolution\', \'Comment\', \'Profile\', \'Gallery\')
+  CK_Uploads_Owner: [OwnerUserId] IS NULL OR [OwnerUserId] = [UploadedByUserId]
+  CK_Uploads_Provider: [Provider] IN (\'Local\', \'S3\')
+  CK_Uploads_Purpose: [Purpose] IN (\'Content\', \'ProfileImage\', \'Gallery\')
+  CK_Uploads_SizeBytes: [SizeBytes] >= 0
+  '''
+}
+
+Table "Users" {
+  "Id" "int" [pk, increment, not null]
+  "Bio" "nvarchar(1000)" [null]
+  "CreatedAt" "datetime2" [not null]
+  "Email" "nvarchar(256)" [not null]
+  "EmailVerificationExempt" "bit" [not null]
+  "EmailVerifiedAt" "datetime2" [null]
+  "FirstName" "nvarchar(100)" [not null]
+  "Gender" "nvarchar(16)" [null, note: 'enum Gender stored as string: Male, Female']
+  "IsActive" "bit" [not null]
+  "LastName" "nvarchar(100)" [not null]
+  "LastUpdatedAt" "datetime2" [not null]
+  "MiddleName" "nvarchar(100)" [null]
+  "MustChangePassword" "bit" [not null]
+  "PasswordHash" "varbinary(max)" [not null]
+  "PasswordSalt" "varbinary(max)" [not null]
+  "PhoneNumber" "nvarchar(32)" [null]
+  "ProfileImageUrl" "nvarchar(500)" [not null]
+  "RefreshTokenExpiresAt" "datetime2" [null]
+  "RefreshTokenHash" "nvarchar(128)" [null]
+  "RefreshTokenRevokedAt" "datetime2" [null]
+  "RoleID" "int" [not null, note: 'enum Role: 1=Admin, 2=Trainer, 3=Student (no Roles table)']
+  "UserName" "nvarchar(64)" [not null]
+
+  indexes {
+    "Email" [name: 'IX_Users_Email', unique]
+    "PhoneNumber" [name: 'IX_Users_PhoneNumber', unique, note: 'filtered: [PhoneNumber] IS NOT NULL']
+    "UserName" [name: 'IX_Users_UserName', unique]
+  }
+}
+
+Table "UserSessions" {
+  "Id" "uniqueidentifier" [pk, not null]
+  "CreatedAt" "datetime2" [not null]
+  "DeviceLabel" "nvarchar(100)" [null]
+  "ExpiresAt" "datetime2" [not null]
+  "Generation" "int" [not null]
+  "LastUsedAt" "datetime2" [not null]
+  "RefreshTokenHash" "nvarchar(128)" [not null]
+  "RevokedAt" "datetime2" [null]
+  "RevokedReason" "nvarchar(32)" [null]
+  "UserId" "int" [not null]
+
+  indexes {
+    "RefreshTokenHash" [name: 'IX_UserSessions_RefreshTokenHash', unique]
+    "UserId" [name: 'IX_UserSessions_UserId']
+  }
+}
+
+Table "UserTokens" {
+  "Id" "int" [pk, increment, not null]
+  "CreatedAt" "datetime2" [not null]
+  "Email" "nvarchar(256)" [not null]
+  "ExpiresAt" "datetime2" [not null]
+  "Purpose" "nvarchar(32)" [not null]
+  "RevokedAt" "datetime2" [null]
+  "TokenHash" "nvarchar(128)" [not null]
+  "UsedAt" "datetime2" [null]
+  "UserId" "int" [not null]
+
+  indexes {
+    "TokenHash" [name: 'IX_UserTokens_TokenHash', unique]
+    ("UserId", "Purpose") [name: 'IX_UserTokens_UserId_Purpose']
+  }
+
+  Note: '''
+  Check constraints:
+  CK_UserTokens_Purpose: [Purpose] IN (\'EmailVerification\', \'AccountActivation\', \'PasswordReset\', \'EmailChange\')
+  '''
+}
+
+Ref "FK_ContestProblem_Contests_ContestsId": "ContestProblem"."ContestsId" > "Contests"."Id" [delete: cascade]
+Ref "FK_ContestProblem_Problems_ProblemsID": "ContestProblem"."ProblemsID" > "Problems"."ID" [delete: cascade]
+Ref "FK_Contests_Trainers_TrainerId": "Contests"."TrainerId" > "Trainers"."Id" [delete: restrict]
+Ref "FK_ContestStudents_Contests_ContestId": "ContestStudents"."ContestId" > "Contests"."Id" [delete: cascade]
+Ref "FK_ContestStudents_Students_StudentId": "ContestStudents"."StudentId" > "Students"."Id" [delete: cascade]
+Ref "FK_Gallery_Users_UploadedByID": "Gallery"."UploadedByID" > "Users"."Id" [delete: restrict]
+Ref "FK_GroupContests_Contests_ContestId": "GroupContests"."ContestId" > "Contests"."Id" [delete: cascade]
+Ref "FK_GroupContests_Groups_GroupId": "GroupContests"."GroupId" > "Groups"."Id" [delete: cascade]
+Ref "FK_Groups_Trainers_TrainerId": "Groups"."TrainerId" > "Trainers"."Id" [delete: no action]
+Ref "FK_GroupStudents_Groups_GroupId": "GroupStudents"."GroupId" > "Groups"."Id" [delete: cascade]
+Ref "FK_GroupStudents_Students_StudentId": "GroupStudents"."StudentId" > "Students"."Id" [delete: cascade]
+Ref "FK_ProblemBankSubmissions_Problems_ProblemId": "ProblemBankSubmissions"."ProblemId" > "Problems"."ID" [delete: cascade]
+Ref "FK_ProblemBankSubmissions_Students_StudentId": "ProblemBankSubmissions"."StudentId" > "Students"."Id" [delete: restrict]
+Ref "FK_ProblemComments_ProblemComments_ParentCommentId": "ProblemComments"."ParentCommentId" > "ProblemComments"."Id" [delete: restrict]
+Ref "FK_ProblemComments_Problems_ProblemId": "ProblemComments"."ProblemId" > "Problems"."ID" [delete: cascade]
+Ref "FK_ProblemComments_Users_UserId": "ProblemComments"."UserId" > "Users"."Id" [delete: restrict]
+Ref "FK_Problems_Problems_OriginProblemId": "Problems"."OriginProblemId" > "Problems"."ID" [delete: restrict]
+Ref "FK_Problems_Trainers_TrainerID": "Problems"."TrainerID" > "Trainers"."Id" [delete: restrict]
+Ref "FK_ProblemStudents_Contests_ContestId": "ProblemStudents"."ContestId" > "Contests"."Id" [delete: restrict]
+Ref "FK_ProblemStudents_Problems_ProblemId": "ProblemStudents"."ProblemId" > "Problems"."ID" [delete: cascade]
+Ref "FK_ProblemStudents_Students_StudentId": "ProblemStudents"."StudentId" > "Students"."Id" [delete: cascade]
+Ref "FK_Students_Users_UserId": "Students"."UserId" - "Users"."Id" [delete: restrict]
+Ref "FK_Trainers_Users_UserId": "Trainers"."UserId" - "Users"."Id" [delete: restrict]
+Ref "FK_Uploads_Users_OwnerUserId": "Uploads"."OwnerUserId" > "Users"."Id" [delete: no action]
+Ref "FK_UserSessions_Users_UserId": "UserSessions"."UserId" > "Users"."Id" [delete: cascade]
+Ref "FK_UserTokens_Users_UserId": "UserTokens"."UserId" > "Users"."Id" [delete: restrict]

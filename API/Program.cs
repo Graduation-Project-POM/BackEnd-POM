@@ -55,6 +55,8 @@ builder.Services.AddSwaggerDocumentation();
 builder.Services.AddApiRateLimiter();
 
 const string RetryAfterHeader = "Retry-After";
+// Lets the browser read the file name of a download; exposes no other header and changes no origin rule.
+const string FileNameHeader = "Content-Disposition";
 
 builder.Services.AddCors(options =>
 {
@@ -69,7 +71,7 @@ builder.Services.AddCors(options =>
                 .WithOrigins(corsOrigins)
                 .AllowAnyHeader()
                 .AllowAnyMethod()
-                .WithExposedHeaders(RetryAfterHeader);
+                .WithExposedHeaders(RetryAfterHeader, FileNameHeader);
         }
         else
         {
@@ -79,7 +81,7 @@ builder.Services.AddCors(options =>
                     (uri.Host == "localhost" || uri.Host == "127.0.0.1"))
                 .AllowAnyHeader()
                 .AllowAnyMethod()
-                .WithExposedHeaders(RetryAfterHeader);
+                .WithExposedHeaders(RetryAfterHeader, FileNameHeader);
         }
     });
 });
