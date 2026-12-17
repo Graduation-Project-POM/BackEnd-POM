@@ -85,7 +85,8 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
             trainerId = dto.TrainerId;
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Joins the caller's transaction when there is one (an idempotent request commits the operation together with its record).
+        await using var transaction = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
         if (trainerId is int owner)
             await LockTrainerAccountAsync(owner);
 
@@ -100,7 +101,7 @@ public class GroupService(AppDbContext db, ICurrentUserService currentUser, Time
 
         db.Groups.Add(group);
         await db.SaveChangesAsync();
-        await transaction.CommitAsync();
+        if (transaction != null) await transaction.CommitAsync();
 
         var trainer = group.TrainerId is null
             ? null

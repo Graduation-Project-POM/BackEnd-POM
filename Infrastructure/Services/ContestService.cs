@@ -53,7 +53,8 @@ public class ContestService:IContestService
 
         // BUG-09 R3: the group is read and the contest linked under the group lock, so a
         // simultaneous archival of the group cannot leave an archived group with a new contest.
-        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+        // Joins the caller's transaction when there is one (an idempotent request commits the operation together with its record).
+        await using var transaction = _dbContext.Database.CurrentTransaction == null ? await _dbContext.Database.BeginTransactionAsync() : null;
         await _stats.LockGroupsAsync([createContestDTO.GroupId]);
 
         var group = await _dbContext.Groups
@@ -94,7 +95,7 @@ public class ContestService:IContestService
         _dbContext.Contests.Add(contest);
         _dbContext.GroupContests.Add(new GroupContest { Group = group, Contest = contest, AddDate = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime) });
         await _dbContext.SaveChangesAsync();
-        await transaction.CommitAsync();
+        if (transaction != null) await transaction.CommitAsync();
         return contest;
 
     }
