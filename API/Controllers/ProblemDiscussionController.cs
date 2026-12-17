@@ -1,3 +1,4 @@
+using MIO.API.Idempotency;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs.ProblemDTOs;
@@ -29,6 +30,7 @@ public class ProblemDiscussionController : ControllerBase
 
     [HttpPost("{problemId:int}/discussion")]
     [Authorize(Roles = "Admin,Trainer,Student")]
+    [Idempotent("problem.comment")]
     public async Task<ActionResult<ProblemCommentDto>> AddComment(
         int problemId, [FromBody] CreateProblemCommentDto dto)
     {

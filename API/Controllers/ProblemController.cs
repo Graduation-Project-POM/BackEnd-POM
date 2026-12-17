@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Authorization;
+﻿using MIO.API.Idempotency;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs.ProblemDTOs;
 using MIO.Core.Interfaces;
@@ -69,6 +70,7 @@ public class ProblemsController : ControllerBase
 
     [HttpPost]
     [Authorize(Roles ="Admin,Trainer")]
+    [Idempotent("problem.create")]
     public async Task<ActionResult> Create([FromBody] CreateProblemDto dto)
     {
         var id = await _Problemservice.Create(dto);
@@ -79,6 +81,7 @@ public class ProblemsController : ControllerBase
     // problem whose content is frozen because a contest relies on it.
     [HttpPost("{id}/versions")]
     [Authorize(Roles = "Admin,Trainer")]
+    [Idempotent("problem.version")]
     public async Task<ActionResult<ProblemVersionDto>> CreateVersion(int id)
     {
         if (id <= 0)
@@ -124,6 +127,9 @@ public class ProblemsController : ControllerBase
     
     [HttpPost("{id}/submit")]
     [Authorize(Roles = "Student")]
+    // A retry edits the existing contest submission (moving SubmittedAt) or fails with "contest
+    // ended" / "already graded" although the first attempt was saved: replay the first answer instead.
+    [Idempotent("problem.contest-submit")]
     public async Task<ActionResult> SubmitSolution(int id, SubmitSolutionDto dto)
     {
         var result = await _Problemservice.SubmitSolution(id, dto);
@@ -161,6 +167,7 @@ public class ProblemsController : ControllerBase
 
     [HttpPost("{id}/bank-submit")]
     [Authorize(Roles = "Student")]
+    [Idempotent("problem.bank-submit")]
     public async Task<ActionResult> SubmitBankSolution(int id, SubmitSolutionDto dto)
     {
         if (id <= 0)

@@ -1,3 +1,4 @@
+using MIO.API.Idempotency;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs;
@@ -61,6 +62,7 @@ public class GroupController : ControllerBase
     // POST /group
     [HttpPost]
     [Authorize(Roles = "Admin,Trainer")]
+    [Idempotent("group.create")]
     public async Task<ActionResult> Create(CreateGroupDto dto)
     {
         var created = await _groupService.CreateAsync(dto);

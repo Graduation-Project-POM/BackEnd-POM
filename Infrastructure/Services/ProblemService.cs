@@ -338,7 +338,8 @@ public class ProblemService : IProblemServices
 
         // One version at a time per lineage, so two simultaneous requests get consecutive
         // numbers. The unique index on (OriginProblemId, VersionNumber) backs this up.
-        await using var transaction = await _context.Database.BeginTransactionAsync();
+        // Joins the caller's transaction when there is one (an idempotent request commits the operation together with its record).
+        await using var transaction = _context.Database.CurrentTransaction == null ? await _context.Database.BeginTransactionAsync() : null;
         var resource = $"pmo:problem-lineage:{rootId}";
         await _context.Database.ExecuteSqlInterpolatedAsync($@"
 DECLARE @result int;
@@ -373,7 +374,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
 
         _context.Problems.Add(version);
         await _context.SaveChangesAsync();
-        await transaction.CommitAsync();
+        if (transaction != null) await transaction.CommitAsync();
 
         return new ProblemVersionDto
         {
@@ -501,7 +502,8 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
         // lock (shared) orders it against a cancellation: either the submission commits
         // first and the cancellation then removes its contribution, or it sees the contest
         // cancelled and stores nothing. The counters change in the same transaction.
-        await using (var transaction = await _context.Database.BeginTransactionAsync())
+        // Joins the caller's transaction when there is one (an idempotent request commits the operation together with its record).
+        await using (var transaction = _context.Database.CurrentTransaction == null ? await _context.Database.BeginTransactionAsync() : null)
         {
             await _contests.AcquireParticipationLockAsync(student.Id, exclusive: false);
             await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // joins this transaction (OD-75d)
@@ -539,7 +541,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             }
             await _context.SaveChangesAsync();
             await _stats.RecomputeAsync([student.Id], [problemId]);
-            await transaction.CommitAsync();
+            if (transaction != null) await transaction.CommitAsync();
         }
 
         return new SubmitSolutionResponseDto
@@ -921,7 +923,8 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             IsPublished = dto.SaveAsDraft != true
         };
 
-        await using (var transaction = await _context.Database.BeginTransactionAsync())
+        // Joins the caller's transaction when there is one (an idempotent request commits the operation together with its record).
+        await using (var transaction = _context.Database.CurrentTransaction == null ? await _context.Database.BeginTransactionAsync() : null)
         {
             await _media.BeginOwnerWriteAsync(_currentUser.UserId);   // joins this transaction (OD-75d)
             await _stats.LockAsync([student.Id], [problemId]);
@@ -937,7 +940,7 @@ IF @result < 0 THROW 51000, 'Could not acquire the problem lineage lock.', 1;");
             // A draft changes no statistic (D-04); a published solution may.
             if (submission.IsPublished)
                 await _stats.RecomputeAsync([student.Id], [problemId]);
-            await transaction.CommitAsync();
+            if (transaction != null) await transaction.CommitAsync();
         }
 
         return new BankSubmissionResponseDto

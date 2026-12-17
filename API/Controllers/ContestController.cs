@@ -1,3 +1,4 @@
+using MIO.API.Idempotency;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MIO.Core.DTOs.ContestDTOs;
@@ -21,6 +22,7 @@ public ContestController(IContestService contestService)
 
     [HttpPost]
     [Authorize(Roles = "Admin,Trainer")]
+    [Idempotent("contest.create")]
     public async Task<ActionResult<Contest>> CreateContest(createContestDTO contestDto)
     {
         var Contest = await _contestService.CreateContest(contestDto);
